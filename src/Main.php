@@ -7,6 +7,7 @@ namespace Network\Core;
 use Network\Core\Bots\BotProfileCatalog;
 use Network\Core\Bots\BotMatchService;
 use Network\Core\Bots\BotTeamMatchService;
+use Network\Core\Bots\BotHuman;
 use Network\Core\Commands\FactionCommand;
 use Network\Core\Commands\NetworkCommand;
 use Network\Core\Commands\PracticeCommand;
@@ -59,6 +60,11 @@ use Network\Core\Storage\Database;
 use Network\Core\UI\MenuService;
 use Network\Core\World\WorldRegistry;
 use pocketmine\plugin\PluginBase;
+use pocketmine\entity\EntityFactory;
+use pocketmine\entity\EntityDataHelper;
+use pocketmine\entity\Human;
+use pocketmine\nbt\tag\CompoundTag;
+use pocketmine\world\World;
 use RuntimeException;
 
 final class Main extends PluginBase{
@@ -95,6 +101,7 @@ final class Main extends PluginBase{
     protected function onEnable() : void{
         @mkdir($this->getDataFolder(), 0777, true);
         $this->saveDefaultConfig();
+        $this->registerBotEntityType();
 
         try{
             $this->mergeMissingConfigDefaults();
@@ -233,6 +240,14 @@ final class Main extends PluginBase{
         $this->getLogger()->info("Practice and Factions progression remain separate.");
     }
 
+    private function registerBotEntityType() : void{
+        $factory = EntityFactory::getInstance();
+        if(!$factory->isRegistered(BotHuman::class)){
+            $factory->register(BotHuman::class, static function(World $world, CompoundTag $nbt) : BotHuman{
+                return new BotHuman(EntityDataHelper::parseLocation($nbt, $world), Human::parseSkinNBT($nbt));
+            }, ['OriginalNetworkBotHuman']);
+        }
+    }
     private function mergeMissingConfigDefaults() : void{
         $resource = $this->getResource("config.yml");
         if(!is_resource($resource)){
@@ -330,3 +345,4 @@ final class Main extends PluginBase{
     public function getMenus() : MenuService{ return $this->menus; }
     public function getShop() : ShopService{ return $this->shop; }
 }
+

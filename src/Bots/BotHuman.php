@@ -29,3 +29,4 @@ final class BotHuman extends Human{
         parent::setHealth($amount);
     }
 }
+
