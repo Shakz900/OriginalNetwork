@@ -54,7 +54,8 @@ final class BotPathfinder{
                 $bestNode = $current;
                 $bestKey = $currentKey;
             }
-            if(sqrt(($current[0] - $goal[0]) ** 2 + ($current[2] - $goal[2]) ** 2) <= 1.5 && abs($current[1] - $goal[1]) <= 1){
+            // Reach the requested waypoint, not merely a nearby block; obstructed goals still fall back to the closest reachable node.
+            if($currentKey === self::key($goal[0], $goal[1], $goal[2])){
                 $endKey = $currentKey;
                 break;
             }

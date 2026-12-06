@@ -249,6 +249,17 @@ final class Main extends PluginBase{
             throw new RuntimeException("Bundled config.yml is invalid YAML");
         }
 
+        $generatedResource = $this->getResource("generated-config.yml");
+        if(is_resource($generatedResource)){
+            $generatedYaml = stream_get_contents($generatedResource);
+            fclose($generatedResource);
+            $generatedDefaults = is_string($generatedYaml) ? yaml_parse($generatedYaml) : null;
+            if(!is_array($generatedDefaults)){
+                throw new RuntimeException("Bundled generated-config.yml is invalid YAML");
+            }
+            $defaults = $this->mergeDefaults($defaults, $generatedDefaults);
+        }
+
         $config = $this->getConfig();
         $current = $config->getAll();
         $merged = $this->mergeDefaults($current, $defaults);

@@ -1,0 +1,32 @@
+{
+  "name": "originalnetwork/server-plugin",
+  "description": "OriginalNetwork Bedrock PvP and Factions server plugin",
+  "type": "project",
+  "license": "proprietary",
+  "require": {
+    "php": "^8.4"
+  },
+  "require-dev": {
+    "nikic/php-parser": "^5.0",
+    "phpunit/phpunit": "^11.5"
+  },
+  "autoload": {
+    "psr-4": {
+      "Network\\Core\\": "src/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "Network\\Core\\Tests\\Unit\\": "tests/unit/"
+    }
+  },
+  "scripts": {
+    "test": "@php vendor/bin/phpunit --configuration phpunit.xml",
+    "validate:source": "@php tools/validate-source.php"
+  },
+  "config": {
+    "preferred-install": "dist",
+    "sort-packages": true,
+    "allow-plugins": {}
+  }
+}

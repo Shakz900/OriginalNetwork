@@ -1,5 +1,13 @@
-﻿# Generated/local files and preserved pre-change snapshots
+# Generated/local files and preserved pre-change snapshots
 *.bak
 *.pre-*
 *.tmp
 *.log
+
+# Composer / PHPUnit development dependencies (never packaged into the runtime PHAR)
+/vendor/
+.phpunit.cache/
+
+# Local development-only output
+/dev-scaffolds/
+/.dev-logs/
