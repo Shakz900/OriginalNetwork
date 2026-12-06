@@ -1,0 +1,5 @@
+﻿# Generated/local files and preserved pre-change snapshots
+*.bak
+*.pre-*
+*.tmp
+*.log

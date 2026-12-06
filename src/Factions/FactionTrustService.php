@@ -1,0 +1,110 @@
+<?php
+declare(strict_types=1);
+
+namespace Network\Core\Factions;
+
+use Network\Core\Main;
+use pocketmine\event\Listener;
+use pocketmine\event\player\PlayerInteractEvent;
+use pocketmine\player\Player;
+use RuntimeException;
+
+final class FactionTrustService implements Listener{
+    private array $state = ["version" => 1, "trusted" => [], "audit" => []];
+    private string $path;
+
+    public function __construct(private Main $plugin){
+        $this->path = $plugin->getDataFolder() . "faction_trust.json";
+        $this->load();
+    }
+
+    private function load() : void{
+        if(!is_file($this->path)){ $this->save(); return; }
+        $data = json_decode((string)file_get_contents($this->path), true);
+        if(!is_array($data) || ($data["version"] ?? null) !== 1 || !is_array($data["trusted"] ?? null)){
+            throw new RuntimeException("Faction trust data is invalid; refusing to overwrite it.");
+        }
+        $this->state = array_replace($this->state, $data);
+    }
+
+    private function save() : void{
+        $json=json_encode($this->state,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR);
+        if(!\Network\Core\Storage\JsonFileStore::write($this->path,$json)){throw new RuntimeException("Unable to persist FactionTrustService.php state.");}
+    }
+
+    private function faction(Player $player) : ?array{
+        return $this->plugin->getDatabase()->getFactionForPlayer($player->getUniqueId()->toString());
+    }
+
+    private function audit(string $factionId, string $actor, string $target, string $action) : void{
+        $this->state["audit"][] = ["time" => time(), "faction" => $factionId, "actor" => $actor, "target" => $target, "action" => $action];
+        if(count($this->state["audit"]) > 300){ $this->state["audit"] = array_slice($this->state["audit"], -300); }
+        $this->save();
+    }
+
+    public function trust(Player $actor, string $targetName, bool $allow) : void{
+        $faction = $this->faction($actor);
+        if($faction === null || !in_array($faction["role"], ["leader", "officer"], true)){
+            $actor->sendMessage("§cOnly faction leaders and officers can manage trusted container access."); return;
+        }
+        $target = $this->plugin->getServer()->getPlayerExact($targetName);
+        if($target === null){ $actor->sendMessage("§cThat player must be online to be added to the trust list."); return; }
+        $targetFaction = $this->faction($target);
+        if(($targetFaction["faction_id"] ?? null) === $faction["faction_id"]){
+            $actor->sendMessage("§eFaction members already have access to faction containers."); return;
+        }
+        $id = $target->getUniqueId()->toString();
+        $fid = (string)$faction["faction_id"];
+        $this->state["trusted"][$fid] ??= [];
+        if($allow){ $this->state["trusted"][$fid][$id] = ["name" => $target->getName(), "granted_by" => $actor->getName(), "time" => time()]; }
+        else{ unset($this->state["trusted"][$fid][$id]); }
+        $this->audit($fid, $actor->getName(), $target->getName(), $allow ? "trust_grant" : "trust_revoke");
+        $actor->sendMessage($allow ? "§a" . $target->getName() . " can now open faction chests." : "§e" . $target->getName() . " no longer has faction chest access.");
+        $target->sendMessage($allow ? "§aYou were granted access to " . $faction["name"] . " faction containers." : "§cYour access to " . $faction["name"] . " faction containers was revoked.");
+    }
+
+    public function purgeFaction(string $factionId) : void{
+        unset($this->state["trusted"][$factionId]);
+        $this->state["audit"] = array_values(array_filter(
+            $this->state["audit"],
+            static fn(array $entry) : bool => ($entry["faction"] ?? "") !== $factionId
+        ));
+        $this->save();
+    }
+
+    public function onInteract(PlayerInteractEvent $event) : void{
+        $block = $event->getBlock();
+        if(!in_array($block->getName(), ["Chest", "Trapped Chest", "Barrel"], true)){ return; }
+        $player = $event->getPlayer();
+        $worldName = $player->getWorld()->getFolderName();
+        $allowedWorld = (string)$this->plugin->getConfig()->getNested("worlds.factions", "cosmic_warzone");
+        if($worldName !== $allowedWorld){ return; }
+        $pos = $block->getPosition();
+        $owner = $this->plugin->getFactionTerritory()->getClaimOwner($worldName, $pos->getFloorX(), $pos->getFloorZ());
+        if($owner === null){ return; }
+        $faction = $this->faction($player);
+        $member = ($faction["faction_id"] ?? null) === $owner;
+        $trusted = isset($this->state["trusted"][$owner][$player->getUniqueId()->toString()]);
+        if($member || $trusted){ return; }
+        $event->cancel();
+        $player->sendMessage("§cThis faction container is locked. Ask its leader for access.");
+        $this->audit($owner, $player->getName(), "", "blocked_container_access");
+    }
+
+    public function showAudit(Player $player) : void{
+        $faction = $this->faction($player);
+        if($faction === null || !in_array($faction["role"], ["leader", "officer"], true)){
+            $player->sendMessage("§cOnly faction leaders and officers can view the access audit."); return;
+        }
+        $fid = (string)$faction["faction_id"];
+        $shown = 0;
+        $player->sendMessage("§6§lFACTION ACCESS AUDIT");
+        foreach(array_reverse($this->state["audit"]) as $entry){
+            if(($entry["faction"] ?? "") !== $fid){ continue; }
+            $player->sendMessage("§7" . date("d/m H:i", (int)$entry["time"]) . " §f" . $entry["actor"] . " §8» §e" . $entry["action"] . (empty($entry["target"]) ? "" : " §7(" . $entry["target"] . ")"));
+            if(++$shown >= 12){ break; }
+        }
+        if($shown === 0){ $player->sendMessage("§7No access events recorded."); }
+        $player->sendMessage("§7Trusted users: " . count($this->state["trusted"][$fid] ?? []));
+    }
+}

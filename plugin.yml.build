@@ -1,0 +1,16 @@
+name: OriginalNetwork
+main: Network\Core\Main
+src-namespace-prefix: Network\Core
+version: 0.12.37
+api: 5.0.0
+load: POSTWORLD
+author: Server Development
+description: Solo-first Bedrock PvP with AI factions, raids, maps and native menus
+
+permissions:
+  originalnetwork.command:
+    description: Allows access to network status and profile commands
+    default: true
+  originalnetwork.admin:
+    description: Allows administrative network diagnostics and world management
+    default: op

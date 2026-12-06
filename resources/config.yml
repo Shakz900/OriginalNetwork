@@ -1,0 +1,351 @@
+# OriginalNetwork foundation configuration
+network:
+  display-name: "Original Network"
+  development-mode: true
+
+ai:
+  strategy:
+    enabled: true
+    provider: openai
+    model: gpt-6.2-astra
+    api-key-env: OPENAI_API_KEY
+    interval-seconds: 600
+worlds:
+  lobby: "lobby"
+  practice: "practice"
+  factions: "cosmic_warzone"
+  bot-arena: "bot_arena"
+
+practice:
+  default-rating: 1000
+  starting-battle-size: 2
+  maximum-party-size: 5
+
+bots:
+  enabled: true
+  default-difficulty: "casual"
+  maximum-active-per-battle: 10
+  profiles:
+    beginner:
+      reaction-ms: 650
+      aim-accuracy: 0.58
+      movement-skill: 0.35
+      mistake-rate: 0.30
+      min-cps: 5
+      max-cps: 7
+      min-reach: 2.70
+      max-reach: 2.90
+    casual:
+      reaction-ms: 450
+      aim-accuracy: 0.70
+      movement-skill: 0.52
+      mistake-rate: 0.20
+      min-cps: 6
+      max-cps: 8
+      min-reach: 2.75
+      max-reach: 2.95
+    competitive:
+      reaction-ms: 300
+      aim-accuracy: 0.80
+      movement-skill: 0.68
+      mistake-rate: 0.12
+      min-cps: 7
+      max-cps: 9
+      min-reach: 2.80
+      max-reach: 2.98
+    advanced:
+      reaction-ms: 240
+      aim-accuracy: 0.86
+      movement-skill: 0.78
+      mistake-rate: 0.08
+      min-cps: 8
+      max-cps: 10
+      min-reach: 2.85
+      max-reach: 3.00
+    elite:
+      reaction-ms: 200
+      aim-accuracy: 0.90
+      movement-skill: 0.84
+      mistake-rate: 0.06
+      min-cps: 9
+      max-cps: 11
+      min-reach: 2.90
+      max-reach: 3.00
+
+# Combo-oriented Bedrock PvP defaults, applied only inside the 5v5 bot arena.
+# Inspired by public PocketMine PvPCore combo profiles; not a claimed Versai preset.
+pvp:
+  knockback:
+    horizontal: 0.34
+    vertical-limit: 0.38
+    attack-cooldown-ticks: 3
+
+factions:
+  enabled: true
+  persistent-world: true
+  instanced-battles: true
+  initial-team-size: 5
+  maximum-members: 30
+
+enchantments:
+  enabled: true
+  maximum-active-per-item: 4
+  trigger-chance-cap: 0.35
+  default-cooldown-seconds: 8
+  catalog:
+    cringe:
+      name: "Cringe"
+      tier: legendary
+      max-level: 1
+      trigger: passive
+      effect: regeneration
+      chance: 0.0
+      chance-per-level: 0.0
+      cooldown-seconds: 0
+      magnitude: 0.0
+      description: "Replaces fired arrows with firework rockets. The projectile deals normal arrow damage, has a slightly enlarged hitbox and bursts on impact."
+    vampiric:
+      name: "Vampiric"
+      tier: rare
+      max-level: 5
+      trigger: on_hit
+      effect: heal
+      chance: 0.08
+      chance-per-level: 0.02
+      cooldown-seconds: 8
+      magnitude: 0.05
+      description: "Restore a small amount of health after a successful strike."
+    frostbite:
+      name: "Frostbite"
+      tier: rare
+      max-level: 5
+      trigger: on_hit
+      effect: slow
+      chance: 0.08
+      chance-per-level: 0.02
+      cooldown-seconds: 12
+      magnitude: 0.15
+      description: "Briefly slows the target."
+    overload:
+      name: "Overload"
+      tier: epic
+      max-level: 5
+      trigger: on_hit
+      effect: damage_boost
+      chance: 0.07
+      chance-per-level: 0.02
+      cooldown-seconds: 10
+      magnitude: 0.10
+      description: "Adds a short, controlled damage bonus."
+    second_wind:
+      name: "Second Wind"
+      tier: epic
+      max-level: 3
+      trigger: low_health
+      effect: heal
+      chance: 0.08
+      chance-per-level: 0.02
+      cooldown-seconds: 30
+      magnitude: 0.20
+      description: "Offers a limited recovery chance when health is low."
+    berserker:
+      name: "Berserker"
+      tier: legendary
+      max-level: 5
+      trigger: low_health
+      effect: damage_boost
+      chance: 0.10
+      chance-per-level: 0.02
+      cooldown-seconds: 15
+      magnitude: 0.15
+      description: "Grants a short damage increase at critical health."
+    guardian:
+      name: "Guardian"
+      tier: rare
+      max-level: 5
+      trigger: on_damaged
+      effect: damage_reduction
+      chance: 0.10
+      chance-per-level: 0.02
+      cooldown-seconds: 10
+      magnitude: 0.10
+      description: "Reduces a portion of an incoming hit."
+    rejuvenation:
+      name: "Rejuvenation"
+      tier: uncommon
+      max-level: 3
+      trigger: passive
+      effect: regeneration
+      chance: 0.0
+      chance-per-level: 0.0
+      cooldown-seconds: 0
+      magnitude: 0.02
+      description: "Provides a small passive recovery effect."
+    plague:
+      name: "Plague"
+      tier: epic
+      max-level: 5
+      trigger: on_hit
+      effect: weakness
+      chance: 0.07
+      chance-per-level: 0.02
+      cooldown-seconds: 15
+      magnitude: 0.15
+      description: "Briefly weakens the target."
+    lifesteal:
+      name: "Lifesteal"
+      tier: rare
+      max-level: 5
+      trigger: on_hit
+      effect: heal
+      chance: 0.10
+      chance-per-level: 0.02
+      cooldown-seconds: 10
+      magnitude: 0.04
+      description: "Converts a small fraction of damage into health."
+    unbreakable:
+      name: "Unbreakable"
+      tier: uncommon
+      max-level: 3
+      trigger: passive
+      effect: durability
+      chance: 0.0
+      chance-per-level: 0.0
+      cooldown-seconds: 0
+      magnitude: 0.20
+      description: "Reduces equipment durability loss."
+    phoenix:
+      name: "Phoenix"
+      tier: cosmic
+      max-level: 3
+      trigger: low_health
+      effect: heal
+      chance: 0.03
+      chance-per-level: 0.01
+      cooldown-seconds: 60
+      magnitude: 0.35
+      description: "A rare emergency recovery proc with a long cooldown."
+    nullify:
+      name: "Nullify"
+      tier: legendary
+      max-level: 3
+      trigger: on_damaged
+      effect: damage_reduction
+      chance: 0.05
+      chance-per-level: 0.01
+      cooldown-seconds: 30
+      magnitude: 0.25
+      description: "Can partially negate a single incoming effect."
+    stormcaller:
+      name: "Stormcaller"
+      tier: cosmic
+      max-level: 3
+      trigger: on_hit
+      effect: damage_boost
+      chance: 0.04
+      chance-per-level: 0.01
+      cooldown-seconds: 25
+      magnitude: 0.20
+      description: "Calls a controlled burst of bonus damage."
+    soulbound:
+      name: "Soulbound"
+      tier: epic
+      max-level: 5
+      trigger: on_kill
+      effect: heal
+      chance: 0.08
+      chance-per-level: 0.02
+      cooldown-seconds: 20
+      magnitude: 0.15
+      description: "Restores a little health after a confirmed elimination."
+    voidstep:
+      name: "Voidstep"
+      tier: legendary
+      max-level: 4
+      trigger: on_damaged
+      effect: shield
+      chance: 0.06
+      chance-per-level: 0.02
+      cooldown-seconds: 20
+      magnitude: 0.18
+      description: "Creates a brief defensive window."
+    executioner:
+      name: "Executioner"
+      tier: legendary
+      max-level: 4
+      trigger: on_hit
+      effect: damage_boost
+      chance: 0.05
+      chance-per-level: 0.01
+      cooldown-seconds: 20
+      magnitude: 0.20
+      description: "Adds a measured finishing bonus against weakened opponents."
+    fortitude:
+      name: "Fortitude"
+      tier: rare
+      max-level: 5
+      trigger: on_damaged
+      effect: shield
+      chance: 0.10
+      chance-per-level: 0.02
+      cooldown-seconds: 12
+      magnitude: 0.12
+      description: "Grants a small temporary shield."
+    arcane_ward:
+      name: "Arcane Ward"
+      tier: epic
+      max-level: 5
+      trigger: on_damaged
+      effect: shield
+      chance: 0.07
+      chance-per-level: 0.02
+      cooldown-seconds: 15
+      magnitude: 0.20
+      description: "Absorbs a limited amount of incoming damage."
+    blood_pact:
+      name: "Blood Pact"
+      tier: cosmic
+      max-level: 3
+      trigger: on_hit
+      effect: damage_boost
+      chance: 0.04
+      chance-per-level: 0.01
+      cooldown-seconds: 30
+      magnitude: 0.25
+      description: "Trades a controlled amount of risk for a short offensive burst."
+    celestial:
+      name: "Celestial"
+      tier: legendary
+      max-level: 2
+      trigger: passive
+      effect: regeneration
+      chance: 0.0
+      chance-per-level: 0.0
+      cooldown-seconds: 0
+      magnitude: 0.03
+      description: "Provides a subtle passive recovery bonus."
+    venom:
+      name: "Venom"
+      tier: uncommon
+      max-level: 5
+      trigger: on_hit
+      effect: weakness
+      chance: 0.12
+      chance-per-level: 0.02
+      cooldown-seconds: 10
+      magnitude: 0.10
+      description: "Applies a brief weakening effect."
+    resilience:
+      name: "Resilience"
+      tier: rare
+      max-level: 5
+      trigger: on_damaged
+      effect: damage_reduction
+      chance: 0.08
+      chance-per-level: 0.02
+      cooldown-seconds: 12
+      magnitude: 0.10
+      description: "Reduces incoming damage by a small amount."
+
+storage:
+  database: "network.sqlite"

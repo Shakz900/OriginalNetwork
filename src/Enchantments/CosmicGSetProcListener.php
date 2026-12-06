@@ -1,0 +1,316 @@
+<?php
+declare(strict_types=1);
+
+namespace Network\Core\Enchantments;
+
+use Network\Core\Main;
+use Network\Core\Gear\CosmicArmorSetService;
+
+use pocketmine\entity\effect\EffectInstance;
+use pocketmine\entity\effect\VanillaEffects;
+use pocketmine\entity\Entity;
+use pocketmine\entity\Human;
+use pocketmine\entity\projectile\Arrow;
+use pocketmine\event\entity\EntityDamageByEntityEvent;
+use pocketmine\event\entity\EntityDeathEvent;
+use pocketmine\event\entity\EntityDamageEvent;
+use pocketmine\event\Listener;
+use pocketmine\event\player\PlayerInteractEvent;
+use pocketmine\item\VanillaItems;
+use pocketmine\player\Player;
+
+final class CosmicGSetProcListener implements Listener{
+    private array $teleblockedUntil = [];
+
+    public function __construct(private Main $plugin){}
+
+    private function isFriendlyAreaTarget(Entity $attacker,Entity $target):bool{return $this->plugin->getBotTeamMatches()->isFriendlyTestWarEntityPair($attacker,$target); }
+
+    private function entityKey(Human $entity) : string{return $entity instanceof Player ? $entity->getUniqueId()->toString() : "npc:" . $entity->getId();}
+
+    private function notify(Human $entity,string $message):void{if($entity instanceof Player){$entity->sendTip($message);}}
+
+    private function proc(Human $player, string $id, int $level, float $baseChance, int $cooldown) : bool{
+        return $this->plugin->getEnchantmentProcEngine()->tryTriggerChance(
+            $this->entityKey($player),
+            $id,
+            $level,
+            time(),
+            mt_rand() / mt_getrandmax(),
+            $baseChance,
+            0.025,
+            $cooldown,
+            0.75
+        );
+    }
+
+    public function onCombat(EntityDamageByEntityEvent $event) : void{
+        if($event->isCancelled()){return;}
+        $victim = $event->getEntity();
+        if(!$victim instanceof Human){
+            return;
+        }
+        $damager = $event->getDamager();
+        $attacker = $damager instanceof Human ? $damager : ($damager instanceof Arrow && $damager->getOwningEntity() instanceof Human ? $damager->getOwningEntity() : null);
+        if($attacker instanceof Human && $this->isFriendlyAreaTarget($attacker,$victim)){return;}
+        if($attacker instanceof Human){
+            $weapon = $attacker->getInventory()->getItemInHand();
+            $enchants = CosmicEnchantItemCodec::readItem($weapon);
+            $damage = $event->getBaseDamage();
+            if(!$attacker instanceof Player){
+                foreach($enchants as $customId=>$customLevel){
+                    $definition=$this->plugin->getEnchantments()->get($customId);
+                    if($definition===null || $definition->referenceOnly || !in_array($customId,["frostbite","plague","overload","second_wind","berserker","phoenix","stormcaller","executioner","blood_pact","vampiric"],true)){continue;}
+                    $lowHealth=$attacker->getHealth()<=$attacker->getMaxHealth()*0.40;
+                    if(!in_array($definition->trigger,[EnchantmentTrigger::ON_HIT,EnchantmentTrigger::LOW_HEALTH],true) || ($definition->trigger===EnchantmentTrigger::LOW_HEALTH && !$lowHealth) || !$this->tryDefinitionProc($attacker,$definition,$customLevel)){continue;}
+                    switch($definition->effect){
+                        case EnchantmentEffectType::DAMAGE_BOOST:
+                            if($customId!=="executioner" || $victim->getHealth()<=$victim->getMaxHealth()*0.50){$damage*=1.0+min(0.75,$definition->magnitude*$customLevel);}
+                            if($customId==="blood_pact" && $attacker->getHealth()>2.0){$attacker->setHealth($attacker->getHealth()-1.0);}
+                            break;
+                        case EnchantmentEffectType::HEAL:
+                            $heal=min(10.0,max(1.0,$definition->magnitude*$customLevel*10.0));
+                            $attacker->setHealth(min($attacker->getMaxHealth(),$attacker->getHealth()+$heal));
+                            break;
+                        case EnchantmentEffectType::SLOW:
+                            $victim->getEffects()->add(new EffectInstance(VanillaEffects::SLOWNESS(),60+20*$customLevel,min(2,intdiv($customLevel,2))));
+                            break;
+                        case EnchantmentEffectType::WEAKNESS:
+                            $victim->getEffects()->add(new EffectInstance(VanillaEffects::WEAKNESS(),80,0));
+                            break;
+                        default: break;
+                    }
+                }
+            }
+
+            if(isset($enchants["snipe"]) && $damager instanceof \pocketmine\entity\projectile\Arrow){
+                $damage *= 1.0 + min(0.75, 0.06 * $enchants["snipe"]);
+            }
+            if(isset($enchants["longbow"]) && $damager instanceof \pocketmine\entity\projectile\Arrow){
+                $damage *= 1.0 + min(0.60, 0.04 * $enchants["longbow"]);
+            }
+            if(isset($enchants["rage"]) && $this->proc($attacker, "rage", $enchants["rage"], 0.18, 5)){
+                $damage *= 1.0 + min(0.75, 0.06 * $enchants["rage"]);
+                $this->notify($attacker,"§cRAGE!");
+            }
+            if(isset($enchants["execute"]) && $victim->getHealth() <= $victim->getMaxHealth() * 0.5 && $this->proc($attacker, "execute", $enchants["execute"], 0.20, 8)){
+                $damage *= 1.0 + min(0.90, 0.10 * $enchants["execute"]);
+                $this->notify($attacker,"§4EXECUTE!");
+            }
+            if(isset($enchants["deathbringer"]) && $this->proc($attacker, "deathbringer", $enchants["deathbringer"], 0.08, 12)){
+                $damage *= 2.0;
+            }
+            if(isset($enchants["lifesteal"]) && $this->proc($attacker, "lifesteal", $enchants["lifesteal"], 0.22, 4)){
+                $heal = min(6.0, max(0.5, $damage * min(0.30, 0.04 * $enchants["lifesteal"])));
+                $attacker->setHealth(min($attacker->getMaxHealth(), $attacker->getHealth() + $heal));
+                $this->notify($attacker,"§c❤ Lifesteal +".number_format($heal, 1));
+            }
+            if(isset($enchants["vampire"]) && $this->proc($attacker, "vampire", $enchants["vampire"], 0.18, 6)){
+                $heal = min(4.0, 0.5 * $enchants["vampire"]);
+                $attacker->setHealth(min($attacker->getMaxHealth(), $attacker->getHealth() + $heal));
+                $this->notify($attacker,"§cVampire +".number_format($heal, 1));
+            }
+            if(isset($enchants["disarmor"]) && $this->proc($attacker, "disarmor", $enchants["disarmor"], 0.04, 12)){
+                $armor = $victim->getArmorInventory();
+                $slots = [];
+                foreach($armor->getContents() as $slot => $item){
+                    if(!$item->isNull()){
+                        $slots[] = $slot;
+                    }
+                }
+                if($slots !== []){
+                    $slot = $slots[array_rand($slots)];
+                    $item = $armor->getItem($slot);
+                    $armor->setItem($slot, VanillaItems::AIR());
+                    $victim->getWorld()->dropItem($victim->getPosition(), $item);
+                    $this->notify($attacker,"§cDisarmor removed one enemy armour piece!");
+                }
+            }
+            if(isset($enchants["trap"]) && $this->proc($attacker, "trap", $enchants["trap"], 0.18, 8)){
+                $victim->getEffects()->add(new EffectInstance(VanillaEffects::SLOWNESS(), 60 + 20 * $enchants["trap"], min(3, intdiv($enchants["trap"], 2))));
+                $this->notify($victim,"§cTRAPPED");
+            }
+            if(isset($enchants["virus"]) && $this->proc($attacker, "virus", $enchants["virus"], 0.16, 10)){
+                $victim->getEffects()->add(new EffectInstance(VanillaEffects::POISON(), 60 + 20 * $enchants["virus"], min(2, intdiv($enchants["virus"], 2))));
+                $victim->getEffects()->add(new EffectInstance(VanillaEffects::WEAKNESS(), 60, 0));
+            }
+            if(isset($enchants["teleblock"]) && CosmicEnchantItemCodec::hasSoulGem($attacker) && $this->proc($attacker, "teleblock", $enchants["teleblock"], 0.16, 12)){
+                CosmicEnchantItemCodec::consumeSoulGem($attacker);
+                $victim->getEffects()->add(new EffectInstance(VanillaEffects::SLOWNESS(), 50 + 10 * $enchants["teleblock"], 1));
+                $victim->getEffects()->add(new EffectInstance(VanillaEffects::BLINDNESS(), 40, 0));
+                if($victim instanceof Player){$this->teleblockedUntil[$victim->getUniqueId()->toString()] = time() + 4 + min(4, $enchants["teleblock"]);}
+                $this->notify($victim,"§5TELEBLOCK");
+            }
+            if(isset($enchants["divine_immolation"]) && CosmicEnchantItemCodec::hasSoulGem($attacker) && $this->proc($attacker, "divine_immolation", $enchants["divine_immolation"], 0.12, 12)){
+                CosmicEnchantItemCodec::consumeSoulGem($attacker);
+                foreach($victim->getWorld()->getPlayers() as $nearby){
+                    if($nearby === $attacker || $nearby === $victim || !$nearby->isAlive() || $this->isFriendlyAreaTarget($attacker,$nearby)){
+                        continue;
+                    }
+                    if($nearby->getPosition()->distanceSquared($victim->getPosition()) <= 9.0){
+                        $nearby->setOnFire(2 + min(4, $enchants["divine_immolation"]));
+                        $nearby->attack(new EntityDamageEvent($nearby, EntityDamageEvent::CAUSE_MAGIC, min(4.0, 0.5 * $enchants["divine_immolation"])));
+                    }
+                }
+                $victim->setOnFire(3);
+                $this->notify($attacker,"§6DIVINE IMMOLATION");
+            }
+            if(isset($enchants["cleave"]) && $this->proc($attacker, "cleave", $enchants["cleave"], 0.20, 5)){
+                foreach($victim->getWorld()->getPlayers() as $nearby){
+                    if($nearby === $victim || $nearby === $attacker || !$nearby->isAlive() || $this->isFriendlyAreaTarget($attacker,$nearby)){
+                        continue;
+                    }
+                    if($nearby->getPosition()->distanceSquared($victim->getPosition()) <= 4.0){
+                        $nearby->attack(new EntityDamageEvent($nearby, EntityDamageEvent::CAUSE_ENTITY_ATTACK, max(1.0, $damage * min(0.35, 0.05 * $enchants["cleave"]))));
+                    }
+                }
+            }
+            if(isset($enchants["blessed"]) && $this->proc($attacker, "blessed", $enchants["blessed"], 0.16, 8)){
+                $attacker->getEffects()->add(new EffectInstance(VanillaEffects::REGENERATION(), 60 + 20 * $enchants["blessed"], 0));
+                $attacker->getEffects()->add(new EffectInstance(VanillaEffects::RESISTANCE(), 60, 0));
+                $this->notify($attacker,"§aBLESSED");
+            }
+            if(isset($enchants["enrage"]) && $this->proc($attacker, "enrage", $enchants["enrage"], 0.18, 8)){
+                $attacker->getEffects()->add(new EffectInstance(VanillaEffects::STRENGTH(), 80, min(2, intdiv($enchants["enrage"], 2))));
+            }
+            $event->setBaseDamage($damage);
+        }
+
+        $defenderArmor = $victim->getArmorInventory();
+        if($attacker instanceof Human && CosmicArmorSetService::getEquippedSet($victim) === "mother_of_yijki" && !$this->isFriendlyAreaTarget($victim,$attacker) && $this->proc($victim,"yijki_revenge",1,0.12,12)){
+            $attacker->attack(new EntityDamageEvent($attacker,EntityDamageEvent::CAUSE_MAGIC,3.0));
+            $attacker->getEffects()->add(new EffectInstance(VanillaEffects::SLOWNESS(),50,1));
+            $dx=$attacker->getPosition()->x-$victim->getPosition()->x;
+            $dz=$attacker->getPosition()->z-$victim->getPosition()->z;
+            $length=max(0.001,sqrt($dx*$dx+$dz*$dz));
+            $attacker->setMotion(new \pocketmine\math\Vector3(($dx/$length)*0.75,0.3,($dz/$length)*0.75));
+            $this->notify($victim,"�eREVENGE OF YIJKI");
+        }
+        $defense = 0.0;
+        $armorEnchants = [];
+        foreach($defenderArmor->getContents() as $piece){
+            foreach(CosmicEnchantItemCodec::readItem($piece) as $id => $level){
+                $armorEnchants[$id] = max((int)($armorEnchants[$id] ?? 0), $level);
+            }
+        }
+        foreach($armorEnchants as $customId=>$customLevel){
+            if(in_array($customId,["valor","overload","guardians","enlighted","angelic","immortal","nature_wrath","natures_wrath","shockwave","smoke_bomb","gears","springs","armored","tank","arrow_deflect"],true)){continue;}
+            $definition=$this->plugin->getEnchantments()->get($customId);
+            if($definition===null || $definition->referenceOnly){continue;}
+            if($definition->trigger===EnchantmentTrigger::PASSIVE){
+                if($definition->effect===EnchantmentEffectType::REGENERATION){$victim->getEffects()->add(new EffectInstance(VanillaEffects::REGENERATION(),40,0));}
+                continue;
+            }
+            $lowHealth=$victim->getHealth()<=$victim->getMaxHealth()*0.40;
+            if(!in_array($definition->trigger,[EnchantmentTrigger::ON_DAMAGED,EnchantmentTrigger::LOW_HEALTH],true) || ($definition->trigger===EnchantmentTrigger::LOW_HEALTH && !$lowHealth)){continue;}
+            if(!$this->tryDefinitionProc($victim,$definition,$customLevel)){continue;}
+            $wouldBeLethal=$event->getFinalDamage()>=$victim->getHealth();
+            switch($definition->effect){
+                case EnchantmentEffectType::DAMAGE_REDUCTION:
+                    $defense+=min(0.55,$definition->magnitude*$customLevel);
+                    break;
+                case EnchantmentEffectType::HEAL:
+                    $heal=min(12.0,max(1.0,$definition->magnitude*$customLevel*10.0));
+                    $victim->setHealth(min($victim->getMaxHealth(),$victim->getHealth()+$heal));
+                    break;
+                case EnchantmentEffectType::REGENERATION:
+                    $victim->getEffects()->add(new EffectInstance(VanillaEffects::REGENERATION(),80,min(1,intdiv($customLevel,3))));
+                    break;
+                case EnchantmentEffectType::SHIELD:
+                    $victim->getEffects()->add(new EffectInstance(VanillaEffects::RESISTANCE(),60+10*$customLevel,min(1,intdiv($customLevel,3))));
+                    if($customId==="voidstep"){$victim->getEffects()->add(new EffectInstance(VanillaEffects::SPEED(),60,1));$victim->getEffects()->add(new EffectInstance(VanillaEffects::INVISIBILITY(),40,0));}
+                    break;
+                default: break;
+            }
+            if($customId==="phoenix" && $wouldBeLethal && $lowHealth){$event->cancel();$victim->setHealth(min($victim->getMaxHealth(),12.0));$victim->getEffects()->add(new EffectInstance(VanillaEffects::REGENERATION(),100,1));}
+        }
+        $defense += min(0.12, 0.02 * ($armorEnchants["valor"] ?? 0));
+        $defense += min(0.10, 0.015 * ($armorEnchants["overload"] ?? 0));
+        if(isset($armorEnchants["guardians"]) && $this->proc($victim, "guardians", $armorEnchants["guardians"], 0.12, 8)){
+            $defense += min(0.35, 0.06 * $armorEnchants["guardians"]);
+            $this->notify($victim,"§bGUARDIANS");
+        }
+        if(isset($armorEnchants["enlighted"]) && $this->proc($victim, "enlighted", $armorEnchants["enlighted"], 0.10, 8)){
+            $heal = min(4.0, 0.75 * $armorEnchants["enlighted"]);
+            $victim->setHealth(min($victim->getMaxHealth(), $victim->getHealth() + $heal));
+            $this->notify($victim,"§aENLIGHTED +".number_format($heal, 1));
+        }
+        if(isset($armorEnchants["angelic"]) && $this->proc($victim, "angelic", $armorEnchants["angelic"], 0.12, 8)){
+            $heal = min(4.0, 0.5 * $armorEnchants["angelic"]);
+            $victim->setHealth(min($victim->getMaxHealth(), $victim->getHealth() + $heal));
+        }
+        if(isset($armorEnchants["immortal"]) && CosmicEnchantItemCodec::hasSoulGem($victim) && $event->getFinalDamage() >= $victim->getHealth() && $this->proc($victim, "immortal", $armorEnchants["immortal"], 0.025, 180)){
+            CosmicEnchantItemCodec::consumeSoulGem($victim);
+            $event->cancel();
+            $victim->setHealth(1.0);
+            $victim->getEffects()->add(new EffectInstance(VanillaEffects::REGENERATION(), 100, 1));
+            $this->notify($victim,"§dIMMORTAL activated — death prevented!");
+            return;
+        }
+        $natureWrathLevel=(int)($armorEnchants["natures_wrath"] ?? $armorEnchants["nature_wrath"] ?? 0);
+        if($natureWrathLevel > 0 && $attacker instanceof Human && CosmicEnchantItemCodec::hasSoulGem($victim) && !$this->isFriendlyAreaTarget($victim,$attacker) && $this->proc($victim, "nature_wrath", $natureWrathLevel, 0.12, 10)){
+            CosmicEnchantItemCodec::consumeSoulGem($victim);
+            $attacker->attack(new EntityDamageEvent($attacker, EntityDamageEvent::CAUSE_MAGIC, min(5.0, 0.75 * $natureWrathLevel)));
+            $this->notify($attacker,"§2NATURE'S WRATH");
+        }
+        if(isset($armorEnchants["shockwave"]) && $attacker instanceof Human && $this->proc($victim, "shockwave", $armorEnchants["shockwave"], 0.10, 10)){
+            $dx=$attacker->getPosition()->x-$victim->getPosition()->x;
+            $dz=$attacker->getPosition()->z-$victim->getPosition()->z;
+            $length=max(0.001,sqrt($dx*$dx+$dz*$dz));
+            $attacker->setMotion(new \pocketmine\math\Vector3(($dx/$length)*0.9,0.35,($dz/$length)*0.9));
+            $this->notify($victim,"§bSHOCKWAVE");
+        }
+        if(isset($armorEnchants["smoke_bomb"]) && $this->proc($victim, "smoke_bomb", $armorEnchants["smoke_bomb"], 0.10, 18)){
+            $victim->getEffects()->add(new EffectInstance(VanillaEffects::INVISIBILITY(), 60, 0));
+            $victim->getEffects()->add(new EffectInstance(VanillaEffects::SPEED(), 80, 1));
+        }
+        if(isset($armorEnchants["gears"])){
+            $victim->getEffects()->add(new EffectInstance(VanillaEffects::SPEED(), 40, min(2, intdiv($armorEnchants["gears"], 2))));
+        }
+        if(isset($armorEnchants["springs"])){
+            $victim->getEffects()->add(new EffectInstance(VanillaEffects::JUMP_BOOST(), 40, min(2, intdiv($armorEnchants["springs"], 2))));
+        }
+        if($defense > 0.0){
+            $event->setBaseDamage($event->getBaseDamage() * max(0.45, 1.0 - $defense));
+        }
+    }
+    public function onEntityDeath(EntityDeathEvent $event):void{
+        $cause=$event->getEntity()->getLastDamageCause();
+        if(!$cause instanceof EntityDamageByEntityEvent){return;}
+        $damager=$cause->getDamager();
+        $attacker=$damager instanceof Human ? $damager : ($damager instanceof Arrow && $damager->getOwningEntity() instanceof Human ? $damager->getOwningEntity() : null);
+        if(!$attacker instanceof Human){return;}
+        $enchants=CosmicEnchantItemCodec::readItem($attacker->getInventory()->getItemInHand());
+        $level=(int)($enchants["soulbound"]??0);
+        $definition=$this->plugin->getEnchantments()->get("soulbound");
+        if($level>0 && $definition!==null && $this->tryDefinitionProc($attacker,$definition,$level)){
+            $heal=min(8.0,max(1.0,$definition->magnitude*$level*10.0));
+            $attacker->setHealth(min($attacker->getMaxHealth(),$attacker->getHealth()+$heal));
+            $this->notify($attacker,"§dSOULBOUND +".number_format($heal,1));
+        }
+    }
+        public function onPearlUse(PlayerInteractEvent $event) : void{
+        $player=$event->getPlayer();
+        $until=$this->teleblockedUntil[$player->getUniqueId()->toString()]??0;
+        if($until<=time()){
+            return;
+        }
+        $item=$event->getItem();
+        if($item->getTypeId()===VanillaItems::ENDER_PEARL()->getTypeId()){
+            $event->cancel();
+            $player->sendTip("§5TELEBLOCKED §7".($until-time())."s");
+        }
+    }
+    public function onFallDamage(EntityDamageEvent $event) : void{
+        if(!$event->getEntity() instanceof Player || $event->getCause() !== EntityDamageEvent::CAUSE_FALL){
+            return;
+        }
+        $boots = $event->getEntity()->getArmorInventory()->getBoots();
+        $enchants = CosmicEnchantItemCodec::readItem($boots);
+        $level = max($enchants["featherweight"] ?? 0, $enchants["anti_gravity"] ?? 0, $enchants["ethereal_dodge"] ?? 0, CosmicEnchantItemCodec::readItem($event->getEntity()->getInventory()->getItemInHand())["featherweight"] ?? 0);
+        if(isset($enchants["ethereal_dodge"]) && $enchants["ethereal_dodge"]>0){$event->cancel();return;}
+        if($level > 0){
+            $event->setBaseDamage($event->getBaseDamage() * max(0.0, 1.0 - min(0.90, 0.15 * $level)));
+        }
+    }
+}

@@ -1,0 +1,665 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Network\Core\Storage;
+
+use SQLite3;
+use SQLite3Result;
+use RuntimeException;
+use Throwable;
+
+final class Database{
+
+    private SQLite3 $connection;
+
+    public function __construct(string $path){
+        $directory = dirname($path);
+        if(!is_dir($directory) && !mkdir($directory, 0777, true) && !is_dir($directory)){
+            throw new RuntimeException("Unable to create database directory: " . $directory);
+        }
+
+        $this->connection = new SQLite3($path);
+        $this->connection->busyTimeout(5000);
+        $this->connection->exec("PRAGMA foreign_keys = ON");
+        $this->connection->exec("PRAGMA journal_mode = WAL");
+        $this->connection->exec("PRAGMA synchronous = NORMAL");
+    }
+
+    public function initialize() : void{
+        $schema = [
+            "CREATE TABLE IF NOT EXISTS players (
+                uuid TEXT PRIMARY KEY,
+                last_name TEXT NOT NULL,
+                first_join INTEGER NOT NULL,
+                last_seen INTEGER NOT NULL
+            )",
+            "CREATE TABLE IF NOT EXISTS practice_profiles (
+                uuid TEXT PRIMARY KEY,
+                rating INTEGER NOT NULL DEFAULT 1000,
+                wins INTEGER NOT NULL DEFAULT 0,
+                losses INTEGER NOT NULL DEFAULT 0,
+                streak INTEGER NOT NULL DEFAULT 0,
+                best_streak INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY(uuid) REFERENCES players(uuid) ON DELETE CASCADE
+            )",
+            "CREATE TABLE IF NOT EXISTS practice_ratings (
+                uuid TEXT NOT NULL,
+                kit_id TEXT NOT NULL,
+                rating INTEGER NOT NULL DEFAULT 1000,
+                wins INTEGER NOT NULL DEFAULT 0,
+                losses INTEGER NOT NULL DEFAULT 0,
+                streak INTEGER NOT NULL DEFAULT 0,
+                best_streak INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(uuid, kit_id),
+                FOREIGN KEY(uuid) REFERENCES players(uuid) ON DELETE CASCADE
+            )",
+            "CREATE TABLE IF NOT EXISTS faction_profiles (
+                uuid TEXT PRIMARY KEY,
+                level INTEGER NOT NULL DEFAULT 1,
+                experience INTEGER NOT NULL DEFAULT 0,
+                coins INTEGER NOT NULL DEFAULT 0,
+                kills INTEGER NOT NULL DEFAULT 0,
+                deaths INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY(uuid) REFERENCES players(uuid) ON DELETE CASCADE
+            )",
+            "CREATE TABLE IF NOT EXISTS matches (
+                match_id TEXT PRIMARY KEY,
+                mode TEXT NOT NULL,
+                status TEXT NOT NULL,
+                started_at INTEGER NOT NULL,
+                ended_at INTEGER
+            )",
+            "CREATE TABLE IF NOT EXISTS practice_match_results (
+                match_id TEXT PRIMARY KEY,
+                kit_id TEXT NOT NULL,
+                ranked INTEGER NOT NULL,
+                winner_uuid TEXT NOT NULL,
+                loser_uuid TEXT NOT NULL,
+                winner_rating_after INTEGER NOT NULL,
+                loser_rating_after INTEGER NOT NULL,
+                started_at INTEGER NOT NULL,
+                ended_at INTEGER NOT NULL,
+                FOREIGN KEY(winner_uuid) REFERENCES players(uuid),
+                FOREIGN KEY(loser_uuid) REFERENCES players(uuid)
+            )",
+            "CREATE TABLE IF NOT EXISTS factions (
+                faction_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                leader_uuid TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                description TEXT NOT NULL DEFAULT ''
+            )",
+            "CREATE TABLE IF NOT EXISTS faction_members (
+                faction_id TEXT NOT NULL,
+                uuid TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'member',
+                joined_at INTEGER NOT NULL,
+                PRIMARY KEY(faction_id, uuid),
+                FOREIGN KEY(faction_id) REFERENCES factions(faction_id) ON DELETE CASCADE,
+                FOREIGN KEY(uuid) REFERENCES players(uuid) ON DELETE CASCADE
+            )",
+            "CREATE TABLE IF NOT EXISTS enchant_definitions (
+                enchant_id TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                tier TEXT NOT NULL,
+                max_level INTEGER NOT NULL,
+                trigger_type TEXT NOT NULL,
+                description TEXT NOT NULL,
+                settings_json TEXT NOT NULL DEFAULT '{}'
+            )",
+            "CREATE TABLE IF NOT EXISTS player_enchants (
+                uuid TEXT NOT NULL,
+                enchant_id TEXT NOT NULL,
+                level INTEGER NOT NULL DEFAULT 1,
+                equipment_slot TEXT NOT NULL,
+                PRIMARY KEY(uuid, enchant_id, equipment_slot),
+                FOREIGN KEY(uuid) REFERENCES players(uuid) ON DELETE CASCADE,
+                FOREIGN KEY(enchant_id) REFERENCES enchant_definitions(enchant_id)
+            )",
+            "CREATE TABLE IF NOT EXISTS bot_profiles (
+                bot_id TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                difficulty TEXT NOT NULL,
+                profile_json TEXT NOT NULL
+            )",
+            "CREATE INDEX IF NOT EXISTS idx_practice_rating ON practice_profiles(rating DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_practice_kit_rating ON practice_ratings(kit_id, rating DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_faction_members_uuid ON faction_members(uuid)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_faction_single_membership ON faction_members(uuid)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_factions_name_ci ON factions(LOWER(name))",
+            "CREATE INDEX IF NOT EXISTS idx_matches_mode_status ON matches(mode, status)",
+            "CREATE INDEX IF NOT EXISTS idx_practice_results_kit ON practice_match_results(kit_id, ranked, ended_at DESC)"
+        ];
+
+        foreach($schema as $statement){
+            if(!$this->connection->exec($statement)){
+                throw new RuntimeException("SQLite schema error: " . $this->connection->lastErrorMsg());
+            }
+        }
+    }
+
+    public function touchPlayer(string $uuid, string $name) : void{
+        $now = time();
+        $statement = $this->connection->prepare(
+            "INSERT INTO players(uuid, last_name, first_join, last_seen)
+             VALUES(:uuid, :name, :first_join, :last_seen)
+             ON CONFLICT(uuid) DO UPDATE SET last_name = excluded.last_name, last_seen = excluded.last_seen"
+        );
+        if($statement === false){
+            throw new RuntimeException("Unable to prepare player upsert: " . $this->connection->lastErrorMsg());
+        }
+        $statement->bindValue(":uuid", $uuid, SQLITE3_TEXT);
+        $statement->bindValue(":name", $name, SQLITE3_TEXT);
+        $statement->bindValue(":first_join", $now, SQLITE3_INTEGER);
+        $statement->bindValue(":last_seen", $now, SQLITE3_INTEGER);
+        if($statement->execute() === false){
+            throw new RuntimeException("Unable to save player: " . $this->connection->lastErrorMsg());
+        }
+
+        $this->insertDefaultProfile("practice_profiles", $uuid);
+        $this->insertDefaultProfile("faction_profiles", $uuid);
+    }
+
+    private function insertDefaultProfile(string $table, string $uuid) : void{
+        if(!in_array($table, ["practice_profiles", "faction_profiles"], true)){
+            throw new RuntimeException("Unsupported profile table");
+        }
+        $statement = $this->connection->prepare("INSERT OR IGNORE INTO " . $table . "(uuid) VALUES(:uuid)");
+        if($statement === false){
+            throw new RuntimeException("Unable to prepare default profile: " . $this->connection->lastErrorMsg());
+        }
+        $statement->bindValue(":uuid", $uuid, SQLITE3_TEXT);
+        if($statement->execute() === false){
+            throw new RuntimeException("Unable to create default profile: " . $this->connection->lastErrorMsg());
+        }
+    }
+
+    public function getPracticeProfile(string $uuid) : array{
+        $statement = $this->connection->prepare(
+            "SELECT rating, wins, losses, streak, best_streak FROM practice_profiles WHERE uuid = :uuid"
+        );
+        if($statement === false){
+            throw new RuntimeException("Unable to prepare Practice profile query");
+        }
+        $statement->bindValue(":uuid", $uuid, SQLITE3_TEXT);
+        $result = $statement->execute();
+        $row = $result instanceof SQLite3Result ? $result->fetchArray(SQLITE3_ASSOC) : false;
+        return is_array($row) ? $row : ["rating" => 1000, "wins" => 0, "losses" => 0, "streak" => 0, "best_streak" => 0];
+    }
+
+    public function getPracticeRating(string $uuid, string $kitId) : int{
+        $statement = $this->connection->prepare(
+            "SELECT rating FROM practice_ratings WHERE uuid = :uuid AND kit_id = :kit"
+        );
+        if($statement === false){
+            throw new RuntimeException("Unable to prepare kit rating query");
+        }
+        $statement->bindValue(":uuid", $uuid, SQLITE3_TEXT);
+        $statement->bindValue(":kit", strtolower($kitId), SQLITE3_TEXT);
+        $result = $statement->execute();
+        $row = $result instanceof SQLite3Result ? $result->fetchArray(SQLITE3_ASSOC) : false;
+        return is_array($row) ? (int) $row["rating"] : 1000;
+    }
+
+    public function recordPracticeDuel(
+        string $matchId,
+        string $kitId,
+        bool $ranked,
+        string $winnerUuid,
+        string $loserUuid,
+        int $winnerRatingAfter,
+        int $loserRatingAfter,
+        int $startedAt,
+        int $endedAt
+    ) : void{
+        if($matchId === "" || $kitId === "" || $winnerUuid === "" || $loserUuid === "" || $winnerUuid === $loserUuid){
+            throw new RuntimeException("Invalid Practice match result identity");
+        }
+        if(min($winnerRatingAfter, $loserRatingAfter, $startedAt, $endedAt) < 0 || $endedAt < $startedAt){
+            throw new RuntimeException("Invalid Practice match result values");
+        }
+
+        if(!$this->connection->exec("BEGIN IMMEDIATE")){
+            throw new RuntimeException("Unable to begin Practice result transaction");
+        }
+
+        try{
+            $this->upsertRating($winnerUuid, $kitId, $winnerRatingAfter, true);
+            $this->upsertRating($loserUuid, $kitId, $loserRatingAfter, false);
+
+            $profileWinner = $this->connection->prepare(
+                "UPDATE practice_profiles SET wins = wins + 1, streak = streak + 1,
+                 best_streak = MAX(best_streak, streak + 1) WHERE uuid = :uuid"
+            );
+            $profileLoser = $this->connection->prepare(
+                "UPDATE practice_profiles SET losses = losses + 1, streak = 0 WHERE uuid = :uuid"
+            );
+            foreach([[$profileWinner, $winnerUuid], [$profileLoser, $loserUuid]] as [$statement, $uuid]){
+                if($statement === false){
+                    throw new RuntimeException("Unable to prepare aggregate Practice result update");
+                }
+                $statement->bindValue(":uuid", $uuid, SQLITE3_TEXT);
+                if($statement->execute() === false){
+                    throw new RuntimeException("Unable to update aggregate Practice result");
+                }
+            }
+
+            $insert = $this->connection->prepare(
+                "INSERT INTO practice_match_results(
+                    match_id, kit_id, ranked, winner_uuid, loser_uuid,
+                    winner_rating_after, loser_rating_after, started_at, ended_at
+                ) VALUES(
+                    :match_id, :kit_id, :ranked, :winner, :loser,
+                    :winner_rating, :loser_rating, :started, :ended
+                )"
+            );
+            if($insert === false){
+                throw new RuntimeException("Unable to prepare Practice result insert");
+            }
+            $insert->bindValue(":match_id", $matchId, SQLITE3_TEXT);
+            $insert->bindValue(":kit_id", strtolower($kitId), SQLITE3_TEXT);
+            $insert->bindValue(":ranked", $ranked ? 1 : 0, SQLITE3_INTEGER);
+            $insert->bindValue(":winner", $winnerUuid, SQLITE3_TEXT);
+            $insert->bindValue(":loser", $loserUuid, SQLITE3_TEXT);
+            $insert->bindValue(":winner_rating", $winnerRatingAfter, SQLITE3_INTEGER);
+            $insert->bindValue(":loser_rating", $loserRatingAfter, SQLITE3_INTEGER);
+            $insert->bindValue(":started", $startedAt, SQLITE3_INTEGER);
+            $insert->bindValue(":ended", $endedAt, SQLITE3_INTEGER);
+            if($insert->execute() === false){
+                throw new RuntimeException("Unable to insert Practice result: " . $this->connection->lastErrorMsg());
+            }
+
+            if(!$this->connection->exec("COMMIT")){
+                throw new RuntimeException("Unable to commit Practice result transaction");
+            }
+        }catch(Throwable $exception){
+            $this->connection->exec("ROLLBACK");
+            throw $exception;
+        }
+    }
+
+    private function upsertRating(string $uuid, string $kitId, int $rating, bool $won) : void{
+        $sql = $won
+            ? "INSERT INTO practice_ratings(uuid, kit_id, rating, wins, losses, streak, best_streak)
+               VALUES(:uuid, :kit, :rating, 1, 0, 1, 1)
+               ON CONFLICT(uuid, kit_id) DO UPDATE SET
+                 rating = excluded.rating, wins = wins + 1, streak = streak + 1,
+                 best_streak = MAX(best_streak, streak + 1)"
+            : "INSERT INTO practice_ratings(uuid, kit_id, rating, wins, losses, streak, best_streak)
+               VALUES(:uuid, :kit, :rating, 0, 1, 0, 0)
+               ON CONFLICT(uuid, kit_id) DO UPDATE SET
+                 rating = excluded.rating, losses = losses + 1, streak = 0";
+        $statement = $this->connection->prepare($sql);
+        if($statement === false){
+            throw new RuntimeException("Unable to prepare kit rating upsert");
+        }
+        $statement->bindValue(":uuid", $uuid, SQLITE3_TEXT);
+        $statement->bindValue(":kit", strtolower($kitId), SQLITE3_TEXT);
+        $statement->bindValue(":rating", $rating, SQLITE3_INTEGER);
+        if($statement->execute() === false){
+            throw new RuntimeException("Unable to update kit rating: " . $this->connection->lastErrorMsg());
+        }
+    }
+
+    public function isFactionNameTaken(string $name) : bool{
+        $statement = $this->connection->prepare("SELECT 1 FROM factions WHERE name = :name COLLATE NOCASE LIMIT 1");
+        if($statement === false){
+            throw new RuntimeException("Unable to prepare faction name lookup");
+        }
+        $statement->bindValue(":name", $name, SQLITE3_TEXT);
+        $result = $statement->execute();
+        return $result instanceof SQLite3Result && $result->fetchArray(SQLITE3_NUM) !== false;
+    }
+
+    public function getFactionForPlayer(string $uuid) : ?array{
+        $statement = $this->connection->prepare(
+            "SELECT f.faction_id, f.name, f.leader_uuid, f.created_at, f.description, fm.role,
+                    (SELECT COUNT(*) FROM faction_members all_members WHERE all_members.faction_id = f.faction_id) AS member_count
+             FROM faction_members fm
+             INNER JOIN factions f ON f.faction_id = fm.faction_id
+             WHERE fm.uuid = :uuid LIMIT 1"
+        );
+        if($statement === false){
+            throw new RuntimeException("Unable to prepare player faction lookup");
+        }
+        $statement->bindValue(":uuid", $uuid, SQLITE3_TEXT);
+        $result = $statement->execute();
+        $row = $result instanceof SQLite3Result ? $result->fetchArray(SQLITE3_ASSOC) : false;
+        return is_array($row) ? $row : null;
+    }
+
+    public function getFactionByName(string $name) : ?array{
+        $statement = $this->connection->prepare(
+            "SELECT faction_id, name, leader_uuid, created_at, description FROM factions WHERE name = :name COLLATE NOCASE LIMIT 1"
+        );
+        if($statement === false){
+            throw new RuntimeException("Unable to prepare faction lookup");
+        }
+        $statement->bindValue(":name", $name, SQLITE3_TEXT);
+        $result = $statement->execute();
+        $row = $result instanceof SQLite3Result ? $result->fetchArray(SQLITE3_ASSOC) : false;
+        return is_array($row) ? $row : null;
+    }
+
+    public function getFactionById(string $factionId) : ?array{
+        $statement = $this->connection->prepare(
+            "SELECT faction_id, name, leader_uuid, created_at, description FROM factions WHERE faction_id = :id LIMIT 1"
+        );
+        if($statement === false){
+            throw new RuntimeException("Unable to prepare faction ID lookup");
+        }
+        $statement->bindValue(":id", $factionId, SQLITE3_TEXT);
+        $result = $statement->execute();
+        $row = $result instanceof SQLite3Result ? $result->fetchArray(SQLITE3_ASSOC) : false;
+        return is_array($row) ? $row : null;
+    }
+
+    public function createFaction(string $factionId, string $name, string $leaderUuid, int $createdAt) : void{
+        if($factionId === "" || $name === "" || $leaderUuid === "" || $createdAt < 0){
+            throw new RuntimeException("Invalid faction creation data");
+        }
+        if(!$this->connection->exec("BEGIN IMMEDIATE")){
+            throw new RuntimeException("Unable to begin faction creation transaction");
+        }
+        try{
+            $faction = $this->connection->prepare(
+                "INSERT INTO factions(faction_id, name, leader_uuid, created_at) VALUES(:id, :name, :leader, :created)"
+            );
+            if($faction === false){
+                throw new RuntimeException("Unable to prepare faction creation");
+            }
+            $faction->bindValue(":id", $factionId, SQLITE3_TEXT);
+            $faction->bindValue(":name", $name, SQLITE3_TEXT);
+            $faction->bindValue(":leader", $leaderUuid, SQLITE3_TEXT);
+            $faction->bindValue(":created", $createdAt, SQLITE3_INTEGER);
+            if($faction->execute() === false){
+                throw new RuntimeException("Could not create faction: " . $this->connection->lastErrorMsg());
+            }
+
+            $member = $this->connection->prepare(
+                "INSERT INTO faction_members(faction_id, uuid, role, joined_at) VALUES(:id, :uuid, 'leader', :joined)"
+            );
+            if($member === false){
+                throw new RuntimeException("Unable to prepare faction leader membership");
+            }
+            $member->bindValue(":id", $factionId, SQLITE3_TEXT);
+            $member->bindValue(":uuid", $leaderUuid, SQLITE3_TEXT);
+            $member->bindValue(":joined", $createdAt, SQLITE3_INTEGER);
+            if($member->execute() === false){
+                throw new RuntimeException("Could not add faction leader: " . $this->connection->lastErrorMsg());
+            }
+            if(!$this->connection->exec("COMMIT")){
+                throw new RuntimeException("Unable to commit faction creation");
+            }
+        }catch(Throwable $exception){
+            $this->connection->exec("ROLLBACK");
+            throw $exception;
+        }
+    }
+
+    public function addFactionMember(string $factionId, string $uuid, int $joinedAt) : void{
+        $statement = $this->connection->prepare(
+            "INSERT INTO faction_members(faction_id, uuid, role, joined_at) VALUES(:id, :uuid, 'member', :joined)"
+        );
+        if($statement === false){
+            throw new RuntimeException("Unable to prepare faction membership insert");
+        }
+        $statement->bindValue(":id", $factionId, SQLITE3_TEXT);
+        $statement->bindValue(":uuid", $uuid, SQLITE3_TEXT);
+        $statement->bindValue(":joined", $joinedAt, SQLITE3_INTEGER);
+        if($statement->execute() === false){
+            throw new RuntimeException("Could not add faction member: " . $this->connection->lastErrorMsg());
+        }
+    }
+
+    public function setFactionMemberRole(string $factionId, string $uuid, string $role) : bool{
+        if(!in_array($role, ["member", "officer"], true)){
+            throw new RuntimeException("Invalid faction member role");
+        }
+        $statement = $this->connection->prepare(
+            "UPDATE faction_members SET role = :role WHERE faction_id = :faction AND uuid = :uuid AND role <> 'leader'"
+        );
+        if($statement === false){
+            throw new RuntimeException("Unable to prepare faction role update");
+        }
+        $statement->bindValue(":role", $role, SQLITE3_TEXT);
+        $statement->bindValue(":faction", $factionId, SQLITE3_TEXT);
+        $statement->bindValue(":uuid", $uuid, SQLITE3_TEXT);
+        if($statement->execute() === false){
+            throw new RuntimeException("Could not update faction role: " . $this->connection->lastErrorMsg());
+        }
+        return $this->connection->changes() > 0;
+    }
+
+    public function transferFactionLeadership(string $factionId, string $currentLeaderUuid, string $newLeaderUuid) : bool{
+        if($currentLeaderUuid === $newLeaderUuid || !$this->connection->exec("BEGIN IMMEDIATE")){
+            return false;
+        }
+        try{
+            $check = $this->connection->prepare(
+                "SELECT 1 FROM faction_members WHERE faction_id = :faction AND uuid = :uuid LIMIT 1"
+            );
+            if($check === false){ throw new RuntimeException("Unable to prepare leadership transfer check"); }
+            $check->bindValue(":faction", $factionId, SQLITE3_TEXT);
+            $check->bindValue(":uuid", $newLeaderUuid, SQLITE3_TEXT);
+            $result = $check->execute();
+            if(!$result instanceof SQLite3Result || $result->fetchArray(SQLITE3_NUM) === false){
+                $this->connection->exec("ROLLBACK");
+                return false;
+            }
+            $old = $this->connection->prepare("UPDATE faction_members SET role = 'member' WHERE faction_id = :faction AND uuid = :uuid AND role = 'leader'");
+            $new = $this->connection->prepare("UPDATE faction_members SET role = 'leader' WHERE faction_id = :faction AND uuid = :uuid");
+            $leader = $this->connection->prepare("UPDATE factions SET leader_uuid = :new WHERE faction_id = :faction AND leader_uuid = :old");
+            if($old === false || $new === false || $leader === false){ throw new RuntimeException("Unable to prepare leadership transfer"); }
+            foreach([[$old, ":faction", $factionId],[$old, ":uuid", $currentLeaderUuid],[$new, ":faction", $factionId],[$new, ":uuid", $newLeaderUuid],[$leader, ":new", $newLeaderUuid],[$leader, ":faction", $factionId],[$leader, ":old", $currentLeaderUuid]] as [$statement, $key, $value]){
+                $statement->bindValue($key, $value, SQLITE3_TEXT);
+            }
+            if($old->execute() === false || $new->execute() === false || $leader->execute() === false || $this->connection->changes() !== 1){
+                throw new RuntimeException("Faction leadership transfer did not update exactly one faction");
+            }
+            if(!$this->connection->exec("COMMIT")){ throw new RuntimeException("Could not commit leadership transfer"); }
+            return true;
+        }catch(Throwable $exception){
+            $this->connection->exec("ROLLBACK");
+            throw $exception;
+        }
+    }
+
+    public function removeFactionMember(string $uuid) : bool{
+        $statement = $this->connection->prepare("DELETE FROM faction_members WHERE uuid = :uuid");
+        if($statement === false){
+            throw new RuntimeException("Unable to prepare faction member removal");
+        }
+        $statement->bindValue(":uuid", $uuid, SQLITE3_TEXT);
+        if($statement->execute() === false){
+            throw new RuntimeException("Could not remove faction member");
+        }
+        return $this->connection->changes() > 0;
+    }
+
+    public function deleteFaction(string $factionId) : bool{
+        $statement = $this->connection->prepare("DELETE FROM factions WHERE faction_id = :id");
+        if($statement === false){
+            throw new RuntimeException("Unable to prepare faction deletion");
+        }
+        $statement->bindValue(":id", $factionId, SQLITE3_TEXT);
+        if($statement->execute() === false){
+            throw new RuntimeException("Could not delete faction");
+        }
+        return $this->connection->changes() > 0;
+    }
+
+    public function getFactionMembers(string $factionId) : array{
+        $statement = $this->connection->prepare(
+            "SELECT p.uuid, p.last_name, fm.role, fm.joined_at
+             FROM faction_members fm
+             INNER JOIN players p ON p.uuid = fm.uuid
+             WHERE fm.faction_id = :id
+             ORDER BY CASE fm.role WHEN 'leader' THEN 0 WHEN 'officer' THEN 1 ELSE 2 END, fm.joined_at ASC"
+        );
+        if($statement === false){
+            throw new RuntimeException("Unable to prepare faction member list");
+        }
+        $statement->bindValue(":id", $factionId, SQLITE3_TEXT);
+        $result = $statement->execute();
+        $members = [];
+        if($result instanceof SQLite3Result){
+            while(($row = $result->fetchArray(SQLITE3_ASSOC)) !== false){
+                $members[] = $row;
+            }
+        }
+        return $members;
+    }
+
+    public function upsertEnchantmentDefinition(
+        string $id,
+        string $name,
+        string $tier,
+        int $maximumLevel,
+        string $trigger,
+        string $description,
+        array $settings
+    ) : void{
+        $statement = $this->connection->prepare(
+            "INSERT INTO enchant_definitions(enchant_id, display_name, tier, max_level, trigger_type, description, settings_json)
+             VALUES(:id, :name, :tier, :max_level, :trigger, :description, :settings)
+             ON CONFLICT(enchant_id) DO UPDATE SET
+                display_name = excluded.display_name,
+                tier = excluded.tier,
+                max_level = excluded.max_level,
+                trigger_type = excluded.trigger_type,
+                description = excluded.description,
+                settings_json = excluded.settings_json"
+        );
+        if($statement === false){
+            throw new RuntimeException("Unable to prepare enchantment definition upsert");
+        }
+        $statement->bindValue(":id", $id, SQLITE3_TEXT);
+        $statement->bindValue(":name", $name, SQLITE3_TEXT);
+        $statement->bindValue(":tier", $tier, SQLITE3_TEXT);
+        $statement->bindValue(":max_level", $maximumLevel, SQLITE3_INTEGER);
+        $statement->bindValue(":trigger", $trigger, SQLITE3_TEXT);
+        $statement->bindValue(":description", $description, SQLITE3_TEXT);
+        $statement->bindValue(":settings", json_encode($settings, JSON_THROW_ON_ERROR), SQLITE3_TEXT);
+        if($statement->execute() === false){
+            throw new RuntimeException("Unable to persist enchantment definition: " . $this->connection->lastErrorMsg());
+        }
+    }
+
+    public function setPlayerEnchantment(
+        string $uuid,
+        string $enchantmentId,
+        int $level,
+        string $equipmentSlot,
+        int $maximumPerItem
+    ) : void{
+        if($uuid === "" || $enchantmentId === "" || $level < 1 || $maximumPerItem < 1 || !preg_match('/^[a-z_]{2,16}$/', $equipmentSlot)){
+            throw new RuntimeException("Invalid player enchantment assignment");
+        }
+        if(!$this->connection->exec("BEGIN IMMEDIATE")){
+            throw new RuntimeException("Unable to begin enchantment assignment transaction");
+        }
+        try{
+            $definition = $this->connection->prepare("SELECT max_level FROM enchant_definitions WHERE enchant_id = :enchant");
+            if($definition === false){
+                throw new RuntimeException("Unable to prepare enchantment level validation");
+            }
+            $definition->bindValue(":enchant", $enchantmentId, SQLITE3_TEXT);
+            $definitionResult = $definition->execute();
+            $definitionRow = $definitionResult instanceof SQLite3Result ? $definitionResult->fetchArray(SQLITE3_ASSOC) : false;
+            if(!is_array($definitionRow) || $level > (int) $definitionRow["max_level"]){
+                throw new RuntimeException("Enchantment is unknown or the requested level exceeds its maximum");
+            }
+
+            $existing = $this->connection->prepare(
+                "SELECT 1 FROM player_enchants WHERE uuid = :uuid AND enchant_id = :enchant AND equipment_slot = :slot LIMIT 1"
+            );
+            $count = $this->connection->prepare(
+                "SELECT COUNT(*) AS total FROM player_enchants WHERE uuid = :uuid AND equipment_slot = :slot"
+            );
+            if($existing === false || $count === false){
+                throw new RuntimeException("Unable to prepare enchantment assignment checks");
+            }
+            $existing->bindValue(":uuid", $uuid, SQLITE3_TEXT);
+            $existing->bindValue(":enchant", $enchantmentId, SQLITE3_TEXT);
+            $existing->bindValue(":slot", $equipmentSlot, SQLITE3_TEXT);
+            $existingResult = $existing->execute();
+            $alreadyAssigned = $existingResult instanceof SQLite3Result && $existingResult->fetchArray(SQLITE3_NUM) !== false;
+
+            $count->bindValue(":uuid", $uuid, SQLITE3_TEXT);
+            $count->bindValue(":slot", $equipmentSlot, SQLITE3_TEXT);
+            $countResult = $count->execute();
+            $countRow = $countResult instanceof SQLite3Result ? $countResult->fetchArray(SQLITE3_ASSOC) : false;
+            $currentCount = is_array($countRow) ? (int) $countRow["total"] : 0;
+            if(!$alreadyAssigned && $currentCount >= $maximumPerItem){
+                throw new RuntimeException("This equipment slot has reached its enchantment limit");
+            }
+
+            $upsert = $this->connection->prepare(
+                "INSERT INTO player_enchants(uuid, enchant_id, level, equipment_slot)
+                 VALUES(:uuid, :enchant, :level, :slot)
+                 ON CONFLICT(uuid, enchant_id, equipment_slot) DO UPDATE SET level = excluded.level"
+            );
+            if($upsert === false){
+                throw new RuntimeException("Unable to prepare player enchantment upsert");
+            }
+            $upsert->bindValue(":uuid", $uuid, SQLITE3_TEXT);
+            $upsert->bindValue(":enchant", $enchantmentId, SQLITE3_TEXT);
+            $upsert->bindValue(":level", $level, SQLITE3_INTEGER);
+            $upsert->bindValue(":slot", $equipmentSlot, SQLITE3_TEXT);
+            if($upsert->execute() === false){
+                throw new RuntimeException("Unable to assign player enchantment: " . $this->connection->lastErrorMsg());
+            }
+            if(!$this->connection->exec("COMMIT")){
+                throw new RuntimeException("Unable to commit player enchantment assignment");
+            }
+        }catch(Throwable $exception){
+            $this->connection->exec("ROLLBACK");
+            throw $exception;
+        }
+    }
+
+    public function getPlayerEnchantments(string $uuid, string $equipmentSlot) : array{
+        $statement = $this->connection->prepare(
+            "SELECT pe.enchant_id, pe.level, pe.equipment_slot, ed.display_name, ed.tier, ed.max_level
+             FROM player_enchants pe
+             INNER JOIN enchant_definitions ed ON ed.enchant_id = pe.enchant_id
+             WHERE pe.uuid = :uuid AND pe.equipment_slot = :slot
+             ORDER BY ed.tier DESC, ed.display_name ASC"
+        );
+        if($statement === false){
+            throw new RuntimeException("Unable to prepare player enchantment lookup");
+        }
+        $statement->bindValue(":uuid", $uuid, SQLITE3_TEXT);
+        $statement->bindValue(":slot", $equipmentSlot, SQLITE3_TEXT);
+        $result = $statement->execute();
+        $rows = [];
+        if($result instanceof SQLite3Result){
+            while(($row = $result->fetchArray(SQLITE3_ASSOC)) !== false){
+                $rows[] = $row;
+            }
+        }
+        return $rows;
+    }
+
+    public function removePlayerEnchantment(string $uuid, string $enchantmentId, string $equipmentSlot) : bool{
+        $statement = $this->connection->prepare(
+            "DELETE FROM player_enchants WHERE uuid = :uuid AND enchant_id = :enchant AND equipment_slot = :slot"
+        );
+        if($statement === false){
+            throw new RuntimeException("Unable to prepare player enchantment removal");
+        }
+        $statement->bindValue(":uuid", $uuid, SQLITE3_TEXT);
+        $statement->bindValue(":enchant", $enchantmentId, SQLITE3_TEXT);
+        $statement->bindValue(":slot", $equipmentSlot, SQLITE3_TEXT);
+        if($statement->execute() === false){
+            throw new RuntimeException("Unable to remove player enchantment");
+        }
+        return $this->connection->changes() > 0;
+    }
+
+    public function close() : void{
+        $this->connection->close();
+    }
+}
