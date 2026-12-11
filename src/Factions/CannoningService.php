@@ -327,6 +327,10 @@ final class CannoningService implements Listener{
     public function breachCore(string $attackerFactionId, string $defenderFactionId, float $y) : ?float{
         $percent = RaidBreachRules::breachPercent($y);
         if($percent === null){ return null; }
+        // Audit fix: offline raid protection at the mutation boundary — a
+        // player faction with nobody online cannot be core-breached.
+        if($this->plugin->getDatabase()->getFactionById($defenderFactionId) !== null
+            && $this->plugin->getAdminControls()->isFactionOfflineProtected($defenderFactionId)){ return null; }
         $now = time();
         if(($this->breachCooldowns[$defenderFactionId] ?? 0) > $now){ return null; }
         $this->breachCooldowns[$defenderFactionId] = $now + RaidBreachRules::BREACH_COOLDOWN_SECONDS;

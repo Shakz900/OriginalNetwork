@@ -72,6 +72,34 @@ final class NetworkCommand extends Command{
         }
 
         if($subcommand === "bounty"){
+            // /network bounty place <player> <amount> [reason] — the placer
+            // pays the amount from their own wallet up front; the bounty is
+            // held by the server and paid to whoever collects it (solo
+            // journey claimBounty). Audit fix: ServerHistory placeBounty
+            // previously had no caller at all.
+            if(strtolower($args[1] ?? "") === "place"){
+                if(!$sender instanceof Player){ $sender->sendMessage("§cOnly players can place bounties."); return true; }
+                $targetName = (string)($args[2] ?? "");
+                $amount = (int)($args[3] ?? 0);
+                $reason = trim(implode(" ", array_slice($args, 4)));
+                $target = $targetName !== "" ? $this->plugin->getServer()->getPlayerExact($targetName) : null;
+                if(!$target instanceof Player || $amount < 1 || $amount > 1000000){
+                    $sender->sendMessage("§eUsage: /network bounty place <online-player> <1-1000000> [reason]");
+                    return true;
+                }
+                if($target->getUniqueId()->toString() === $sender->getUniqueId()->toString()){
+                    $sender->sendMessage("§cYou cannot place a bounty on yourself.");
+                    return true;
+                }
+                if(!$this->plugin->getEconomy()->adjustWallet($sender, -$amount, "Bounty placed on " . $target->getName())){
+                    $sender->sendMessage("§cInsufficient funds for a $" . number_format($amount) . " bounty.");
+                    return true;
+                }
+                $this->plugin->getHistory()->placeBounty($target->getUniqueId()->toString(), $sender->getName(), $amount, $reason !== "" ? $reason : "placed by " . $sender->getName());
+                $sender->sendMessage("§6BOUNTY PLACED §8» §f$" . number_format($amount) . " §7on §f" . $target->getName() . "§7.");
+                $this->plugin->getServer()->broadcastMessage("§6§lBOUNTY §r§f" . $target->getName() . " §7now has a §f$" . number_format($amount) . " §7bounty on their head, placed by §f" . $sender->getName() . "§7.");
+                return true;
+            }
             foreach($this->plugin->getHistory()->getBounties() as $target=>$bounty){
                 $reward=($bounty["currency"]??"coins")==="grudge"?"§cREVENGE MARK":"§e".$bounty["amount"]." coins";
                 $sender->sendMessage("§6".$target." §7— ".$reward." §7by ".$bounty["issuer"].": ".$bounty["reason"]);
@@ -171,7 +199,10 @@ final class NetworkCommand extends Command{
                     }elseif($action==="archive"){
                         $history->archiveSeason();
                         $sender->sendMessage("§aSeason archive written. No world files were deleted.");
-                    }else{$sender->sendMessage("§eUsage: /network eotw start|stop|archive");}
+                    }elseif($action==="status"){
+                        $status=$this->plugin->getFactionTerritory()->getEotwStatus();
+                        $sender->sendMessage("§cEOTW status: §f".$status["state"]." §7| phase ".$status["stage"]."/".$status["stages"]." §7| radius ".$status["radius"]." §7| next phase in ".$status["next_tick_in"]."s §7| ".($status["complete"]?"final war fought — run /network eotw archive to close the season":"not complete"));
+                    }else{$sender->sendMessage("§eUsage: /network eotw start|stop|archive|status");}
                 }elseif($subcommand==="control" && $sender instanceof Player){
                     $this->plugin->getMenus()->openControlPanel($sender);
                 }elseif($subcommand==="memorycheck"||$subcommand==="historycheck"){

@@ -110,6 +110,24 @@ final class ServerHistoryService{
         return true;
     }
 
+    /**
+     * Collect a placed bounty: $killerUuid killed $target. Returns the
+     * amount held, 0 when there is no live bounty or the killer is the
+     * target. The bounty is removed exactly once, so the placer-funded
+     * amount (taken from their wallet at placement) can only be paid out
+     * once. Audit fix: placed bounties previously had no collection path.
+     */
+    public function claimBounty(string $killerUuid, string $target) : int{
+        if($killerUuid === $target){ return 0; }
+        $bounty = $this->data["bounties"][$target] ?? null;
+        if(!is_array($bounty) || ($bounty["currency"] ?? "") === "grudge"){ return 0; }
+        $amount = (int)($bounty["amount"] ?? 0);
+        if($amount < 1){ return 0; }
+        unset($this->data["bounties"][$target]);
+        $this->save();
+        return $amount;
+    }
+
     public function setSeasonState(string $state) : void{
         $allowed = ["ACTIVE","EOTW_WARNING","EOTW_ACTIVE","ARCHIVED"];
         if(!in_array($state,$allowed,true)){throw new RuntimeException("Invalid season state");}

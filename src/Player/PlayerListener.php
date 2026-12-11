@@ -30,9 +30,11 @@ final class PlayerListener implements Listener{
         // check runs BEFORE load() creates the player record, so a returning
         // player (record exists, or a non-zero balance) never gets it again.
         $uuid = $player->getUniqueId()->toString();
-        $firstTime = !$this->plugin->getPlayerData()->hasRecord($uuid)
+        // load() returns true on first ever join and seeds the in-memory
+        // profile; the $1,000 grant below is guarded by a zero balance so a
+        // returning player can never be paid twice even if the row check races.
+        $firstTime = $this->plugin->getPlayerData()->load($player)
             && $this->plugin->getEconomy()->balance($uuid) === 0;
-        $this->plugin->getPlayerData()->load($player);
         if($firstTime && $this->plugin->getEconomy()->adjustWallet($player, 1000, "Starting balance")){
             $player->sendMessage("§6§lWELCOME BONUS §r§a$1,000 §7has been added to your wallet. Claim your daily starter kit with §e/kit starter§7.");
         }
@@ -205,5 +207,6 @@ final class PlayerListener implements Listener{
         $this->plugin->getEnchantmentProcEngine()->clearPlayer($uuid);
         $this->plugin->getGSetProcListener()->clearPlayer($uuid);
         $this->plugin->getKillstreaks()->clearPlayer($uuid);
+        $this->plugin->getPlayerData()->forget($uuid);
     }
 }

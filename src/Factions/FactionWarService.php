@@ -66,8 +66,37 @@ final class FactionWarService implements Listener{
         $this->save();
         $this->plugin->getFactionProgression()->addXp($attackerId, 150, "faction war kill");
         $this->plugin->getEconomy()->creditFactionBank($attackerId, 100, "Faction war kill reward");
+        // Audit fix: reputation had update methods with no callers. A war
+        // kill now moves both players' reputation in the social simulation.
+        $this->plugin->getSocialSimulation()->adjustReputation($killer->getUniqueId()->toString(), 2, "faction war kill vs " . $victimFaction["name"]);
+        $this->plugin->getSocialSimulation()->adjustReputation($victim->getUniqueId()->toString(), -1, "died in faction war vs " . $attackerFaction["name"]);
         $this->plugin->getHistory()->record("faction_war_kill", $killer->getName(), $victim->getName(), (string)$attackerFaction["name"], $attackerFaction["name"] . " defeated " . $victimFaction["name"] . " in faction warfare", 6);
         $this->plugin->getServer()->broadcastMessage("§cFACTION WAR §8» §f" . $killer->getName() . " §7of " . $attackerFaction["name"] . " defeated " . $victim->getName() . " §7of " . $victimFaction["name"] . " §8(+100 war score)");
+    }
+
+    /**
+     * War score from non-kill events (outpost capture, KOTH win, raid
+     * breach). Audit fix: war scoring was kills-only. Pure over the stats
+     * row so tests can verify the maths without a server.
+     *
+     * @param array{kills?: int, deaths?: int, score?: int} $stats
+     * @return array{kills: int, deaths: int, score: int}
+     */
+    public static function scoredStats(array $stats, int $amount) : array{
+        return [
+            "kills" => (int)($stats["kills"] ?? 0),
+            "deaths" => (int)($stats["deaths"] ?? 0),
+            "score" => max(0, (int)($stats["score"] ?? 0) + $amount)
+        ];
+    }
+
+    /** Award war score for a non-kill event; no-op for unknown factions. */
+    public function addScore(string $factionId, int $amount, string $reason) : void{
+        if($factionId === "" || $amount === 0){ return; }
+        if($this->plugin->getDatabase()->getFactionById($factionId) === null && !str_starts_with($factionId, "ai:")){ return; }
+        $this->state["stats"][$factionId] = self::scoredStats($this->state["stats"][$factionId] ?? [], $amount);
+        $this->save();
+        $this->plugin->getHistory()->record("faction_war_score", $factionId, $factionId, $factionId, $reason . " (+" . $amount . " war score)", 2);
     }
 
     public function show(Player $player) : void{

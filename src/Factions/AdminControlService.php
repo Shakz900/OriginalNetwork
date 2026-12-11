@@ -26,7 +26,11 @@ final class AdminControlService{
             $saved=json_decode((string)file_get_contents($this->path),true);
             if(is_array($saved)){$this->settings=array_replace($this->settings,$saved);}
         }
-        $this->save();
+        // Audit fix: a failed first write must not throw out of onEnable()
+        // and take the plugin down — log and keep the in-memory defaults.
+        try{ $this->save(); }catch(\Throwable $exception){
+            $this->plugin->getLogger()->error("Admin controls could not be persisted: " . $exception->getMessage());
+        }
     }
 
     private function save() : void{
@@ -40,6 +44,27 @@ final class AdminControlService{
         return (bool)$this->settings["offline_protection"] && (bool)$this->settings["pause_when_empty"] && count($this->plugin->getServer()->getOnlinePlayers())===0;
     }
     public function isCampaignsEnabled() : bool{return (bool)$this->settings["ai_campaigns"] && !$this->isPaused();}
+
+    /**
+     * Offline raid protection, enforced at the mutation boundary (not just
+     * by pausing the simulation tick): a player faction with no member
+     * online cannot be overclaimed or core-breached while the setting is
+     * on. AI factions are never protected this way — their NPC agents are
+     * always "online". Pure over the inputs so tests can verify the rule.
+     */
+    public static function factionIsOffline(bool $offlineProtectionOn, array $onlineFactionIds, string $factionId) : bool{
+        return $offlineProtectionOn && !in_array($factionId, $onlineFactionIds, true);
+    }
+
+    /** Live check: is this player faction currently offline-protected? */
+    public function isFactionOfflineProtected(string $factionId) : bool{
+        $online = [];
+        foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
+            $faction = $this->plugin->getDatabase()->getFactionForPlayer($player->getUniqueId()->toString());
+            if($faction !== null){ $online[] = (string)$faction["faction_id"]; }
+        }
+        return self::factionIsOffline((bool)($this->settings["offline_protection"] ?? true), $online, $factionId);
+    }
     public function isDramaEnabled() : bool{return (bool)$this->settings["drama_enabled"] && !$this->isPaused();}
     public function isEventSchedulingEnabled() : bool{return (bool)$this->settings["event_scheduling"] && !$this->isPaused();}
     public function difficulty() : string{return (string)$this->settings["difficulty"];}

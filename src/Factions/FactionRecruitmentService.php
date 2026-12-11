@@ -8,6 +8,9 @@ use pocketmine\player\Player;
 use RuntimeException;
 
 final class FactionRecruitmentService{
+    /** Applications lapse after 7 days, same as LFF listings. */
+    public const APPLICATION_EXPIRY_SECONDS = 7 * 86400;
+
     private string $path;
     private array $state = ["version"=>1,"applications"=>[],"lff"=>[]];
 
@@ -17,9 +20,14 @@ final class FactionRecruitmentService{
             $saved=json_decode((string)file_get_contents($this->path),true);
             if(!is_array($saved)||($saved["version"]??null)!==1||!is_array($saved["applications"]??null)||!is_array($saved["lff"]??null)){
                 @copy($this->path,$this->path.".corrupt-".time().".bak");
-                throw new RuntimeException("Faction recruitment save is invalid; backup retained.");
+                // Audit fix: a corrupt save must degrade to a clean state
+                // (like every other JSON service), not throw and take the
+                // whole plugin down during onEnable().
+                $this->plugin->getLogger()->warning("Faction recruitment save was invalid; starting from a clean state. A backup was retained.");
+                $this->save(); return;
             }
             $this->state=$saved;
+            $this->pruneApplications();
         }else{$this->save();}
     }
 
@@ -60,6 +68,7 @@ final class FactionRecruitmentService{
         if($f===null||!in_array($f["role"],["leader","officer"],true)){
             $viewer->sendMessage("§cOnly faction leaders and officers can review applications.");return;
         }
+        $this->pruneApplications();
         $apps=$this->state["applications"][$f["faction_id"]]??[];
         $viewer->sendMessage("§6APPLICATIONS §7— §f".$f["name"]);
         if($apps===[]){$viewer->sendMessage("§7No pending applications.");return;}
@@ -73,6 +82,7 @@ final class FactionRecruitmentService{
         if($f===null||!in_array($f["role"],["leader","officer"],true)){
             $actor->sendMessage("§cOnly faction leaders and officers can review applications.");return false;
         }
+        $this->pruneApplications();
         $apps=$this->state["applications"][$f["faction_id"]]??[];
         $matches=[];
         foreach($apps as $uuid=>$app){if(str_starts_with(strtolower((string)$uuid),strtolower($uuidPrefix))){$matches[$uuid]=$app;}}
@@ -122,6 +132,37 @@ final class FactionRecruitmentService{
             $viewer->sendMessage("§e".$entry["name"].$suffix." §8| §7/f invite ".$entry["name"]);
         }
         if($this->state["lff"]===[]){$viewer->sendMessage("§7No active LFF listings.");}
+    }
+
+    /**
+     * Applications older than APPLICATION_EXPIRY_SECONDS lapse. Returns
+     * how many were removed. Pure over the state array so tests can verify
+     * the rule without a server.
+     *
+     * @param array<string, array<string, array<string, array<string, mixed>>>> $applications
+     * @return array{applications: array, removed: int}
+     */
+    public static function pruneExpiredApplications(array $applications, int $now) : array{
+        $removed = 0;
+        foreach($applications as $fid => $apps){
+            if(!is_array($apps)){ continue; }
+            foreach($apps as $uuid => $app){
+                if((int)($app["applied"] ?? 0) + self::APPLICATION_EXPIRY_SECONDS <= $now){
+                    unset($applications[$fid][$uuid]);
+                    ++$removed;
+                }
+            }
+            if(($applications[$fid] ?? []) === []){ unset($applications[$fid]); }
+        }
+        return ["applications" => $applications, "removed" => $removed];
+    }
+
+    private function pruneApplications() : void{
+        $result = self::pruneExpiredApplications($this->state["applications"], time());
+        if($result["removed"] > 0){
+            $this->state["applications"] = $result["applications"];
+            $this->save();
+        }
     }
 
     private function pruneLff() : void{

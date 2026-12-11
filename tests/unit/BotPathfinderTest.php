@@ -55,4 +55,35 @@ final class BotPathfinderTest extends TestCase{
         $path = BotPathfinder::findPath($walkable, [0, 0, 0], [1, 1, 0]);
         self::assertSame([[1, 1, 0]], $path);
     }
+
+    /**
+     * Audit regression: a winding 40-row corridor needs ~820 expansions.
+     * The old 600-node search limit returned a partial path that stopped
+     * mid-corridor; the raised 1500 limit reaches the goal.
+     */
+    public function testLongWindingCorridorReachesGoal() : void{
+        $walkable = [];
+        for($z = 0; $z < 40; ++$z){
+            if($z % 2 === 0){
+                for($x = 0; $x < 40; ++$x){
+                    $walkable[$x . ":0:" . $z] = true;
+                }
+            }else{
+                $x = ($z % 4 === 1) ? 39 : 0;
+                $walkable[$x . ":0:" . $z] = true;
+            }
+        }
+        $partial = BotPathfinder::findPath($walkable, [0, 0, 0], [0, 0, 39], 600);
+        self::assertNotSame([0, 0, 39], $partial[array_key_last($partial)] ?? null);
+        $path = BotPathfinder::findPath($walkable, [0, 0, 0], [0, 0, 39]);
+        self::assertNotEmpty($path);
+        self::assertSame([0, 0, 39], $path[array_key_last($path)]);
+    }
+
+    public function testUnreachableGoalReturnsPartialPathNotEmpty() : void{
+        $walkable = $this->grid(0, 2, 0, 0);
+        $path = BotPathfinder::findPath($walkable, [0, 0, 0], [9, 0, 0]);
+        self::assertNotEmpty($path);
+        self::assertSame([2, 0, 0], $path[array_key_last($path)]);
+    }
 }

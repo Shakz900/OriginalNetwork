@@ -73,6 +73,26 @@ final class KillFeedListener implements Listener{
         $killer = $damager;
         $killerUuid = $killer->getUniqueId()->toString();
 
+        // Audit fix: SoloJourneyService bounties had no callers. A killer on
+        // a 3+ streak now gets a server bounty on their head (huntable by
+        // anyone), and killing a player who carries a bounty pays it out
+        // exactly once — factionmates cannot farm each other.
+        $now = time();
+        $this->plugin->getSoloJourney()->placeStreakBounty($killerUuid, $streak, $now);
+        $killerFaction = $this->plugin->getDatabase()->getFactionForPlayer($killerUuid);
+        $victimFaction = $this->plugin->getDatabase()->getFactionForPlayer($victimUuid);
+        $sameFaction = $killerFaction !== null && $victimFaction !== null && $killerFaction["faction_id"] === $victimFaction["faction_id"];
+        $bountyPaid = $this->plugin->getSoloJourney()->claimBounty($killerUuid, $victimUuid, $now, $sameFaction);
+        // Placed bounties (/network bounty place) are held in server history
+        // and paid out here, exactly once, from the placer's up-front payment.
+        $placedPaid = $this->plugin->getHistory()->claimBounty($killerUuid, $victimUuid);
+        if($placedPaid > 0){
+            $this->plugin->getEconomy()->credit($killerUuid, $placedPaid, "placed bounty collected on " . $victim->getName());
+            $bountyPaid += $placedPaid;
+        }
+        if($bountyPaid > 0){
+            $killer->sendMessage("§6§lBOUNTY CLAIMED §r§aYou collected a §f$" . number_format($bountyPaid) . " §abounty on §f" . $victim->getName() . "§a!");
+        }
         [$weaponLabel, $weaponKind] = $this->describeWeapon($killer);
         $result = $this->killstreaks->recordKill($killerUuid, $victimUuid);
         $streak = (int)$result["streak"];

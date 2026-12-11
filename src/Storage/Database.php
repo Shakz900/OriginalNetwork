@@ -13,7 +13,11 @@ final class Database{
 
     private SQLite3 $connection;
 
-    public function __construct(string $path){
+    /** Practice default rating, from config practice.default-rating (1000). */
+    private int $defaultRating;
+
+    public function __construct(string $path, int $defaultRating = 1000){
+        $this->defaultRating = $defaultRating;
         $directory = dirname($path);
         if(!is_dir($directory) && !mkdir($directory, 0777, true) && !is_dir($directory)){
             throw new RuntimeException("Unable to create database directory: " . $directory);
@@ -737,7 +741,7 @@ final class Database{
         $statement->bindValue(":uuid", $uuid, SQLITE3_TEXT);
         $result = $statement->execute();
         $row = $result instanceof SQLite3Result ? $result->fetchArray(SQLITE3_ASSOC) : false;
-        return is_array($row) ? $row : ["rating" => 1000, "wins" => 0, "losses" => 0, "streak" => 0, "best_streak" => 0];
+        return is_array($row) ? $row : ["rating" => $this->defaultRating, "wins" => 0, "losses" => 0, "streak" => 0, "best_streak" => 0];
     }
 
     public function getPracticeRating(string $uuid, string $kitId) : int{
@@ -751,7 +755,76 @@ final class Database{
         $statement->bindValue(":kit", strtolower($kitId), SQLITE3_TEXT);
         $result = $statement->execute();
         $row = $result instanceof SQLite3Result ? $result->fetchArray(SQLITE3_ASSOC) : false;
-        return is_array($row) ? (int) $row["rating"] : 1000;
+        return is_array($row) ? (int) $row["rating"] : $this->defaultRating;
+    }
+
+    /**
+     * Practice leaderboard: top players for a kit by rating, best first.
+     * Audit fix: practice_ratings had the data but no read path, so there
+     * was no /practice top. Names come from the players table.
+     *
+     * @return list<array{uuid:string, name:string, rating:int, wins:int, losses:int, streak:int, best_streak:int}>
+     */
+    public function getPracticeLeaderboard(string $kitId, int $limit = 10) : array{
+        $statement = $this->connection->prepare(
+            "SELECT r.uuid, COALESCE(p.last_name, r.uuid) AS name, r.rating, r.wins, r.losses, r.streak, r.best_streak
+             FROM practice_ratings r LEFT JOIN players p ON p.uuid = r.uuid
+             WHERE r.kit_id = :kit ORDER BY r.rating DESC, r.wins DESC LIMIT :limit"
+        );
+        if($statement === false){
+            throw new RuntimeException("Unable to prepare Practice leaderboard query");
+        }
+        $statement->bindValue(":kit", strtolower($kitId), SQLITE3_TEXT);
+        $statement->bindValue(":limit", max(1, $limit), SQLITE3_INTEGER);
+        $result = $statement->execute();
+        $rows = [];
+        if($result instanceof SQLite3Result){
+            while(($row = $result->fetchArray(SQLITE3_ASSOC)) !== false){
+                $rows[] = [
+                    "uuid" => (string)$row["uuid"], "name" => (string)$row["name"],
+                    "rating" => (int)$row["rating"], "wins" => (int)$row["wins"],
+                    "losses" => (int)$row["losses"], "streak" => (int)$row["streak"],
+                    "best_streak" => (int)$row["best_streak"],
+                ];
+            }
+        }
+        return $rows;
+    }
+
+    /**
+     * Settle one extra team-match participant (audit fix): a team win/loss
+     * must move every teammate's Elo, not just the first winner/loser uuid
+     * recorded by recordPracticeDuel. The caller computes $ratingAfter
+     * (Elo vs the opposing team's average rating); this persists the rating
+     * and the win/loss + streak on both the per-kit row and the aggregate
+     * profile, atomically.
+     */
+    public function recordPracticeParticipant(string $uuid, string $kitId, int $ratingAfter, bool $won) : void{
+        if($uuid === "" || $kitId === "" || $ratingAfter < 0){
+            throw new RuntimeException("Invalid Practice participant result");
+        }
+        if(!$this->connection->exec("BEGIN IMMEDIATE")){
+            throw new RuntimeException("Unable to begin Practice participant transaction");
+        }
+        try{
+            $this->upsertRating($uuid, $kitId, $ratingAfter, $won);
+            $profile = $this->connection->prepare($won
+                ? "UPDATE practice_profiles SET wins = wins + 1, streak = streak + 1, best_streak = MAX(best_streak, streak + 1) WHERE uuid = :uuid"
+                : "UPDATE practice_profiles SET losses = losses + 1, streak = 0 WHERE uuid = :uuid");
+            if($profile === false){
+                throw new RuntimeException("Unable to prepare aggregate Practice participant update");
+            }
+            $profile->bindValue(":uuid", $uuid, SQLITE3_TEXT);
+            if($profile->execute() === false){
+                throw new RuntimeException("Unable to update aggregate Practice participant result");
+            }
+            if(!$this->connection->exec("COMMIT")){
+                throw new RuntimeException("Unable to commit Practice participant transaction");
+            }
+        }catch(Throwable $exception){
+            $this->connection->exec("ROLLBACK");
+            throw $exception;
+        }
     }
 
     public function recordPracticeDuel(

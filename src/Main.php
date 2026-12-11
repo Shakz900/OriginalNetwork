@@ -232,7 +232,7 @@ final class Main extends PluginBase{
             $databaseName = (string) $this->getConfig()->getNested("storage.database", "network.sqlite");
             $databasePath = $this->getDataFolder() . $databaseName;
 
-            $this->database = new Database($databasePath);
+            $this->database = new Database($databasePath, (int)$this->getConfig()->getNested("practice.default-rating", 1000));
             $this->database->initialize();
 
             $profiles = $this->getConfig()->getNested("bots.profiles", []);
@@ -294,216 +294,229 @@ final class Main extends PluginBase{
             return;
         }
 
-        $this->playerData = new PlayerDataService($this->database);
-        // Rank/quest/kit/settings must exist before the scoreboard, which reads them.
-        $this->playerSettings = new PlayerSettingsService($this->database);
-        $this->ranks = new RankService($this->database);
-        $this->quests = new QuestService($this->database);
-        $this->dailyChallenges = new DailyChallengeService($this);
-        // Fun layer: first-join journey + daily streaks. fromPlugin() only
-        // captures closures over Economy/Database/Crates, so constructing
-        // them here (before crates exist) is safe — nothing is called yet.
-        $this->onboarding = OnboardingService::fromPlugin($this);
-        $this->dailyRewards = DailyRewardService::fromPlugin($this);
-        $this->killstreaks = new KillstreakService();
-        $this->hubHotbar = new HubHotbarService($this);
-        $this->soloJourney = SoloJourneyService::fromPlugin($this);
-        $this->rivalLadder = new RivalLadderService($this->getDataFolder() . "rival-ladder.json");
-        $this->soloDungeon = new SoloDungeonService($this->getDataFolder() . "solo-dungeon.json");
-        $this->fallenHeroes = new FallenHeroService($this);
-        $this->coinFlips = new CoinFlipService($this);
-        $this->boosters = new BoosterService($this);
-        $this->getScheduler()->scheduleRepeatingTask($this->dailyChallenges, 20);
-        $this->getScheduler()->scheduleRepeatingTask($this->fallenHeroes, 5);
-        $this->kits = new KitService($this->database);
-        $this->worlds = new WorldRegistry($this);
-        $this->practiceMatches = new PracticeMatchService($this);
-        $this->botMatches = new BotMatchService($this);
-        $this->botTeamMatches = new BotTeamMatchService($this);
-        $this->factions = new FactionService($this);
-        $this->factionRecruitment = new FactionRecruitmentService($this);
-        $this->factionTrust = new FactionTrustService($this);
-        $this->factionDiplomacy = new FactionDiplomacyService($this);
-        $this->factionProgression = new FactionProgressionService($this);
-        $this->factionWars = new FactionWarService($this);
-        $this->factionTerritory = new FactionTerritoryService($this);
-        $this->playerPower = new PlayerPowerService($this);
-        $this->history = new ServerHistoryService($this);
-        $this->adminControls = new AdminControlService($this);
-        $this->socialSimulation = new SocialSimulationService($this);
-        $this->factionCampaign = new FactionCampaignService($this);
-        $this->spawnNpcs = new SpawnNpcService($this);
-        $this->aiFactionDirector = new AiFactionDirector($this);
-        // Queue the Warzone world build at startup so autonomous faction events run without an admin command.
-        $this->factionCampaign->ensureWorld();
-        $this->factionOutposts = new FactionOutpostService($this);
-        $this->cannoning = new CannoningService($this);
-        $this->factionStrongholds = new FactionStrongholdService($this);
-        $this->getScheduler()->scheduleRepeatingTask($this->factionStrongholds, 20);
-        // Apply the configured tiered-outpost tier only while it is unowned
-        // (setTier() resets owner/progress, so never call it blindly).
-        $tier = strtolower((string)$this->getConfig()->getNested("factions.outpost_tier", "trainee"));
-        if(FactionOutpostService::isTier($tier) && $this->factionOutposts->getTier() !== $tier && $this->factionOutposts->getTieredOwner() === ""){
-            $this->factionOutposts->setTier($tier);
+        // Audit fix: the second initialisation phase (services, listeners,
+        // commands) used to be unguarded — one throwing constructor (e.g. an
+        // unwritable save file) crashed onEnable() outright. It now fails
+        // cleanly like the first phase: log, close the DB, disable the plugin.
+        try{
+            $this->playerData = new PlayerDataService($this->database);
+            // Rank/quest/kit/settings must exist before the scoreboard, which reads them.
+            $this->playerSettings = new PlayerSettingsService($this->database);
+            $this->ranks = new RankService($this->database);
+            $this->quests = new QuestService($this->database);
+            $this->dailyChallenges = new DailyChallengeService($this);
+            // Fun layer: first-join journey + daily streaks. fromPlugin() only
+            // captures closures over Economy/Database/Crates, so constructing
+            // them here (before crates exist) is safe — nothing is called yet.
+            $this->onboarding = OnboardingService::fromPlugin($this);
+            $this->dailyRewards = DailyRewardService::fromPlugin($this);
+            $this->killstreaks = new KillstreakService();
+            $this->hubHotbar = new HubHotbarService($this);
+            $this->soloJourney = SoloJourneyService::fromPlugin($this);
+            $this->rivalLadder = new RivalLadderService($this->getDataFolder() . "rival-ladder.json");
+            $this->soloDungeon = new SoloDungeonService($this->getDataFolder() . "solo-dungeon.json");
+            $this->fallenHeroes = new FallenHeroService($this);
+            $this->coinFlips = new CoinFlipService($this);
+            $this->boosters = new BoosterService($this);
+            $this->getScheduler()->scheduleRepeatingTask($this->dailyChallenges, 20);
+            $this->getScheduler()->scheduleRepeatingTask($this->fallenHeroes, 5);
+            $this->kits = new KitService($this->database);
+            $this->worlds = new WorldRegistry($this);
+            $this->practiceMatches = new PracticeMatchService($this);
+            $this->botMatches = new BotMatchService($this);
+            $this->botTeamMatches = new BotTeamMatchService($this);
+            $this->factions = new FactionService($this);
+            $this->factionRecruitment = new FactionRecruitmentService($this);
+            $this->factionTrust = new FactionTrustService($this);
+            $this->factionDiplomacy = new FactionDiplomacyService($this);
+            $this->factionProgression = new FactionProgressionService($this);
+            $this->factionWars = new FactionWarService($this);
+            $this->factionTerritory = new FactionTerritoryService($this);
+            $this->playerPower = new PlayerPowerService($this);
+            $this->history = new ServerHistoryService($this);
+            $this->adminControls = new AdminControlService($this);
+            $this->socialSimulation = new SocialSimulationService($this);
+            $this->factionCampaign = new FactionCampaignService($this);
+            $this->spawnNpcs = new SpawnNpcService($this);
+            $this->aiFactionDirector = new AiFactionDirector($this);
+            // Queue the Warzone world build at startup so autonomous faction events run without an admin command.
+            $this->factionCampaign->ensureWorld();
+            $this->factionOutposts = new FactionOutpostService($this);
+            $this->cannoning = new CannoningService($this);
+            $this->factionStrongholds = new FactionStrongholdService($this);
+            $this->getScheduler()->scheduleRepeatingTask($this->factionStrongholds, 20);
+            // Apply the configured tiered-outpost tier only while it is unowned
+            // (setTier() resets owner/progress, so never call it blindly).
+            $tier = strtolower((string)$this->getConfig()->getNested("factions.outpost_tier", "trainee"));
+            if(FactionOutpostService::isTier($tier) && $this->factionOutposts->getTier() !== $tier && $this->factionOutposts->getTieredOwner() === ""){
+                $this->factionOutposts->setTier($tier);
+            }
+            $this->factionSpawners = new FactionSpawnerService($this);
+            $this->getScheduler()->scheduleRepeatingTask($this->factionSpawners, 20);
+            $this->getScheduler()->scheduleRepeatingTask(new FactionPowerRegenTask($this), 24000);
+            $this->getScheduler()->scheduleRepeatingTask(new FactionTopPayoutTask($this), 1200);
+            $this->getScheduler()->scheduleRepeatingTask($this->factionOutposts, 20);
+            $this->cosmicEnchantService = new CosmicEnchantService($this);
+            $this->cosmicEnchantService->smokeTest();
+            $this->cosmicSummons = new CosmicSummonService($this);
+            $this->getScheduler()->scheduleRepeatingTask(new CosmicSummonTask($this), 20);
+            $this->getScheduler()->scheduleRepeatingTask(new FactionFocusTask($this), 100);
+            $this->getLogger()->info("Cosmic G-set, Holy White Scroll and item codec smoke tests passed.");
+            $this->menus = new MenuService($this);
+            $this->shop = new ShopService($this);
+            $this->scoreboard = new ScoreboardService($this);
+            $this->getScheduler()->scheduleRepeatingTask($this->scoreboard, 20);
+            // Spawn stays alive: ambient particles/sounds + a contextual tip
+            // at most once per 5 minutes per player (SpawnLifeService caps it).
+            $this->spawnLife = new SpawnLifeService($this);
+            $this->getScheduler()->scheduleRepeatingTask($this->spawnLife, SpawnLifeService::PERIOD_TICKS);
+            $this->getScheduler()->scheduleRepeatingTask($this->factionCampaign, 1);
+            $this->milestones = new MilestoneService($this->getDataFolder() . "milestones.json");
+            $this->endService = new EndService($this, $this->milestones);
+            $this->getScheduler()->scheduleRepeatingTask($this->endService, 1);
+            $this->endMobSpawner = new EndMobSpawnerService($this, $this->endService);
+            $this->getScheduler()->scheduleRepeatingTask($this->endMobSpawner, 1);
+            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{
+                $this->endService->ensureWorld();
+            }), 1200);
+            $this->lmsService = new LmsService($this);
+            $this->eventSchedule = new EventScheduleService($this);
+            $this->getScheduler()->scheduleRepeatingTask($this->lmsService, 1);
+            // The faction map builds asynchronously; retry the LMS arena build
+            // once a minute until the map is ready (ensureArena is idempotent).
+            $this->crates = new CrateService($this);
+            $this->auctionHouse = new AuctionHouseService($this);
+            $this->escrow = new EscrowService(
+                $this,
+                new EscrowStore($this->getDataFolder() . "escrow.json"),
+                (float)$this->getConfig()->getNested("escrow.fee-rate", 0.02),
+                (int)$this->getConfig()->getNested("escrow.expiry-hours", 24) * 3600,
+                (int)$this->getConfig()->getNested("escrow.high-value-threshold", 1000000),
+                (int)$this->getConfig()->getNested("escrow.max-open-deals", 5)
+            );
+            $this->playerVaults = new PlayerVaultService($this);
+            $this->duels = new DuelService($this);
+            $this->warps = new WarpService($this);
+            $this->filterService = new FilterService($this->getDataFolder());
+            $this->fixService = new FixService($this);
+            $this->emotes = new EmoteService($this);
+            $this->homes = new HomeService($this);
+            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{
+                $this->auctionHouse->sweepExpired();
+                $this->escrow->sweepExpired();
+                $this->factionTerritory->sweepRaidExpiry();
+                $this->factionTerritory->sweepPremiumRent();
+            }), 6000);
+            // Black Market auctions last 5 minutes: tick them every 5 seconds so
+            // batches start and settle on time.
+            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{
+                $this->auctionHouse->tickBlackMarket();
+            }), 100);
+            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{
+                if($this->factionCampaign->isReady()){ $this->lmsService->ensureArena(); }
+            }), 1200);
+            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{ $this->aiFactionDirector->tick(); }), 1200);
+            $this->getScheduler()->scheduleRepeatingTask(new CosmicLeatherSetTask($this), 20);
+            $this->getScheduler()->scheduleRepeatingTask(new CosmicEnchantmentPassiveTask($this), 20);
+
+            $manager = $this->getServer()->getPluginManager();
+            $manager->registerEvents(new PlayerListener($this), $this);
+            $manager->registerEvents(new PracticeListener($this), $this);
+            $manager->registerEvents(new \Network\Core\Bots\BotMatchListener($this), $this);
+            $manager->registerEvents(new FactionCampaignListener($this), $this);
+            $manager->registerEvents($this->factionTerritory, $this);
+            $manager->registerEvents($this->factionTrust, $this);
+            $manager->registerEvents($this->factionDiplomacy, $this);
+            $manager->registerEvents($this->factionWars, $this);
+            $manager->registerEvents(new SocialSimulationListener($this), $this);
+            $manager->registerEvents(new CosmicCombatListener($this), $this);
+            $manager->registerEvents(new CosmicMiningListener($this), $this);
+            $this->gsetProcListener = new CosmicGSetProcListener($this);
+            $manager->registerEvents($this->gsetProcListener, $this);
+            $manager->registerEvents(new CringeBowListener(), $this);
+            $manager->registerEvents(new HolyWhiteScrollListener(), $this);
+            $manager->registerEvents(new RescueUtilityListener($this), $this);
+            $manager->registerEvents(new QuestListener($this), $this);
+            $manager->registerEvents(new EscrowListener($this), $this);
+            $manager->registerEvents(new ChallengeListener($this), $this);
+            $manager->registerEvents(new FactionOutpostListener($this), $this);
+            $manager->registerEvents($this->filterService, $this);
+            $manager->registerEvents(new EndPortalListener($this), $this);
+            $manager->registerEvents($this->cannoning, $this);
+            $manager->registerEvents($this->factionStrongholds, $this);
+            $manager->registerEvents(new CosmicGearCombatListener($this), $this);
+            $manager->registerEvents(new CosmicTrinketListener($this), $this);
+            // Kill feed + killstreaks: feedback only, no combat damage changes.
+            $manager->registerEvents(new KillFeedListener($this, $this->killstreaks), $this);
+
+            $commandMap = $this->getServer()->getCommandMap();
+            $commandMap->register("originalnetwork", new NetworkCommand($this));
+            $commandMap->register("originalnetwork", new PracticeCommand($this));
+            $commandMap->register("originalnetwork", new FactionCommand($this));
+            $commandMap->register("originalnetwork", new MenuCommand($this));
+            $commandMap->register("originalnetwork", new EnchantCommand($this));
+            $commandMap->register("originalnetwork", new EnchanterCommand($this));
+            $commandMap->register("originalnetwork", new SpawnCommand($this));
+            $commandMap->register("originalnetwork", new WildCommand($this));
+            $commandMap->register("originalnetwork", new MoneyCommand($this));
+            $commandMap->register("originalnetwork", new EconomyAdminCommand($this));
+            $commandMap->register("originalnetwork", new StartFactionGameCommand($this));
+            $commandMap->register("originalnetwork", new CosmicSetCommand($this));
+            $commandMap->register("originalnetwork", new ShopCommand($this));
+            $commandMap->register("originalnetwork", new KitCommand($this));
+            $commandMap->register("originalnetwork", new SellCommand($this));
+            $commandMap->register("originalnetwork", new KothCommand($this));
+            $commandMap->register("originalnetwork", new EnvoyCommand($this));
+            $commandMap->register("originalnetwork", new LmsCommand($this, $this->lmsService));
+            $commandMap->register("originalnetwork", new TinkererCommand($this));
+            $commandMap->register("originalnetwork", new AlchemistCommand($this));
+            $commandMap->register("originalnetwork", new EndCommand($this));
+            $commandMap->register("originalnetwork", new MilestoneCommand($this));
+            $commandMap->register("originalnetwork", new CannonCommand($this));
+            $commandMap->register("originalnetwork", new StrongholdCommand($this));
+            $commandMap->register("originalnetwork", new RankCommand($this));
+            $commandMap->register("originalnetwork", new ReclaimCommand($this));
+            $commandMap->register("originalnetwork", new QuestCommand($this));
+            $commandMap->register("originalnetwork", new SettingsCommand($this));
+            $commandMap->register("originalnetwork", new ScoreboardCommand($this));
+            $commandMap->register("originalnetwork", new CrateCommand($this));
+            $commandMap->register("originalnetwork", new AuctionHouseCommand($this));
+            $commandMap->register("originalnetwork", new EscrowCommand($this));
+            $commandMap->register("originalnetwork", new PlayerVaultCommand($this));
+            $commandMap->register("originalnetwork", new DuelCommand($this));
+            $commandMap->register("originalnetwork", new WarpCommand($this));
+            $commandMap->register("originalnetwork", new ItemModCommand($this));
+            $commandMap->register("originalnetwork", new MaskCommand($this));
+            $commandMap->register("originalnetwork", new TitanCommand($this));
+            $commandMap->register("originalnetwork", new TrinketCommand($this));
+            $commandMap->register("originalnetwork", new DailyChallengeCommand($this));
+            $commandMap->register("originalnetwork", new SoloCommand($this));
+            $commandMap->register("originalnetwork", new FallenHeroCommand($this));
+            $commandMap->register("originalnetwork", new CoinFlipCommand($this));
+            $commandMap->register("originalnetwork", new BoosterCommand($this));
+            $commandMap->register("originalnetwork", new FilterCommand($this));
+            $commandMap->register("originalnetwork", new SmiteCommand($this));
+            $commandMap->register("originalnetwork", new FixCommand($this));
+            $commandMap->register("originalnetwork", new BlackMarketCommand($this));
+            $commandMap->register("originalnetwork", new EmoteCommand($this));
+            $commandMap->register("originalnetwork", new HomeCommand($this));
+            $commandMap->register("originalnetwork", new EventsCommand($this));
+
+            $this->getLogger()->info("OriginalNetwork foundation enabled.");
+            $this->getLogger()->info("Practice matchmaking and NoDebuff kit services initialised.");
+            $this->getLogger()->info("Loaded " . count($this->botProfiles->all()) . " bot difficulty profiles.");
+            $referenceCount = count(array_filter($cosmicCatalog, static fn(array $entry): bool => (bool)($entry["reference-only"] ?? false)));
+            $this->getLogger()->info("Loaded " . $this->enchantments->count() . " enchantment definitions: " . count($cosmicCatalog) . " official CosmicPE entries, " . $implementedCosmicCount . " with live gameplay effects and " . $referenceCount . " reference-only.");
+            $this->getLogger()->info("Persistent faction membership service initialised.");
+            $this->getLogger()->info("Practice and Factions progression remain separate.");
+        }catch(\Throwable $exception){
+            $this->getLogger()->critical("Service initialisation failed: " . $exception->getMessage());
+            if(isset($this->database)){
+                $this->database->close();
+            }
+            $this->getServer()->getPluginManager()->disablePlugin($this);
+            return;
         }
-        $this->factionSpawners = new FactionSpawnerService($this);
-        $this->getScheduler()->scheduleRepeatingTask($this->factionSpawners, 20);
-        $this->getScheduler()->scheduleRepeatingTask(new FactionPowerRegenTask($this), 24000);
-        $this->getScheduler()->scheduleRepeatingTask(new FactionTopPayoutTask($this), 1200);
-        $this->getScheduler()->scheduleRepeatingTask($this->factionOutposts, 20);
-        $this->cosmicEnchantService = new CosmicEnchantService($this);
-        $this->cosmicEnchantService->smokeTest();
-        $this->cosmicSummons = new CosmicSummonService($this);
-        $this->getScheduler()->scheduleRepeatingTask(new CosmicSummonTask($this), 20);
-        $this->getScheduler()->scheduleRepeatingTask(new FactionFocusTask($this), 100);
-        $this->getLogger()->info("Cosmic G-set, Holy White Scroll and item codec smoke tests passed.");
-        $this->menus = new MenuService($this);
-        $this->shop = new ShopService($this);
-        $this->scoreboard = new ScoreboardService($this);
-        $this->getScheduler()->scheduleRepeatingTask($this->scoreboard, 20);
-        // Spawn stays alive: ambient particles/sounds + a contextual tip
-        // at most once per 5 minutes per player (SpawnLifeService caps it).
-        $this->spawnLife = new SpawnLifeService($this);
-        $this->getScheduler()->scheduleRepeatingTask($this->spawnLife, SpawnLifeService::PERIOD_TICKS);
-        $this->getScheduler()->scheduleRepeatingTask($this->factionCampaign, 1);
-        $this->milestones = new MilestoneService($this->getDataFolder() . "milestones.json");
-        $this->endService = new EndService($this, $this->milestones);
-        $this->getScheduler()->scheduleRepeatingTask($this->endService, 1);
-        $this->endMobSpawner = new EndMobSpawnerService($this, $this->endService);
-        $this->getScheduler()->scheduleRepeatingTask($this->endMobSpawner, 1);
-        $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{
-            $this->endService->ensureWorld();
-        }), 1200);
-        $this->lmsService = new LmsService($this);
-        $this->eventSchedule = new EventScheduleService($this);
-        $this->getScheduler()->scheduleRepeatingTask($this->lmsService, 1);
-        // The faction map builds asynchronously; retry the LMS arena build
-        // once a minute until the map is ready (ensureArena is idempotent).
-        $this->crates = new CrateService($this);
-        $this->auctionHouse = new AuctionHouseService($this);
-        $this->escrow = new EscrowService(
-            $this,
-            new EscrowStore($this->getDataFolder() . "escrow.json"),
-            (float)$this->getConfig()->getNested("escrow.fee-rate", 0.02),
-            (int)$this->getConfig()->getNested("escrow.expiry-hours", 24) * 3600,
-            (int)$this->getConfig()->getNested("escrow.high-value-threshold", 1000000),
-            (int)$this->getConfig()->getNested("escrow.max-open-deals", 5)
-        );
-        $this->playerVaults = new PlayerVaultService($this);
-        $this->duels = new DuelService($this);
-        $this->warps = new WarpService($this);
-        $this->filterService = new FilterService($this->getDataFolder());
-        $this->fixService = new FixService($this);
-        $this->emotes = new EmoteService($this);
-        $this->homes = new HomeService($this);
-        $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{
-            $this->auctionHouse->sweepExpired();
-            $this->escrow->sweepExpired();
-            $this->factionTerritory->sweepRaidExpiry();
-            $this->factionTerritory->sweepPremiumRent();
-        }), 6000);
-        // Black Market auctions last 5 minutes: tick them every 5 seconds so
-        // batches start and settle on time.
-        $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{
-            $this->auctionHouse->tickBlackMarket();
-        }), 100);
-        $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{
-            if($this->factionCampaign->isReady()){ $this->lmsService->ensureArena(); }
-        }), 1200);
-        $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{ $this->aiFactionDirector->tick(); }), 1200);
-        $this->getScheduler()->scheduleRepeatingTask(new CosmicLeatherSetTask($this), 20);
-        $this->getScheduler()->scheduleRepeatingTask(new CosmicEnchantmentPassiveTask($this), 20);
-
-        $manager = $this->getServer()->getPluginManager();
-        $manager->registerEvents(new PlayerListener($this), $this);
-        $manager->registerEvents(new PracticeListener($this), $this);
-        $manager->registerEvents(new \Network\Core\Bots\BotMatchListener($this), $this);
-        $manager->registerEvents(new FactionCampaignListener($this), $this);
-        $manager->registerEvents($this->factionTerritory, $this);
-        $manager->registerEvents($this->factionTrust, $this);
-        $manager->registerEvents($this->factionDiplomacy, $this);
-        $manager->registerEvents($this->factionWars, $this);
-        $manager->registerEvents(new SocialSimulationListener($this), $this);
-        $manager->registerEvents(new CosmicCombatListener($this), $this);
-        $manager->registerEvents(new CosmicMiningListener($this), $this);
-        $this->gsetProcListener = new CosmicGSetProcListener($this);
-        $manager->registerEvents($this->gsetProcListener, $this);
-        $manager->registerEvents(new CringeBowListener(), $this);
-        $manager->registerEvents(new HolyWhiteScrollListener(), $this);
-        $manager->registerEvents(new RescueUtilityListener($this), $this);
-        $manager->registerEvents(new QuestListener($this), $this);
-        $manager->registerEvents(new EscrowListener($this), $this);
-        $manager->registerEvents(new ChallengeListener($this), $this);
-        $manager->registerEvents(new FactionOutpostListener($this), $this);
-        $manager->registerEvents($this->filterService, $this);
-        $manager->registerEvents(new EndPortalListener($this), $this);
-        $manager->registerEvents($this->cannoning, $this);
-        $manager->registerEvents($this->factionStrongholds, $this);
-        $manager->registerEvents(new CosmicGearCombatListener($this), $this);
-        $manager->registerEvents(new CosmicTrinketListener($this), $this);
-        // Kill feed + killstreaks: feedback only, no combat damage changes.
-        $manager->registerEvents(new KillFeedListener($this, $this->killstreaks), $this);
-
-        $commandMap = $this->getServer()->getCommandMap();
-        $commandMap->register("originalnetwork", new NetworkCommand($this));
-        $commandMap->register("originalnetwork", new PracticeCommand($this));
-        $commandMap->register("originalnetwork", new FactionCommand($this));
-        $commandMap->register("originalnetwork", new MenuCommand($this));
-        $commandMap->register("originalnetwork", new EnchantCommand($this));
-        $commandMap->register("originalnetwork", new EnchanterCommand($this));
-        $commandMap->register("originalnetwork", new SpawnCommand($this));
-        $commandMap->register("originalnetwork", new WildCommand($this));
-        $commandMap->register("originalnetwork", new MoneyCommand($this));
-        $commandMap->register("originalnetwork", new EconomyAdminCommand($this));
-        $commandMap->register("originalnetwork", new StartFactionGameCommand($this));
-        $commandMap->register("originalnetwork", new CosmicSetCommand($this));
-        $commandMap->register("originalnetwork", new ShopCommand($this));
-        $commandMap->register("originalnetwork", new KitCommand($this));
-        $commandMap->register("originalnetwork", new SellCommand($this));
-        $commandMap->register("originalnetwork", new KothCommand($this));
-        $commandMap->register("originalnetwork", new EnvoyCommand($this));
-        $commandMap->register("originalnetwork", new LmsCommand($this, $this->lmsService));
-        $commandMap->register("originalnetwork", new TinkererCommand($this));
-        $commandMap->register("originalnetwork", new AlchemistCommand($this));
-        $commandMap->register("originalnetwork", new EndCommand($this));
-        $commandMap->register("originalnetwork", new MilestoneCommand($this));
-        $commandMap->register("originalnetwork", new CannonCommand($this));
-        $commandMap->register("originalnetwork", new StrongholdCommand($this));
-        $commandMap->register("originalnetwork", new RankCommand($this));
-        $commandMap->register("originalnetwork", new ReclaimCommand($this));
-        $commandMap->register("originalnetwork", new QuestCommand($this));
-        $commandMap->register("originalnetwork", new SettingsCommand($this));
-        $commandMap->register("originalnetwork", new ScoreboardCommand($this));
-        $commandMap->register("originalnetwork", new CrateCommand($this));
-        $commandMap->register("originalnetwork", new AuctionHouseCommand($this));
-        $commandMap->register("originalnetwork", new EscrowCommand($this));
-        $commandMap->register("originalnetwork", new PlayerVaultCommand($this));
-        $commandMap->register("originalnetwork", new DuelCommand($this));
-        $commandMap->register("originalnetwork", new WarpCommand($this));
-        $commandMap->register("originalnetwork", new ItemModCommand($this));
-        $commandMap->register("originalnetwork", new MaskCommand($this));
-        $commandMap->register("originalnetwork", new TitanCommand($this));
-        $commandMap->register("originalnetwork", new TrinketCommand($this));
-        $commandMap->register("originalnetwork", new DailyChallengeCommand($this));
-        $commandMap->register("originalnetwork", new SoloCommand($this));
-        $commandMap->register("originalnetwork", new FallenHeroCommand($this));
-        $commandMap->register("originalnetwork", new CoinFlipCommand($this));
-        $commandMap->register("originalnetwork", new BoosterCommand($this));
-        $commandMap->register("originalnetwork", new FilterCommand($this));
-        $commandMap->register("originalnetwork", new SmiteCommand($this));
-        $commandMap->register("originalnetwork", new FixCommand($this));
-        $commandMap->register("originalnetwork", new BlackMarketCommand($this));
-        $commandMap->register("originalnetwork", new EmoteCommand($this));
-        $commandMap->register("originalnetwork", new HomeCommand($this));
-        $commandMap->register("originalnetwork", new EventsCommand($this));
-
-        $this->getLogger()->info("OriginalNetwork foundation enabled.");
-        $this->getLogger()->info("Practice matchmaking and NoDebuff kit services initialised.");
-        $this->getLogger()->info("Loaded " . count($this->botProfiles->all()) . " bot difficulty profiles.");
-        $referenceCount = count(array_filter($cosmicCatalog, static fn(array $entry): bool => (bool)($entry["reference-only"] ?? false)));
-        $this->getLogger()->info("Loaded " . $this->enchantments->count() . " enchantment definitions: " . count($cosmicCatalog) . " official CosmicPE entries, " . $implementedCosmicCount . " with live gameplay effects and " . $referenceCount . " reference-only.");
-        $this->getLogger()->info("Persistent faction membership service initialised.");
-        $this->getLogger()->info("Practice and Factions progression remain separate.");
     }
 
     private function registerBotEntityType() : void{

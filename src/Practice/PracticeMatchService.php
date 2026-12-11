@@ -532,6 +532,31 @@ final class PracticeMatchService{
                 $match->getCreatedAt(),
                 time()
             );
+            // Audit fix: team-match Elo — the headline pair above settles
+            // only the first winner/loser uuid. Every other teammate's Elo
+            // moves too, vs the opposing team's average rating.
+            if($ranked){
+                $winnerTeam = $match->getTeamOf($winnerUuid);
+                $winnerRatings = [];
+                $loserRatings = [];
+                foreach($match->getParticipants() as $uuid => $team){
+                    if($team === $winnerTeam){ $winnerRatings[] = $this->plugin->getDatabase()->getPracticeRating($uuid, $kitId); }
+                    else{ $loserRatings[] = $this->plugin->getDatabase()->getPracticeRating($uuid, $kitId); }
+                }
+                $avgWinner = (int)round(array_sum($winnerRatings) / max(1, count($winnerRatings)));
+                $avgLoser = (int)round(array_sum($loserRatings) / max(1, count($loserRatings)));
+                foreach($match->getParticipants() as $uuid => $team){
+                    if($uuid === $winnerUuid || $uuid === $loserUuid){ continue; }
+                    $won = $team === $winnerTeam;
+                    $own = $this->plugin->getDatabase()->getPracticeRating($uuid, $kitId);
+                    $after = EloCalculator::calculate($own, $won ? $avgLoser : $avgWinner, $won);
+                    try{
+                        $this->plugin->getDatabase()->recordPracticeParticipant($uuid, $kitId, $after, $won);
+                    }catch(Throwable $participantError){
+                        $this->plugin->getLogger()->error("Could not persist Practice participant result: " . $participantError->getMessage());
+                    }
+                }
+            }
         }catch(Throwable $exception){
             $this->plugin->getLogger()->error("Could not persist Practice result: " . $exception->getMessage());
         }

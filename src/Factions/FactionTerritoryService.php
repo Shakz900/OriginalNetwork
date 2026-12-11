@@ -149,6 +149,13 @@ final class FactionTerritoryService implements Listener{
             $ownerPower = $this->claimPower((string)$owner);
             $ownerClaims = $this->countClaims($owner);
             if($ownerPower >= $ownerClaims){ $player->sendMessage("§cThis chunk is protected by another faction."); return; }
+            // Audit fix: offline raid protection at the mutation boundary —
+            // a player faction with nobody online cannot be overclaimed.
+            if($this->plugin->getDatabase()->getFactionById((string)$owner) !== null
+                && $this->plugin->getAdminControls()->isFactionOfflineProtected((string)$owner)){
+                $player->sendMessage("§cThat faction has no members online — offline raid protection is active.");
+                return;
+            }
         }
         $power = $this->claimPower($factionId);
         $claims = $claimCount;
@@ -572,9 +579,70 @@ final class FactionTerritoryService implements Listener{
         $this->save();
         $this->plugin->getServer()->broadcastMessage("§c§lEOTW PHASE ".($stage+1)." §r§eSafe radius: ".$radius." blocks. ".$removed." outer claims have collapsed.");
         $this->plugin->getHistory()->record("eotw_phase","server","","","Phase ".($stage+1)." collapsed ".$removed." claims; radius ".$radius,5);
+        // Audit fix (EOTW loot waves): every collapse phase drops a heroic
+        // envoy loot wave so the shrinking map pays players to stay and fight.
+        // Guarded — a campaign failure must not break the EOTW tick.
+        try{
+            $loot = $this->plugin->getFactionCampaign()->spawnHeroicEnvoyWave();
+            if($loot > 0){
+                $this->plugin->getServer()->broadcastMessage("§6§lEOTW LOOT WAVE §r§e".$loot." heroic envoy chests dropped in the safe zone.");
+                $this->plugin->getHistory()->record("eotw_loot","server","","","Phase ".($stage+1)." loot wave: ".$loot." heroic envoy chests",4);
+            }
+        }catch(\Throwable){}
         if($stage+1===count($radii)){
             $this->plugin->getServer()->broadcastMessage("§4§lFINAL WAR §r§cThe outer claims are gone. The central Warzone is the last battleground.");
+            $this->state["eotw"]["complete"]=true;
+            $this->save();
+            // Audit fix (EOTW final war): the two highest-scoring AI factions
+            // are forced into a war for the centre, instead of the event
+            // ending on a broadcast. Pure selection so tests can verify it.
+            $pair = $this->pickFinalWarPair();
+            if($pair !== null && $this->plugin->getAiFactionDirector()->forceWar($pair[0], $pair[1])){
+                $names = $this->plugin->getFactionCampaign()->getFactions();
+                $label = [];
+                foreach($names as $faction){ if(in_array((string)$faction["id"], $pair, true)){ $label[] = (string)$faction["name"]; } }
+                $this->plugin->getServer()->broadcastMessage("§4§lFINAL WAR §r§c" . implode(" §7vs §c", $label) . " §7— the top two AI factions fight for the centre.");
+                $this->plugin->getHistory()->record("eotw_final_war","server","","","Final war: " . implode(" vs ", $label), 9);
+            }
         }
+    }
+
+    /**
+     * Pick the final-war pair: the two AI factions with the highest war
+     * scores (ties broken by faction id for determinism). Returns [a, b]
+     * or null when fewer than two AI factions exist.
+     */
+    public function pickFinalWarPair() : ?array{
+        $factions = $this->plugin->getFactionCampaign()->getFactions();
+        if(count($factions) < 2){ return null; }
+        $scored = [];
+        foreach($factions as $faction){
+            $id = (string)$faction["id"];
+            $state = $this->plugin->getAiFactionDirector()->getFactionState($id);
+            $scored[] = [$id, (int)($state["war_score"] ?? 0)];
+        }
+        return self::pickTopTwo($scored);
+    }
+
+    /** Pure: top two [id, score] pairs by score (ties by id, deterministic). */
+    public static function pickTopTwo(array $scored) : ?array{
+        if(count($scored) < 2){ return null; }
+        usort($scored, static fn(array $a, array $b) : int => $b[1] <=> $a[1] ?: strcmp($a[0], $b[0]));
+        return [$scored[0][0], $scored[1][0]];
+    }
+
+    /** EOTW status for /network eotw status: stage, radius, timing, completion. */
+    public function getEotwStatus() : array{
+        $radii = [96, 64, 32, 0];
+        $stage = (int)($this->state["eotw"]["stage"] ?? 0);
+        return [
+            "state" => (string)($this->plugin->getHistory()->getSeason()["state"] ?? "ACTIVE"),
+            "stage" => $stage,
+            "stages" => count($radii),
+            "radius" => $stage < count($radii) ? $radii[$stage] : 0,
+            "next_tick_in" => max(0, (int)($this->state["eotw"]["next_tick"] ?? 0) - time()),
+            "complete" => (bool)($this->state["eotw"]["complete"] ?? false),
+        ];
     }
 
     public function regeneratePower() : void{

@@ -28,9 +28,11 @@ namespace Network\Core\Player;
  * - Stellar Stone / Stellar Pebble -> crate keys + wallet money (there is no
  *   Stellar currency or /well in this plugin): 1st gets 1 Cosmic Key +
  *   $25,000, 2nd/3rd get 1 Space Key + $15,000/$7,500 (PLUGIN DEFAULTS).
- * - Challenges that need /bah (Black Market Auction House) or /well do not
- *   exist in this plugin, so they are catalogued as inactive and never
- *   enter the daily rotation.
+ * - Challenges that need /well do not exist in this plugin, so they are
+ *   catalogued as inactive and never enter the daily rotation. The /bah
+ *   challenges were inactive for the same reason until the Black Market
+ *   Auction House was built (audit 2026-12-11); they are now active and
+ *   scored when a /bah auction settles with a winner.
  */
 final class DailyChallengeRules{
 
@@ -70,8 +72,8 @@ final class DailyChallengeRules{
         self::END_ENVOYS_BROKEN => ["name" => "Most /end Envoys Broken", "description" => "Open /end envoys - use left-click or long-hold to break the chests.", "set" => false, "active" => true, "milestone" => "warp_end"],
         self::END_MONSTERS_KILLED => ["name" => "Most End Monsters Killed", "description" => "Kill end monsters in the /end dimension.", "set" => false, "active" => true, "milestone" => "warp_end"],
         self::ENVOYS_BROKEN => ["name" => "Most Envoys Broken", "description" => "Open envoys - use left-click or long-hold to break the chests.", "set" => false, "active" => true, "milestone" => null],
-        self::BAH_ITEMS_BOUGHT => ["name" => "Most Items Bought on /bah", "description" => "Buy as many items from /bah as possible!", "set" => false, "active" => false, "milestone" => null],
-        self::BAH_MONEY_SPENT => ["name" => "Most Money Spent on /bah", "description" => "Spend as much money on /bah as possible to win the bid!", "set" => false, "active" => false, "milestone" => null],
+        self::BAH_ITEMS_BOUGHT => ["name" => "Most Items Bought on /bah", "description" => "Buy as many items from /bah as possible!", "set" => false, "active" => true, "milestone" => null],
+        self::BAH_MONEY_SPENT => ["name" => "Most Money Spent on /bah", "description" => "Spend as much money on /bah as possible to win the bid!", "set" => false, "active" => true, "milestone" => null],
         self::LMS_ENVOYS_BROKEN => ["name" => "Most /lms Envoys Broken", "description" => "Open /lms envoys - use left-click or long-hold to break the chests.", "set" => false, "active" => true, "milestone" => null],
         self::KNOCKED_IN_END => ["name" => "Most Players Knocked in /end", "description" => "Knock off as many different players into the void in /end as possible!", "set" => true, "active" => true, "milestone" => "warp_end"],
         self::QUESTS_COMPLETED => ["name" => "Most Quests Completed", "description" => "Complete as many daily player quests (see /quests) as possible!", "set" => false, "active" => true, "milestone" => null],

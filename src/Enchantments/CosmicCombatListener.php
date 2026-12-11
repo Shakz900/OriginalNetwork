@@ -55,6 +55,23 @@ final class CosmicCombatListener implements Listener{
         if($soundObj !== null){ $world->addSound($pos, $soundObj); }
     }
 
+    /**
+     * Pure weapon-proc eligibility (audit area 4): the skip conditions of
+     * the on-hit loop, extracted so tests can verify them without entities.
+     * $healthRatio is the attacker's health / max health (0-1); $hasSoulGem
+     * is whether the attacker currently carries a Soul Gem. Registry-backed
+     * (non-legacy) enchants are handled by the dispatcher, not this loop.
+     */
+    public static function weaponProcEligible(?EnchantmentDefinition $definition, string $id, float $healthRatio, bool $hasSoulGem, bool $registryHandled) : bool{
+        if($definition === null || $definition->referenceOnly){ return false; }
+        if(!in_array($definition->trigger, [EnchantmentTrigger::ON_HIT, EnchantmentTrigger::LOW_HEALTH], true)){ return false; }
+        if($definition->trigger === EnchantmentTrigger::LOW_HEALTH && $healthRatio > 0.40){ return false; }
+        if(in_array($id, ["lifesteal", "vampire", "trap", "deathbringer", "execute", "divine_immolation", "teleblock", "rage", "cleave", "blessed", "enrage", "virus", "disarmor"], true)){ return false; }
+        if($registryHandled){ return false; }
+        if($definition->tier === EnchantmentTier::SOUL && !$hasSoulGem){ return false; }
+        return true;
+    }
+
     public function onPlayerDamage(EntityDamageByEntityEvent $event):void{
         if($event->isCancelled()){
             return;
@@ -95,18 +112,17 @@ final class CosmicCombatListener implements Listener{
             }
         }
 
-        // The player's custom weapon enchantments now proc against NPC Humans as well as players.
-        if($damager instanceof Player){
+        // The attacker's custom weapon enchantments proc against NPC Humans
+        // as well as players — and NPC/bot attackers proc them too (a bot
+        // holding an enchanted sword must bleed/poison like a player does).
+        // Audit fix: this was `instanceof Player`, so BotHuman attackers
+        // never procced their weapon enchants.
+        if($damager instanceof Human){
             $held=$damager->getInventory()->getItemInHand();
             foreach(CosmicEnchantItemCodec::readItem($held) as $id=>$level){
                 $definition=$this->plugin->getEnchantments()->get($id);
-                if($definition===null || $definition->referenceOnly || !in_array($definition->trigger,[EnchantmentTrigger::ON_HIT,EnchantmentTrigger::LOW_HEALTH],true) ||
-                    ($definition->trigger===EnchantmentTrigger::LOW_HEALTH && $damager->getHealth()>$damager->getMaxHealth()*0.40) ||
-                    in_array($id,["lifesteal","vampire","trap","deathbringer","execute","divine_immolation","teleblock","rage","cleave","blessed","enrage","virus","disarmor"],true) ||
-                    (CosmicEnchantEffectRegistry::get($id)!==null && CosmicEnchantEffectRegistry::get($id)["kind"]!=="legacy")){
-                    continue;
-                }
-                if($definition->tier===EnchantmentTier::SOUL && !CosmicEnchantItemCodec::hasSoulGem($damager)){
+                $registryEntry = CosmicEnchantEffectRegistry::get($id);
+                if(!self::weaponProcEligible($definition, $id, $damager->getHealth() / max(1.0, $damager->getMaxHealth()), $definition !== null && $definition->tier === EnchantmentTier::SOUL ? CosmicEnchantItemCodec::hasSoulGem($damager) : true, $registryEntry !== null && $registryEntry["kind"] !== "legacy")){
                     continue;
                 }
                 if(!$this->plugin->getEnchantmentProcEngine()->tryTrigger($definition,$damager->getUniqueId()->toString(),$level,$now,mt_rand()/mt_getrandmax(),$attackerSetStats["proc_bonus"])){
@@ -230,10 +246,9 @@ final class CosmicCombatListener implements Listener{
             }
         }
 
-        // Arrow shots: the damager is the Arrow, not the Player, so the weapon
-        // loop above (gated on $damager instanceof Player) never runs for bows.
-        // Resolve the owner like CosmicGSetProcListener does and roll
-        // arrow_lifesteal from their held bow.
+        // Arrow shots: the damager is the Arrow, not the Human, so the weapon
+        // loop above never runs for bows. Resolve the owner like
+        // CosmicGSetProcListener does and roll arrow_lifesteal from their bow.
         if($damager instanceof Arrow && $attacker instanceof Human){
             $bowEnchants=CosmicEnchantItemCodec::readItem($attacker->getInventory()->getItemInHand());
             $alLevel=(int)($bowEnchants["arrow_lifesteal"]??0);

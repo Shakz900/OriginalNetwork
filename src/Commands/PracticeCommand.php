@@ -12,7 +12,7 @@ use pocketmine\player\Player;
 final class PracticeCommand extends Command{
 
     public function __construct(private Main $plugin){
-        parent::__construct("practice", "Bot duels, derp PvP, team battles and Practice matchmaking", "/practice <bot|derp|team|ranked|unranked|leave|status>");
+        parent::__construct("practice", "Bot duels, derp PvP, team battles and Practice matchmaking", "/practice <bot|derp|team|ranked|unranked|leave|status|top>");
         $this->setPermission("originalnetwork.command");
     }
 
@@ -67,13 +67,27 @@ final class PracticeCommand extends Command{
                     $this->plugin->getPracticeMatches()->leave($sender);
                 }
                 return true;
+            case "top":
+                // Audit fix: the practice leaderboard existed only as raw
+                // rows in practice_ratings — now readable in-game.
+                $kit = strtolower($args[1] ?? "nodebuff");
+                $rows = $this->plugin->getDatabase()->getPracticeLeaderboard($kit, 10);
+                if($rows === []){
+                    $sender->sendMessage("§bPractice Top §7| §fNo ranked results for kit §e" . $kit . " §fyet — play a ranked duel first.");
+                    return true;
+                }
+                $sender->sendMessage("§b§lPRACTICE TOP §r§7— " . $kit);
+                foreach($rows as $place => $row){
+                    $sender->sendMessage("§e#" . ($place + 1) . " §f" . $row["name"] . " §7— §b" . $row["rating"] . " Elo §8| §a" . $row["wins"] . "W §c" . $row["losses"] . "L §7(best streak " . $row["best_streak"] . ")");
+                }
+                return true;
             case "status":
                 $sender->sendMessage("§bPractice §7| §fSolo bot duels and 5v5 team battles are ready.");
                 $sender->sendMessage("§7Use §f/practice bot <difficulty> §7for 1v1, §f/practice derp <difficulty> §7for tight-trap PvP, or §f/practice team <difficulty> §7for 5v5.");
                 $sender->sendMessage("§7Use §f/practice bot stop §7or §f/practice team stop §7to leave.");
                 return true;
             default:
-                $sender->sendMessage("§cUsage: /practice <bot|derp|team|ranked|unranked|leave|status>");
+                $sender->sendMessage("§cUsage: /practice <bot|derp|team|ranked|unranked|leave|status|top [kit]>");
                 return true;
         }
     }

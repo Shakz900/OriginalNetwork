@@ -19,7 +19,7 @@ final class BotPathfinder{
      * @param array{0:int,1:int,2:int} $goal
      * @return list<array{0:int,1:int,2:int}>
      */
-    public static function findPath(array $walkable, array $start, array $goal, int $maxExpanded = 600) : array{
+    public static function findPath(array $walkable, array $start, array $goal, int $maxExpanded = 1500) : array{
         $startKey = self::key($start[0], $start[1], $start[2]);
         if(!isset($walkable[$startKey])){
             $walkable[$startKey] = true;
@@ -108,7 +108,7 @@ final class BotPathfinder{
      * Builds a small local navigation grid and returns a path toward the target.
      * Searches only loaded nearby terrain; no chunk generation is triggered.
      */
-    public static function findWorldPath(World $world, Vector3 $from, Vector3 $to, int $radius = 8, int $maxExpanded = 600) : array{
+    public static function findWorldPath(World $world, Vector3 $from, Vector3 $to, int $radius = 8, int $maxExpanded = 1500) : array{
         $sx = (int) floor($from->x);
         $sy = (int) floor($from->y);
         $sz = (int) floor($from->z);

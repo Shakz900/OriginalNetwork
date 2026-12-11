@@ -23,6 +23,7 @@ require_once __DIR__ . '/../src/Bots/BotProfileCatalog.php';
 require_once __DIR__ . '/../src/Bots/PlayerTendencyTracker.php';
 require_once __DIR__ . '/../src/Bots/CombatSnapshot.php';
 require_once __DIR__ . '/../src/Bots/BotCombatBrain.php';
+require_once __DIR__ . '/../src/Bots/BotMatchService.php';
 require_once __DIR__ . '/../src/Enchantments/EnchantmentTier.php';
 require_once __DIR__ . '/../src/Enchantments/EnchantmentTrigger.php';
 require_once __DIR__ . '/../src/Enchantments/EnchantmentEffectType.php';
@@ -34,6 +35,7 @@ require_once __DIR__ . '/../src/Enchantments/CosmicMiningRules.php';
 require_once __DIR__ . '/../src/Enchantments/CosmicPassiveRules.php';
 require_once __DIR__ . '/../src/Economy/ShopCatalog.php';
 require_once __DIR__ . '/../src/Enchantments/EnchantmentProcEngine.php';
+require_once __DIR__ . '/../src/Enchantments/CosmicCombatListener.php';
 require_once __DIR__ . '/../src/Gear/CosmicArmorSetService.php';
 require_once __DIR__ . '/../src/Gear/CosmicItemModCatalog.php';
 require_once __DIR__ . '/../src/Gear/CosmicMaskCatalog.php';
@@ -54,6 +56,7 @@ use Network\Core\Bots\BotAction;
 use Network\Core\Bots\BotMovementPlanner;
 use Network\Core\Bots\BotProfile;
 use Network\Core\Bots\BotCombatBrain;
+use Network\Core\Bots\BotMatchService;
 use Network\Core\Bots\BotDifficulty;
 use Network\Core\Bots\BotProfileCatalog;
 use Network\Core\Bots\BotRole;
@@ -68,6 +71,8 @@ use Network\Core\Enchantments\EnchantmentCatalog;
 use Network\Core\Enchantments\EnchantmentTier;
 use Network\Core\Enchantments\EnchantmentTrigger;
 use Network\Core\Enchantments\CosmicMiningRules;
+use Network\Core\Enchantments\CosmicCombatListener;
+use Network\Core\Enchantments\EnchantmentDefinition;
 use Network\Core\Enchantments\CosmicPassiveRules;
 use Network\Core\Economy\ShopCatalog;
 use Network\Core\Economy\CrateCatalog;
@@ -96,12 +101,24 @@ require_once __DIR__ . '/../src/Factions/FactionMapRenderer.php';
 require_once __DIR__ . '/../src/Player/PlayerVaultService.php';
 require_once __DIR__ . '/../src/World/WarpService.php';
 require_once __DIR__ . '/../src/Factions/StrongholdDefinitions.php';
+require_once __DIR__ . '/../src/Factions/FactionRecruitmentService.php';
+require_once __DIR__ . '/../src/Factions/FactionDiplomacyService.php';
+require_once __DIR__ . '/../src/Factions/FactionOutpostService.php';
+require_once __DIR__ . '/../src/Factions/FactionWarService.php';
+require_once __DIR__ . '/../src/Factions/AdminControlService.php';
+require_once __DIR__ . '/../src/Factions/FactionTerritoryService.php';
 use Network\Core\Factions\CustomTntRegistry;
 use Network\Core\Factions\ObsidianDurabilityTracker;
 use Network\Core\Factions\TntCapTracker;
 use Network\Core\Factions\RaidBreachRules;
 use Network\Core\Factions\CreeperEggRules;
 use Network\Core\Factions\StrongholdDefinitions;
+use Network\Core\Factions\FactionRecruitmentService;
+use Network\Core\Factions\FactionDiplomacyService;
+use Network\Core\Factions\FactionOutpostService;
+use Network\Core\Factions\FactionWarService;
+use Network\Core\Factions\AdminControlService;
+use Network\Core\Factions\FactionTerritoryService;
 
 function check(bool $condition, string $message) : void{
     if(!$condition){
@@ -151,6 +168,51 @@ $winnerRating = EloCalculator::calculate(1000, 1000, true);
 $loserRating = EloCalculator::calculate(1000, 1000, false);
 check($winnerRating === 1016 && $loserRating === 984, "Elo calculation is symmetric for equal ratings");
 check(EloCalculator::calculate(0, 3000, false) >= 0, "Elo rating cannot become negative");
+
+// Audit cluster 2 (factions/AI): expiry, decay, presence-gated payouts,
+// war scoring beyond kills, offline raid protection.
+$now = 1700000000;
+$apps = ["fac-a" => ["uuid-old" => ["name" => "Old", "applied" => $now - 8 * 86400], "uuid-new" => ["name" => "New", "applied" => $now - 86400]]];
+$pruned = FactionRecruitmentService::pruneExpiredApplications($apps, $now);
+check($pruned["removed"] === 1 && isset($pruned["applications"]["fac-a"]["uuid-new"]) && !isset($pruned["applications"]["fac-a"]["uuid-old"]), "faction applications older than 7 days expire");
+$relations = [
+    "a|b" => ["type" => "ally", "since" => $now - 8 * 86400],
+    "a|c" => ["type" => "enemy", "since" => $now - 15 * 86400],
+    "a|d" => ["type" => "ally", "since" => $now - 86400],
+    "a|e" => ["type" => "truce", "since" => $now - 86400, "until" => $now - 60],
+];
+$decayed = FactionDiplomacyService::decayedRelations($relations, $now);
+check($decayed["lapsed"] === 3 && $decayed["relations"]["a|b"]["type"] === "neutral" && $decayed["relations"]["a|c"]["type"] === "neutral" && $decayed["relations"]["a|d"]["type"] === "ally" && $decayed["relations"]["a|e"]["type"] === "neutral", "faction relations decay: stale ally/enemy/truce lapse, fresh ally survives");
+check(!FactionOutpostService::ownerPresent(false, [], [], "fac-a"), "outpost payout blocked when no owner member is online");
+check(FactionOutpostService::ownerPresent(false, ["uuid-1"], [], "fac-a"), "outpost payout allowed when an owner member is online");
+check(!FactionOutpostService::ownerPresent(true, [], [], "ai:fac-x"), "outpost payout blocked when no AI agent of the owner faction is alive");
+check(FactionOutpostService::ownerPresent(true, [], ["fac-x"], "ai:fac-x"), "outpost payout allowed when an AI agent of the owner faction is alive");
+check(FactionWarService::scoredStats(["kills" => 2, "deaths" => 1, "score" => 100], 50)["score"] === 150, "war score grows from outpost/KOTH events, not just kills");
+check(FactionWarService::scoredStats(["score" => 10], -50)["score"] === 0, "war score never goes below zero");
+check(AdminControlService::factionIsOffline(true, [], "fac-a"), "offline raid protection applies when no faction member is online");
+check(!AdminControlService::factionIsOffline(true, ["fac-a"], "fac-a"), "offline raid protection does not apply when a member is online");
+check(!AdminControlService::factionIsOffline(false, [], "fac-a"), "offline raid protection can be disabled by admins");
+
+// Audit cluster 3 (economy/integration + EOTW completion): the EOTW final
+// war must pick the two highest-scoring AI factions, deterministically.
+check(FactionTerritoryService::pickTopTwo([["fac-b", 10], ["fac-a", 50], ["fac-c", 30]]) === ["fac-a", "fac-c"], "EOTW final war picks the two highest war scores");
+check(FactionTerritoryService::pickTopTwo([["fac-b", 20], ["fac-a", 20], ["fac-c", 5]]) === ["fac-a", "fac-b"], "EOTW final-war ties break by faction id");
+check(FactionTerritoryService::pickTopTwo([["fac-a", 10]]) === null, "EOTW final war needs at least two AI factions");
+
+// Audit cluster 4 (enchants/gear): weapon-proc eligibility — the on-hit loop
+// must fire for on-hit enchants, gate low-health enchants above 40% health,
+// require a Soul Gem for soul-tier enchants, and skip registry-handled ones.
+$bleedDef = new EnchantmentDefinition("bleed", "Bleed", EnchantmentTier::LEGENDARY, 3, EnchantmentTrigger::ON_HIT, \Network\Core\Enchantments\EnchantmentEffectType::DAMAGE_BOOST, 0.10, 0.02, 5, 0.5, "Bleed test");
+$soulDef = new EnchantmentDefinition("soulfire", "Soulfire", EnchantmentTier::SOUL, 3, EnchantmentTrigger::ON_HIT, \Network\Core\Enchantments\EnchantmentEffectType::DAMAGE_BOOST, 0.10, 0.02, 5, 0.5, "Soul test");
+$lowDef = new EnchantmentDefinition("execute2", "Execute", EnchantmentTier::LEGENDARY, 3, EnchantmentTrigger::LOW_HEALTH, \Network\Core\Enchantments\EnchantmentEffectType::DAMAGE_BOOST, 0.10, 0.02, 5, 0.5, "Low-health test");
+check(CosmicCombatListener::weaponProcEligible($bleedDef, "bleed", 1.0, false, false), "on-hit weapon enchants are proc-eligible");
+check(!CosmicCombatListener::weaponProcEligible(null, "bleed", 1.0, false, false), "unknown weapon enchants never proc");
+check(!CosmicCombatListener::weaponProcEligible($lowDef, "execute2", 0.8, false, false), "low-health weapon enchants do not proc above 40% health");
+check(CosmicCombatListener::weaponProcEligible($lowDef, "execute2", 0.3, false, false), "low-health weapon enchants proc at or below 40% health");
+check(!CosmicCombatListener::weaponProcEligible($soulDef, "soulfire", 1.0, false, false), "soul-tier weapon enchants need a Soul Gem");
+check(CosmicCombatListener::weaponProcEligible($soulDef, "soulfire", 1.0, true, false), "soul-tier weapon enchants proc with a Soul Gem");
+check(!CosmicCombatListener::weaponProcEligible($bleedDef, "bleed", 1.0, false, true), "registry-handled weapon enchants skip the legacy loop");
+check(!CosmicCombatListener::weaponProcEligible($bleedDef, "lifesteal", 1.0, false, false), "excluded weapon enchant ids skip the legacy loop");
 
 $config = yaml_parse_file(__DIR__ . '/../resources/config.yml');
 check(($config["pvp"]["knockback"]["horizontal"] ?? null) === 0.34, "team battle combo knockback horizontal force is configured");
@@ -237,6 +299,21 @@ for($x = 0; $x <= 3; ++$x){
 }
 $stepPath = BotPathfinder::findPath($stepped, [0, 0, 0], [3, 1, 0], 80);
 check(count($stepPath) > 0 && in_array([2, 1, 0], $stepPath, true), "A* pathfinder plans a one-block step-up");
+// Audit regression: a winding 40-row corridor needs ~820 expansions; the
+// old 600-node limit stopped mid-corridor, the raised 1500 limit finishes.
+$snake = [];
+for($z = 0; $z < 40; ++$z){
+    if($z % 2 === 0){ for($x = 0; $x < 40; ++$x){ $snake[$x . ":0:" . $z] = true; } }
+    else{ $snake[(($z % 4 === 1) ? 39 : 0) . ":0:" . $z] = true; }
+}
+$snakePartial = BotPathfinder::findPath($snake, [0, 0, 0], [0, 0, 39], 600);
+check(($snakePartial[array_key_last($snakePartial)] ?? null) !== [0, 0, 39], "600-node search limit stops short on a long winding corridor (regression anchor)");
+$snakePath = BotPathfinder::findPath($snake, [0, 0, 0], [0, 0, 39]);
+check(count($snakePath) > 600 && $snakePath[array_key_last($snakePath)] === [0, 0, 39], "raised A* search limit reaches the goal on a long winding corridor");
+$unreachable = BotPathfinder::findPath($walkable, [0, 0, 0], [9, 0, 0]);
+check(count($unreachable) > 0 && $unreachable[array_key_last($unreachable)] === [4, 0, 0], "unreachable goal returns a partial path to the closest reachable node");
+// Audit: one shared consumable-slot layout for all bot kits.
+check(BotMatchService::PEARL_SLOT === 1 && BotMatchService::HEAL_SLOTS === [2, 3, 4, 5] && BotMatchService::SPEED_SLOTS === [6, 7] && BotMatchService::GAPPLE_SLOT === 8, "bot consumable slots are one shared layout (pearls 1, healing 2-5, speed 6-7, gapple 8)");
 $inRangeState = new CombatSnapshot(2.8, 0.9, 0.9, false, false, true);
 $perfectAim = new BotProfile(BotDifficulty::CASUAL, 450, 1.0, 0.5, 0.0, 7, 9, 2.8, 3.0);
 $zeroAim = new BotProfile(BotDifficulty::CASUAL, 450, 0.0, 0.5, 0.0, 7, 9, 2.8, 3.0);
@@ -528,12 +605,15 @@ use Network\Core\Player\CoinFlipService;
 use Network\Core\Player\BoosterService;
 
 check(count(DailyChallengeRules::CATALOG) === 19, "wiki lists 19 daily challenges");
-check(count(DailyChallengeRules::activeIds()) === 16, "16 challenges are observable (the 2 /bah and 1 /well challenges need systems that do not exist)");
+check(count(DailyChallengeRules::activeIds()) === 18, "18 challenges are observable (only the /well challenge needs a system that does not exist; the 2 /bah challenges activated in audit 2026-12-11)");
+// Audit cluster 5: /bah challenges are active now the Black Market exists.
+check(in_array(DailyChallengeRules::BAH_ITEMS_BOUGHT, DailyChallengeRules::activeIds(), true) && in_array(DailyChallengeRules::BAH_MONEY_SPENT, DailyChallengeRules::activeIds(), true), "/bah daily challenges are active now the Black Market exists");
+check(!in_array(DailyChallengeRules::WELL_STONES_TOSSED, DailyChallengeRules::activeIds(), true), "/well daily challenge stays inactive — no /well system exists");
 $dayChallenges = DailyChallengeRules::challengesForDay("2026-12-11", ["warp_end"]);
 check(count($dayChallenges) === 5 && count(array_unique($dayChallenges)) === 5, "exactly 5 distinct challenges rotate each day");
 check(DailyChallengeRules::challengesForDay("2026-12-11", ["warp_end"]) === $dayChallenges, "daily challenge rotation is deterministic for a day");
-check(DailyChallengeRules::challengesForDay("2026-12-11", ["warp_end"]) === ["end_envoys_broken", "bosses_killed", "titan_attributes_levelled", "unique_player_kills", "envoys_broken"], "rotation for 2026-12-11 with the End unlocked is the seeded set");
-check(DailyChallengeRules::challengesForDay("2026-12-12", ["warp_end"]) === ["knocked_in_end", "bosses_killed", "lms_envoys_broken", "envoys_broken", "unique_player_kills"], "rotation for 2026-12-12 is a different seeded set");
+check(DailyChallengeRules::challengesForDay("2026-12-11", ["warp_end"]) === ["end_envoys_broken", "bosses_killed", "bah_items_bought", "titan_attributes_levelled", "unique_player_kills"], "rotation for 2026-12-11 with the End unlocked is the seeded set");
+check(DailyChallengeRules::challengesForDay("2026-12-12", ["warp_end"]) === ["knocked_in_end", "bosses_killed", "lms_envoys_broken", "bah_money_spent", "envoys_broken"], "rotation for 2026-12-12 is a different seeded set");
 check(!in_array(DailyChallengeRules::END_TIME, DailyChallengeRules::challengesForDay("2026-12-11", []), true), "End challenges stay out of the rotation until the warp_end milestone unlocks");
 check(DailyChallengeRules::isActiveToday($dayChallenges[0], "2026-12-11", ["warp_end"]), "a rotated-in challenge is active today");
 $reward1 = DailyChallengeRules::rewardForPlace(1);
@@ -631,6 +711,16 @@ try{
     $rankDb->initialize();
     $rankDb->touchPlayer("uuid-rank", "Ranky");
     check($rankDb->getPlayerRank("uuid-rank")["rank"] === "trainee", "new players start as Trainee");
+    check($rankDb->getPracticeProfile("uuid-rank")["rating"] === 1000, "practice default rating is 1000 when unset");
+    check($rankDb->getPracticeRating("uuid-rank", "nodebuff") === 1000, "per-kit rating falls back to the practice default");
+    // Audit: practice leaderboard read path + per-participant team settlement.
+    $rankDb->touchPlayer("uuid-other", "Other");
+    $rankDb->recordPracticeParticipant("uuid-rank", "nodebuff", 1040, true);
+    $rankDb->recordPracticeParticipant("uuid-other", "nodebuff", 980, false);
+    $board = $rankDb->getPracticeLeaderboard("nodebuff", 10);
+    check(count($board) === 2 && $board[0]["uuid"] === "uuid-rank" && $board[0]["rating"] === 1040 && $board[0]["wins"] === 1, "practice leaderboard orders by rating and shows wins");
+    check($board[1]["uuid"] === "uuid-other" && $board[1]["losses"] === 1, "practice leaderboard includes the losing participant");
+    check($rankDb->getPracticeLeaderboard("gapple", 10) === [], "practice leaderboard is empty for an unplayed kit");
     $rankDb->setPlayerRank("uuid-rank", RankService::TIER_2);
     check($rankDb->getPlayerRank("uuid-rank")["rank"] === RankService::TIER_2, "rank persists in the database");
     check($rankDb->addQuestTokens("uuid-rank", 5) === 5, "quest tokens accumulate");

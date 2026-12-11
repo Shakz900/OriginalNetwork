@@ -441,6 +441,7 @@ final class FactionOutpostService extends Task{
             $this->purgeFaction($factionId);
             $this->state["tiered"] = ["tier" => $this->getTier(), "owner" => $factionId, "progress" => 100.0, "paid_at" => $now, "last_tick" => $now, "deathbans" => $this->state["tiered"]["deathbans"] ?? []];
             $this->plugin->getFactionProgression()->addXp($factionId, 500, $this->getTier() . " outpost capture");
+            $this->plugin->getFactionWars()->addScore($factionId, 50, $this->getTier() . " outpost capture");
             $this->save();
             $this->plugin->getServer()->broadcastMessage("§6OUTPOST CAPTURED §8» §f" . $faction["name"] . " §7captured the " . self::TIERS[$this->getTier()]["name"] . " from " . $previous . ".");
         }else{
@@ -452,6 +453,10 @@ final class FactionOutpostService extends Task{
     private function payTieredIncome(int $now) : void{
         $owner = $this->getTieredOwner();
         if($owner === ""){ return; }
+        // Audit fix: an outpost only pays while its owner is present in the
+        // world — a player faction needs an online member, an AI faction
+        // needs a living AI agent. Empty-server payouts were free money.
+        if(!$this->ownerHasPresence($owner)){ return; }
         $tier = self::TIERS[$this->getTier()];
         $paidAt = (int)($this->state["tiered"]["paid_at"] ?? 0);
         $money = $tier["faction_money_per_5m"] ?? null;
@@ -466,6 +471,49 @@ final class FactionOutpostService extends Task{
             $this->plugin->getFactionTerritory()->addPoints($owner, $points, "Tiered Outpost (" . $this->getTier() . ") hourly points");
             $this->state["tiered"]["paid_at"] = $now;
         }
+    }
+
+    /**
+     * True when the owning faction is actually present in the world: an
+     * online member for a player faction (owner id is a faction uuid), or
+     * a living AI agent for an AI faction (owner id "ai:<faction-id>").
+     * Pure over the inputs so tests can verify the rule without a server.
+     */
+    public static function ownerPresent(bool $isAiOwner, array $onlineMemberUuids, array $liveAiAgentIds, string $ownerId) : bool{
+        if($isAiOwner){
+            $aiId = str_starts_with($ownerId, "ai:") ? substr($ownerId, 3) : $ownerId;
+            return in_array($aiId, $liveAiAgentIds, true);
+        }
+        return $onlineMemberUuids !== [];
+    }
+
+    private function ownerHasPresence(string $ownerId) : bool{
+        if(str_starts_with($ownerId, "ai:")){
+            $aiId = substr($ownerId, 3);
+            $campaign = $this->plugin->getFactionCampaign();
+            if($campaign === null || !$campaign->isReady()){ return false; }
+            foreach($campaign->getAiAgents() as $fid => $roles){
+                if((string)$fid !== $aiId){ continue; }
+                foreach($roles as $role){
+                    $npc = $role["npc"] ?? null;
+                    if($npc instanceof \pocketmine\entity\Human && !$npc->isClosed() && $npc->isAlive()){
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        $memberUuids = [];
+        foreach($this->plugin->getDatabase()->getFactionMembers($ownerId) as $member){
+            $memberUuids[] = (string)$member["uuid"];
+        }
+        $online = [];
+        foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
+            if(in_array($player->getUniqueId()->toString(), $memberUuids, true)){
+                $online[] = $player->getUniqueId()->toString();
+            }
+        }
+        return self::ownerPresent(false, $online, [], $ownerId);
     }
 
     public function onRun() : void{
@@ -495,7 +543,9 @@ final class FactionOutpostService extends Task{
             // per-capture timer; the old 24h expiry block was removed for this reason.)
             $ownedId = (string)($this->state["outposts"][$name]["owner"] ?? "");
             if(count($present) === 0){
-                if($ownedId !== "" && time() - (int)($this->state["outposts"][$name]["paid_at"] ?? 0) >= 60){
+                // Audit fix: no payout when nobody is present — the owner
+                // must have a member (or AI agent) in the world.
+                if($ownedId !== "" && $this->ownerHasPresence($ownedId) && time() - (int)($this->state["outposts"][$name]["paid_at"] ?? 0) >= 60){
                     if($this->plugin->getEconomy()->creditFactionBank($ownedId, (int)round($this->baseIncome($name) * (100 + $this->plugin->getFactionProgression()->incomePercent($ownedId)) / 100), "Outpost " . $name . " income")){
                         $this->state["outposts"][$name]["paid_at"] = time();
                         $this->save();
@@ -529,7 +579,10 @@ final class FactionOutpostService extends Task{
             $owner = (string)($this->state["outposts"][$name]["owner"] ?? "");
             if($owner === $factionId){
                 $last = (int)($this->state["outposts"][$name]["paid_at"] ?? 0);
-                if(time() - $last >= 60){
+                // Audit fix: holding payout needs the owner present too —
+                // presentFactions already proves a member is on the point
+                // here, but keep the gate explicit for the tiered path.
+                if(time() - $last >= 60 && $this->ownerHasPresence($owner)){
                     if($this->plugin->getEconomy()->creditFactionBank($factionId, (int)round($this->baseIncome($name) * (100 + $this->plugin->getFactionProgression()->incomePercent($factionId)) / 100), "Outpost " . $name . " income")){
                         $this->state["outposts"][$name]["paid_at"] = time();
                         $this->save();
@@ -556,6 +609,7 @@ final class FactionOutpostService extends Task{
                 }
                 $this->state["outposts"][$name] = ["owner" => $factionId, "captured_at" => time(), "paid_at" => time()];
                 $this->plugin->getFactionProgression()->addXp($factionId, $name === "Stronghold" ? 1500 : 500, strtolower($name) . " capture");
+                $this->plugin->getFactionWars()->addScore($factionId, $name === "Stronghold" ? 150 : 50, $name . " outpost capture");
                 unset($this->state["progress"][$name]);
                 $this->save();
                 $this->plugin->getServer()->broadcastMessage("§6OUTPOST CAPTURED §8» §f" . $faction["name"] . " §7captured " . $name . " Outpost from " . $previous . ".");

@@ -63,9 +63,54 @@ final class FactionDiplomacyService implements Listener{
         return true;
     }
 
+    /** Alliances lapse after 7 days without renewal, enemies/rivals after 14. */
+    public const ALLY_LAPSE_SECONDS = 7 * 86400;
+    public const HOSTILE_LAPSE_SECONDS = 14 * 86400;
+
     public function relation(string $firstFactionId, string $secondFactionId) : string{
         if($firstFactionId === $secondFactionId){ return "ally"; }
+        $this->decayRelations();
         return (string)($this->state["relations"][$this->key($firstFactionId, $secondFactionId)]["type"] ?? "neutral");
+    }
+
+    /**
+     * Relations decay without interaction: truces expire at their `until`,
+     * alliances lapse after ALLY_LAPSE_SECONDS, enemy/rival after
+     * HOSTILE_LAPSE_SECONDS. Pure over the relations array so tests can
+     * verify the rule without a server.
+     *
+     * @param array<string, array<string, mixed>> $relations
+     * @return array{relations: array<string, array<string, mixed>>, lapsed: int}
+     */
+    public static function decayedRelations(array $relations, int $now) : array{
+        $lapsed = 0;
+        foreach($relations as $key => $relation){
+            if(!is_array($relation)){ continue; }
+            $type = (string)($relation["type"] ?? "neutral");
+            if($type === "neutral"){ continue; }
+            $since = (int)($relation["since"] ?? $now);
+            $expired = false;
+            if($type === "truce" && ($relation["until"] ?? 0) > 0 && $now >= (int)$relation["until"]){
+                $expired = true;
+            }elseif($type === "ally" && $now - $since >= self::ALLY_LAPSE_SECONDS){
+                $expired = true;
+            }elseif(in_array($type, ["enemy", "rival"], true) && $now - $since >= self::HOSTILE_LAPSE_SECONDS){
+                $expired = true;
+            }
+            if($expired){
+                $relations[$key] = ["type" => "neutral", "since" => $now, "reason" => "relation lapsed through inactivity"];
+                ++$lapsed;
+            }
+        }
+        return ["relations" => $relations, "lapsed" => $lapsed];
+    }
+
+    private function decayRelations() : void{
+        $result = self::decayedRelations($this->state["relations"], time());
+        if($result["lapsed"] > 0){
+            $this->state["relations"] = $result["relations"];
+            $this->save();
+        }
     }
 
     public function request(Player $player, string $type, string $targetName) : bool{
@@ -174,6 +219,7 @@ final class FactionDiplomacyService implements Listener{
     public function status(Player $player) : void{
         $faction = $this->faction($player);
         if($faction === null){ $player->sendMessage("§cYou are not in a faction."); return; }
+        $this->decayRelations();
         $id = (string)$faction["faction_id"];
         $player->sendMessage("§6FACTION DIPLOMACY");
         $shown = 0;

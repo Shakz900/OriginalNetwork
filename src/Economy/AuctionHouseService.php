@@ -411,6 +411,11 @@ final class AuctionHouseService{
             }
             $this->state["returns"][$bidderUuid][] = $auction["item"];
             $this->save();
+            // Audit fix: /bah daily challenges score here, at settle — the
+            // final price is the money actually spent (bids are refunded
+            // when outbid, so scoring per-bid would count refunded money).
+            $this->plugin->getDailyChallenges()->record($bidderUuid, $bidderName, \Network\Core\Player\DailyChallengeRules::BAH_ITEMS_BOUGHT, 1);
+            $this->plugin->getDailyChallenges()->record($bidderUuid, $bidderName, \Network\Core\Player\DailyChallengeRules::BAH_MONEY_SPENT, (int)$auction["current_bid"]);
             $this->plugin->getServer()->broadcastMessage("§0§lBLACK MARKET §r§a" . $bidderName . " §ewon the Black Market auction for §f$" . number_format((int) $auction["current_bid"]) . "§e! Claim the item with §f/ah collect§e.");
             $winner = $this->plugin->getServer()->getPlayerByUUID(UUID::fromString($bidderUuid));
             if($winner instanceof Player){

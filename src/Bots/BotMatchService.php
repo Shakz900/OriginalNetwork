@@ -27,6 +27,23 @@ use Throwable;
 
 final class BotMatchService{
 
+    /**
+     * Single consumable-slot layout shared by 1v1 duels, team battles and
+     * faction-war bots. Slot 0 weapon, 1 pearls, 2-5 healing splash,
+     * 6-7 swiftness splash, 8 golden apples, 9 arrows / soul gem.
+     * Every healing/pearl/speed/gapple helper must use these constants: the
+     * old faction-war kit used a different layout (pearls 2, healing 3-6,
+     * gapple 7, soul gem 8), so hasPearl/hasGapple/speed checks silently
+     * never fired and the healing scan could touch the swiftness slot.
+     */
+    public const PEARL_SLOT = 1;
+    /** @var list<int> */
+    public const HEAL_SLOTS = [2, 3, 4, 5];
+    /** @var list<int> */
+    public const SPEED_SLOTS = [6, 7];
+    public const GAPPLE_SLOT = 8;
+    public const ARROW_SLOT = 9;
+
     /** @var array<string, array{player: Player, snapshot: PlayerStateSnapshot, bot: Human, profile: BotProfile, nextAttack: int, nextHeal: int, brain: BotCombatBrain, tendencies: PlayerTendencyTracker, personality: BotPersonality, nextPearl: int, nextSpeed: int, nextGapple: int, comboHits: int, lastComboTick: int, strafeSide: float, lastStrafeFlip: int, lowHealthTaunted: bool, opponentHealingUntil: int, opponentPearledUntil: int}> */
     private array $matches = [];
     /** @var array<string, true> */
@@ -388,7 +405,7 @@ final class BotMatchService{
                 $goal = ($action === BotAction::RETREAT || $action === BotAction::HEAL)
                     ? new Vector3($bot->getPosition()->x - $nx * 6.0, $bot->getPosition()->y, $bot->getPosition()->z - $nz * 6.0)
                     : $player->getPosition();
-                $path = BotPathfinder::findWorldPath($world, $bot->getPosition(), $goal, 8, 600);
+                $path = BotPathfinder::findWorldPath($world, $bot->getPosition(), $goal, 8, 1500);
                 $match["pathWaypoint"] = $path[0] ?? null;
                 $match["nextPathTick"] = $this->ticks + 10;
             }
@@ -510,32 +527,32 @@ final class BotMatchService{
      * across the slots), slots 6-7 swiftness, slot 8 gapples.
      */
     public static function stockConsumables(Human $bot, int $pearls, int $heal, int $speed, int $gapple) : void{
-        $bot->getInventory()->setItem(1, \pocketmine\item\VanillaItems::ENDER_PEARL()->setCount(max(1, $pearls)));
+        $bot->getInventory()->setItem(self::PEARL_SLOT, \pocketmine\item\VanillaItems::ENDER_PEARL()->setCount(max(1, $pearls)));
         $remaining = max(0, $heal);
-        for($slot = 2; $slot <= 5; ++$slot){
+        foreach(self::HEAL_SLOTS as $slot){
             if($remaining <= 0){
                 $bot->getInventory()->setItem($slot, \pocketmine\item\VanillaItems::AIR());
                 continue;
             }
-            $count = (int) ceil($remaining / (6 - $slot));
+            $count = (int) ceil($remaining / max(1, count(self::HEAL_SLOTS) - array_search($slot, self::HEAL_SLOTS, true)));
             $bot->getInventory()->setItem($slot, \pocketmine\item\VanillaItems::SPLASH_POTION()->setType(\pocketmine\item\PotionType::STRONG_HEALING())->setCount($count));
             $remaining -= $count;
         }
         $remaining = max(0, $speed);
-        for($slot = 6; $slot <= 7; ++$slot){
+        foreach(self::SPEED_SLOTS as $slot){
             if($remaining <= 0){
                 $bot->getInventory()->setItem($slot, \pocketmine\item\VanillaItems::AIR());
                 continue;
             }
-            $count = (int) ceil($remaining / (8 - $slot));
+            $count = (int) ceil($remaining / max(1, count(self::SPEED_SLOTS) - array_search($slot, self::SPEED_SLOTS, true)));
             $bot->getInventory()->setItem($slot, \pocketmine\item\VanillaItems::SPLASH_POTION()->setType(\pocketmine\item\PotionType::SWIFTNESS())->setCount($count));
             $remaining -= $count;
         }
-        $bot->getInventory()->setItem(8, \pocketmine\item\VanillaItems::GOLDEN_APPLE()->setCount(max(1, $gapple)));
+        $bot->getInventory()->setItem(self::GAPPLE_SLOT, \pocketmine\item\VanillaItems::GOLDEN_APPLE()->setCount(max(1, $gapple)));
     }
 
     public static function hasPearl(Human $bot) : bool{
-        $pearl = $bot->getInventory()->getItem(1);
+        $pearl = $bot->getInventory()->getItem(self::PEARL_SLOT);
         return !$pearl->isNull() && $pearl->getTypeId() === \pocketmine\item\VanillaItems::ENDER_PEARL()->getTypeId() && $pearl->getCount() > 0;
     }
 
@@ -544,9 +561,9 @@ final class BotMatchService{
         if(!self::hasPearl($bot)){
             return false;
         }
-        $pearl = $bot->getInventory()->getItem(1);
+        $pearl = $bot->getInventory()->getItem(self::PEARL_SLOT);
         $pearl->setCount($pearl->getCount() - 1);
-        $bot->getInventory()->setItem(1, $pearl->getCount() > 0 ? $pearl : \pocketmine\item\VanillaItems::AIR());
+        $bot->getInventory()->setItem(self::PEARL_SLOT, $pearl->getCount() > 0 ? $pearl : \pocketmine\item\VanillaItems::AIR());
         $from = $bot->getEyePos();
         $vx = $aimPoint->x - $from->x;
         $vy = $aimPoint->y - $from->y;
@@ -561,7 +578,7 @@ final class BotMatchService{
     }
 
     public static function hasSpeedPotion(Human $bot) : bool{
-        for($slot = 6; $slot <= 7; ++$slot){
+        foreach(self::SPEED_SLOTS as $slot){
             $item = $bot->getInventory()->getItem($slot);
             if(!$item->isNull() && $item instanceof \pocketmine\item\SplashPotion
                 && $item->getType() === \pocketmine\item\PotionType::SWIFTNESS() && $item->getCount() > 0){return true;}
@@ -571,7 +588,7 @@ final class BotMatchService{
 
     /** Throw a swiftness splash at the bot's own feet. */
     public static function throwSpeedPotion(Human $bot) : bool{
-        for($slot = 6; $slot <= 7; ++$slot){
+        foreach(self::SPEED_SLOTS as $slot){
             $item = $bot->getInventory()->getItem($slot);
             if($item->isNull() || !$item instanceof \pocketmine\item\SplashPotion
                 || $item->getType() !== \pocketmine\item\PotionType::SWIFTNESS() || $item->getCount() <= 0){continue;}
@@ -589,7 +606,7 @@ final class BotMatchService{
     }
 
     public static function hasGapple(Human $bot) : bool{
-        $item = $bot->getInventory()->getItem(8);
+        $item = $bot->getInventory()->getItem(self::GAPPLE_SLOT);
         return !$item->isNull() && $item->getTypeId() === \pocketmine\item\VanillaItems::GOLDEN_APPLE()->getTypeId() && $item->getCount() > 0;
     }
 
@@ -598,16 +615,16 @@ final class BotMatchService{
         if(!self::hasGapple($bot)){
             return false;
         }
-        $item = $bot->getInventory()->getItem(8);
+        $item = $bot->getInventory()->getItem(self::GAPPLE_SLOT);
         $item->setCount($item->getCount() - 1);
-        $bot->getInventory()->setItem(8, $item->getCount() > 0 ? $item : \pocketmine\item\VanillaItems::AIR());
+        $bot->getInventory()->setItem(self::GAPPLE_SLOT, $item->getCount() > 0 ? $item : \pocketmine\item\VanillaItems::AIR());
         $bot->getEffects()->add(new \pocketmine\entity\effect\EffectInstance(\pocketmine\entity\effect\VanillaEffects::ABSORPTION(), 2400, 1));
         $bot->getEffects()->add(new \pocketmine\entity\effect\EffectInstance(\pocketmine\entity\effect\VanillaEffects::REGENERATION(), 100, 1));
         return true;
     }
 
     private function hasHealingPotion(Human $bot) : bool{
-        for($slot = 2; $slot <= 5; ++$slot){
+        foreach(self::HEAL_SLOTS as $slot){
             $item = $bot->getInventory()->getItem($slot);
             if(!$item->isNull() && $item instanceof \pocketmine\item\SplashPotion
                 && $item->getType() === \pocketmine\item\PotionType::STRONG_HEALING() && $item->getCount() > 0){return true;}
@@ -616,7 +633,7 @@ final class BotMatchService{
     }
 
     private function throwHealingPotion(Human $bot) : bool{
-        for($slot = 2; $slot <= 5; ++$slot){
+        foreach(self::HEAL_SLOTS as $slot){
             $item = $bot->getInventory()->getItem($slot);
             if($item->isNull() || !$item instanceof \pocketmine\item\SplashPotion
                 || $item->getType() !== \pocketmine\item\PotionType::STRONG_HEALING() || $item->getCount() <= 0){continue;}

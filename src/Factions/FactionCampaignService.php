@@ -2982,6 +2982,7 @@ final class FactionCampaignService extends Task{
             $this->plugin->getFactionTerritory()->addPoints($factionId,2000,"KOTH victory");
             $this->plugin->getEconomy()->creditFactionBank($factionId,2500,"KOTH faction victory");
             $this->plugin->getFactionProgression()->addXp($factionId,750,"KOTH victory");
+            $this->plugin->getFactionWars()->addScore($factionId,150,"KOTH victory");
         }
         $player->getXpManager()->addXp(500);
         $rewards=[

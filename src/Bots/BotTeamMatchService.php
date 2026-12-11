@@ -175,10 +175,12 @@ final class BotTeamMatchService{
         $bot->getInventory()->clearAll();
         $bot->getInventory()->setItem(0,$loadout[4]);
         if(isset($loadout[5])){$bot->getInventory()->setItem(1,$loadout[5]);}
-        $bot->getInventory()->setItem(2,VanillaItems::ENDER_PEARL()->setCount(16));
-        for($slot=3;$slot<=6;++$slot){$bot->getInventory()->setItem($slot,VanillaItems::SPLASH_POTION()->setType(PotionType::STRONG_HEALING()));}
-        $bot->getInventory()->setItem(7,VanillaItems::GOLDEN_APPLE()->setCount(16));
-        $bot->getInventory()->setItem(8,\Network\Core\Enchantments\CosmicEnchantItemCodec::makeSoulGem(500));
+        // Same consumable layout as duels/team battles (BotMatchService
+        // slot constants): pearls 1, healing 2-5, swiftness 6-7, gapple 8,
+        // soul gem 9. The old layout here (pearls 2, healing 3-6, gapple 7,
+        // soul gem 8) made hasPearl/hasGapple/speed checks miss every time.
+        BotMatchService::stockConsumables($bot,16,4,2,16);
+        $bot->getInventory()->setItem(BotMatchService::ARROW_SLOT,\Network\Core\Enchantments\CosmicEnchantItemCodec::makeSoulGem(500));
     }
     private function beginMatch(Player $player, BotProfile $profile, PlayerStateSnapshot $snapshot, World $world) : void{
         if(!$player->isConnected() || $this->match !== null){
@@ -241,7 +243,7 @@ final class BotTeamMatchService{
         if($role === BotRole::ARCHER){
             // Archers fight at bow range: bow in hand, arrows stocked.
             $bot->getInventory()->setItem(0, \pocketmine\item\VanillaItems::BOW());
-            $bot->getInventory()->setItem(9, \pocketmine\item\VanillaItems::ARROW()->setCount(64));
+            $bot->getInventory()->setItem(BotMatchService::ARROW_SLOT, \pocketmine\item\VanillaItems::ARROW()->setCount(64));
         }
         $bot->spawnToAll();
         $this->bots[$bot->getId()] = [
@@ -376,6 +378,22 @@ final class BotTeamMatchService{
         $lastTargetDistance = $meta["lastTargetDistance"] ?? null;
         $opponentMovingAway = $lastTargetDistance !== null && $distance > $lastTargetDistance + 0.5;
         $meta["lastTargetDistance"] = $distance;
+        // Tendency tells, same as 1v1 duels: pulling away while hurt is a
+        // retreat, a sudden >8 block jump is a pearl, closing fast while
+        // ahead is a rush. Without these the brain never learns the
+        // opponent's habits in team fights (recordRetreat was never called).
+        if($lastTargetDistance !== null){
+            if($distance > $lastTargetDistance + 0.75 && $targetRatio < 0.55){
+                $meta["tendencies"]->recordRetreat();
+            }
+            if($distance > $lastTargetDistance + 8.0){
+                $meta["tendencies"]->recordPearl();
+                $meta["opponentPearledUntil"] = $this->ticks + 40;
+            }
+            if($distance < $lastTargetDistance - 1.5 && $targetRatio > $healthRatio){
+                $meta["tendencies"]->recordRush();
+            }
+        }
         if($this->ticks - (int) ($meta["lastComboTick"] ?? -1000) > 40){
             $meta["comboHits"] = 0;
         }
@@ -388,7 +406,7 @@ final class BotTeamMatchService{
             $lineOfSight,
             $criticalTeammate,
             $this->ticks < (int) ($meta["opponentHealingUntil"] ?? 0),
-            false,
+            $this->ticks < (int) ($meta["opponentPearledUntil"] ?? 0),
             (int) ($meta["comboHits"] ?? 0),
             BotMatchService::hasPearl($bot), $this->ticks >= (int) ($meta["nextPearl"] ?? 0),
             BotMatchService::hasSpeedPotion($bot), $this->ticks >= (int) ($meta["nextSpeed"] ?? 0),
@@ -514,7 +532,7 @@ final class BotTeamMatchService{
                         );
                     }
                 }
-                $path = BotPathfinder::findWorldPath($world, $bot->getPosition(), $pathGoal, 8, 600);
+                $path = BotPathfinder::findWorldPath($world, $bot->getPosition(), $pathGoal, 8, 1500);
                 $meta["pathWaypoint"] = $path[0] ?? null;
                 $meta["nextPathTick"] = $this->ticks + 10;
             }
@@ -578,7 +596,7 @@ final class BotTeamMatchService{
     }
 
     private function hasHealingPotion(Human $bot) : bool{
-        for($slot = 2; $slot <= 6; ++$slot){
+        foreach(BotMatchService::HEAL_SLOTS as $slot){
             $item = $bot->getInventory()->getItem($slot);
             if(!$item->isNull() && $item instanceof \pocketmine\item\SplashPotion && $item->getType() === PotionType::STRONG_HEALING() && $item->getCount() > 0){
                 return true;
@@ -589,7 +607,7 @@ final class BotTeamMatchService{
 
     private function throwHealingPotion(Human $bot, Living $target) : ?SplashPotion{
         $slot = null;
-        for($i = 2; $i <= 6; ++$i){
+        foreach(BotMatchService::HEAL_SLOTS as $i){
             $item = $bot->getInventory()->getItem($i);
             if(!$item->isNull() && $item instanceof \pocketmine\item\SplashPotion && $item->getType() === PotionType::STRONG_HEALING() && $item->getCount() > 0){
                 $slot = $i;
