@@ -6,231 +6,715 @@ namespace Network\Core\Enchantments;
 use pocketmine\item\Item;
 use pocketmine\entity\Human;
 use pocketmine\player\Player;
+use pocketmine\nbt\tag\ByteTag;
+use pocketmine\nbt\tag\CompoundTag;
+use pocketmine\nbt\tag\IntTag;
 
+/**
+ * Codec for Cosmic enchantment data carried on items.
+ *
+ * Machine-readable markers live in item NBT under the "ON" compound tag, so
+ * they never show up as §0[...] lines in item lore. Every reader still falls
+ * back to the old lore markers, so items created before this change keep
+ * working; every writer migrates any legacy lore markers it finds into NBT
+ * and strips them from lore. Visible lore only ever shows human-readable
+ * lines (enchant names colour-coded by rarity tier, slot counts, protection
+ * notes), matching the CosmicPE wiki: enchantments are "color coded by rarity
+ * and listed in lore" (wiki.cosmicpe.me/wiki/Enchanting).
+ *
+ * Wiki-sourced item bases (wiki.cosmicpe.me/wiki/Utility_Items):
+ * Soul Gem is an Emerald, Enchantment Orb is an Ender Eye, Magic Dust with a
+ * rate of 10% or more is called Primal Dust. White/Holy White Scrolls are
+ * Maps on CosmicPE, but PocketMine-MP's VanillaItems exposes no map item, so
+ * they stay on Paper here (see report).
+ */
 final class CosmicEnchantItemCodec{
+    private const NBT_KEY = "ON";
     private const ITEM_PREFIX = "§0[ON:";
     private const BOOK_PREFIX = "§0[ONBOOK:";
     private const VOUCHER_PREFIX = "§0[ONVOUCHER:";
 
+    // ---------------------------------------------------------------- NBT ---
+
+    private static function onTag(Item $item): CompoundTag{
+        $tag = $item->getNamedTag()->getTag(self::NBT_KEY);
+        return $tag instanceof CompoundTag ? $tag : CompoundTag::create();
+    }
+
+    private static function saveOnTag(Item $item, CompoundTag $on): Item{
+        $tag = $item->getNamedTag();
+        $tag->setTag(self::NBT_KEY, $on);
+        $item->setNamedTag($tag);
+        return $item;
+    }
+
+    private static function setOnString(Item $item, string $key, string $value): Item{
+        $on = self::onTag($item);
+        $on->setString($key, $value);
+        return self::saveOnTag($item, $on);
+    }
+
+    private static function getOnString(Item $item, string $key): ?string{
+        $on = $item->getNamedTag()->getTag(self::NBT_KEY);
+        if(!$on instanceof CompoundTag){ return null; }
+        $value = $on->getString($key, "");
+        return $value === "" ? null : $value;
+    }
+
+    private static function setOnInt(Item $item, string $key, int $value): Item{
+        $on = self::onTag($item);
+        $on->setInt($key, $value);
+        return self::saveOnTag($item, $on);
+    }
+
+    private static function getOnInt(Item $item, string $key): ?int{
+        $on = $item->getNamedTag()->getTag(self::NBT_KEY);
+        if(!$on instanceof CompoundTag){ return null; }
+        $tag = $on->getTag($key);
+        return $tag instanceof IntTag ? $tag->getValue() : null;
+    }
+
+    private static function setOnByte(Item $item, string $key, bool $value): Item{
+        $on = self::onTag($item);
+        if($value){ $on->setByte($key, 1); } else { $on->removeTag($key); }
+        return self::saveOnTag($item, $on);
+    }
+
+    private static function getOnByte(Item $item, string $key): bool{
+        $on = $item->getNamedTag()->getTag(self::NBT_KEY);
+        if(!$on instanceof CompoundTag){ return false; }
+        $tag = $on->getTag($key);
+        return $tag instanceof ByteTag && $tag->getValue() !== 0;
+    }
+
+    private static function removeOnKey(Item $item, string $key): Item{
+        $on = self::onTag($item);
+        $on->removeTag($key);
+        return self::saveOnTag($item, $on);
+    }
+
+    /** @return string[] */
+    private static function getOnStringList(Item $item, string $key): array{
+        $on = $item->getNamedTag()->getTag(self::NBT_KEY);
+        if(!$on instanceof CompoundTag){ return []; }
+        $list = $on->getTag($key);
+        if(!$list instanceof \pocketmine\nbt\tag\ListTag){ return []; }
+        $result = [];
+        foreach($list->getValue() as $tag){
+            if($tag instanceof \pocketmine\nbt\tag\StringTag){ $result[] = $tag->getValue(); }
+        }
+        return $result;
+    }
+
+    /** @param string[] $values */
+    private static function setOnStringList(Item $item, string $key, array $values): Item{
+        $on = self::onTag($item);
+        if($values === []){
+            $on->removeTag($key);
+        }else{
+            $list = new \pocketmine\nbt\tag\ListTag();
+            foreach($values as $value){ $list->push(new \pocketmine\nbt\tag\StringTag((string)$value)); }
+            $on->setTag($key, $list);
+        }
+        return self::saveOnTag($item, $on);
+    }
+
+    /**
+     * Migrate any legacy §0[ON...] lore markers on an item into NBT and strip
+     * them from lore, so no rewrite ever loses data or leaves a marker line.
+     */
+    private static function migrateLegacyMarkers(Item $item): Item{
+        $lore = $item->getLore();
+        $changed = false;
+        $enchants = null;
+        $kept = [];
+        foreach($lore as $line){
+            if(!str_starts_with($line, "§0[ON")){
+                $kept[] = $line;
+                continue;
+            }
+            $changed = true;
+            if(preg_match('/^§0\[ON:([a-z0-9_]+):([1-9][0-9]*)\]$/', $line, $m) === 1){
+                $enchants ??= self::readItem($item);
+                $enchants[$m[1]] = (int)$m[2];
+            }elseif(preg_match('/^§0\[ONBOOK:([a-z0-9_]+:[1-9][0-9]*:[0-9]{1,3}:[0-9]{1,3})\]$/', $line, $m) === 1){
+                self::setOnString($item, "book", $m[1]);
+            }elseif(preg_match('/^§0\[ONVOUCHER:(simple|unique|elite|ultimate|legendary|soul|heroic|mastery)\]$/', $line, $m) === 1){
+                self::setOnString($item, "voucher", $m[1]);
+            }elseif(preg_match('/^§0\[ONUTILITY:(.+)\]$/', $line, $m) === 1){
+                self::setOnString($item, "utility", $m[1]);
+            }elseif($line === "§0[ONPROTECTED]"){
+                self::setOnByte($item, "protected", true);
+            }elseif($line === "§0[ONHOLYPROTECTED]"){
+                self::setOnByte($item, "holyProtected", true);
+            }elseif(preg_match('/^§0\[ONHOLYCOUNT:([0-9]+)\]$/', $line, $m) === 1){
+                self::setOnInt($item, "holyCount", (int)$m[1]);
+            }elseif(preg_match('/^§0\[ONCAP:(1[0-8]|[4-9])\]$/', $line, $m) === 1){
+                self::setOnInt($item, "capacity", (int)$m[1]);
+            }elseif($line === "§0[ONSOULGEM]"){
+                self::setOnByte($item, "soulGem", true);
+            }elseif(preg_match('/^§0\[ONSOULCHARGES:([0-9]{1,4})\]$/', $line, $m) === 1){
+                self::setOnInt($item, "soulCharges", (int)$m[1]);
+            }elseif($line === "§0[ONMASTERYSHARD]"){
+                self::setOnByte($item, "masteryShard", true);
+            }elseif($line === "§0[ONCRYSTAL]"){
+                self::setOnByte($item, "crystal", true);
+            }elseif(preg_match('/^§0\[ONSET:([a-z0-9_]+)\]$/', $line, $m) === 1){
+                self::setOnString($item, "set", $m[1]);
+            }elseif(preg_match('/^§0\[ONMASK:([A-Z0-9_]+)\]$/', $line, $m) === 1){
+                self::setOnString($item, "mask", $m[1]);
+            }elseif($line === "§0[ONHEROICARMOR:1]"){
+                self::setOnByte($item, "heroicArmor", true);
+            }elseif(preg_match('/^§0\[ONKILLTRACKER:([0-9]+)\]$/', $line, $m) === 1){
+                self::setOnInt($item, "killTracker", (int)$m[1]);
+            }
+        }
+        if($enchants !== null){
+            self::writeEnchantsNbt($item, $enchants);
+        }
+        if($changed){
+            $item->setLore($kept);
+        }
+        return $item;
+    }
+
+    /** @param array<string, int> $enchants */
+    private static function writeEnchantsNbt(Item $item, array $enchants): Item{
+        $on = self::onTag($item);
+        if($enchants === []){
+            $on->removeTag("ench");
+        }else{
+            $compound = CompoundTag::create();
+            foreach($enchants as $id => $level){
+                $compound->setInt($id, $level);
+            }
+            $on->setTag("ench", $compound);
+        }
+        return self::saveOnTag($item, $on);
+    }
+
+    // ------------------------------------------------- gear enchantments ---
+
     /** @return array<string, int> */
     public static function readItem(Item $item): array{
-        $result=[];
+        $on = $item->getNamedTag()->getTag(self::NBT_KEY);
+        if($on instanceof CompoundTag){
+            $ench = $on->getTag("ench");
+            if($ench instanceof CompoundTag){
+                $result = [];
+                foreach($ench->getValue() as $id => $tag){
+                    if($tag instanceof IntTag){ $result[$id] = $tag->getValue(); }
+                }
+                return $result;
+            }
+        }
+        // Legacy fallback: items enchanted before the NBT migration.
+        $result = [];
         foreach($item->getLore() as $line){
-            if(preg_match('/^§0\[ON:([a-z0-9_]+):([1-9][0-9]*)\]$/',$line,$m)===1){
-                $result[$m[1]]=(int)$m[2];
+            if(preg_match('/^§0\[ON:([a-z0-9_]+):([1-9][0-9]*)\]$/', $line, $m) === 1){
+                $result[$m[1]] = (int)$m[2];
             }
         }
         return $result;
     }
 
-    /** @param array<string, int> $enchantments */
-    public static function writeItem(Item $item,array $enchantments):Item{
-        $lore=[];
+    /**
+     * @param array<string, int> $enchantments
+     * @param array<string, string> $tiers optional id => tier name, used to
+     *        colour each lore line by rarity like CosmicPE does.
+     */
+    public static function writeItem(Item $item, array $enchantments, array $tiers = []): Item{
+        self::migrateLegacyMarkers($item);
+        $lore = [];
         foreach($item->getLore() as $line){
-            if(!str_starts_with($line,self::ITEM_PREFIX)&&!str_starts_with($line,"§8[C] ")&&$line!=="§8Cosmic Enchantments"){
-                $lore[]=$line;
+            if(!str_starts_with($line, self::ITEM_PREFIX) && !str_starts_with($line, "§8[C] ") && $line !== "§8Cosmic Enchantments" && !str_starts_with($line, "§0[ON")){
+                $lore[] = $line;
             }
         }
-        $lore[]="§8Cosmic Enchantments";
-        foreach($enchantments as $id=>$level){
-            $lore[]="§8[C] §7".ucwords(str_replace("_"," ",$id))." §f".$level;
-            $lore[]=self::ITEM_PREFIX.$id.":".$level."]";
+        $lore[] = "§8Cosmic Enchantments";
+        foreach($enchantments as $id => $level){
+            $color = EnchantmentCatalog::tierColor($tiers[$id] ?? "");
+            $lore[] = $color . ucwords(str_replace("_", " ", $id)) . " §f" . $level;
         }
         $item->setLore($lore);
-        return $item;
+        return self::writeEnchantsNbt($item, $enchantments);
     }
 
-    public static function makeVoucher(string $tier):Item{
-        $item=\pocketmine\item\VanillaItems::BOOK()->setCustomName("§d".ucfirst($tier)." Enchantment Book");
-        $item->setLore(["§7Cosmic Enchanter voucher","§7Right-click to redeem or use §f/ces redeem","§0[ONVOUCHER:".$tier."]"]);
-        return $item;
+    // ------------------------------------------------------------ vouchers ---
+
+    public static function makeVoucher(string $tier): Item{
+        $item = \pocketmine\item\VanillaItems::BOOK()->setCustomName(EnchantmentCatalog::tierColor($tier) . ucfirst($tier) . " Enchantment Book");
+        $item->setLore(["§7Cosmic Enchanter voucher", "§7Right-click to redeem or use §f/ces redeem"]);
+        return self::setOnString($item, "voucher", $tier);
     }
 
     /** @return array{tier:string}|null */
-    public static function readVoucher(Item $item):?array{
+    public static function readVoucher(Item $item): ?array{
+        $tier = self::getOnString($item, "voucher");
+        if($tier !== null){ return ["tier" => $tier]; }
         foreach($item->getLore() as $line){
-            if(preg_match('/^§0\[ONVOUCHER:(simple|unique|elite|ultimate|legendary)\]$/',$line,$m)===1){
-                return ["tier"=>$m[1]];
+            if(preg_match('/^§0\[ONVOUCHER:(simple|unique|elite|ultimate|legendary|soul|heroic|mastery)\]$/', $line, $m) === 1){
+                return ["tier" => $m[1]];
             }
         }
         return null;
     }
 
-    public static function makeBook(string $id,int $level,int $success,int $destroy,string $name,string $tier):Item{
-        $item=\pocketmine\item\VanillaItems::ENCHANTED_BOOK()->setCustomName("§d".$name." §7Enchanted Book");
+    // --------------------------------------------------------------- books ---
+
+    public static function makeBook(string $id, int $level, int $success, int $destroy, string $name, string $tier, ?int $maxLevel = null): Item{
+        $color = EnchantmentCatalog::tierColor($tier);
+        $item = \pocketmine\item\VanillaItems::ENCHANTED_BOOK()->setCustomName($color . $name . " §7Enchanted Book");
         $item->setLore([
-            "§7Rarity: §f".strtoupper($tier),
-            "§7Level: §f".$level,
-            "§aSuccess rate: §f".$success."%",
-            "§cDestroy rate: §f".$destroy."%",
+            "§7Rarity: " . $color . strtoupper($tier),
+            "§7Level: §f" . $level,
+            // Wiki timeline 2024-11-07: "Enchanted Books now display their Max Level in lore".
+            "§7Max Level: §f" . ($maxLevel ?? $level),
+            "§aSuccess rate: §f" . $success . "%",
+            "§cDestroy rate: §f" . $destroy . "%",
             "§8Use /ces apply <slot> while holding this book.",
-            "§0[ONBOOK:".$id.":".$level.":".$success.":".$destroy."]"
         ]);
-        return $item;
+        return self::setOnString($item, "book", $id . ":" . $level . ":" . $success . ":" . $destroy);
     }
 
     /** @return array{id:string,level:int,success:int,destroy:int}|null */
-    public static function readBook(Item $item):?array{
+    public static function readBook(Item $item): ?array{
+        $raw = self::getOnString($item, "book");
+        if($raw !== null && preg_match('/^([a-z0-9_]+):([1-9][0-9]*):([0-9]{1,3}):([0-9]{1,3})$/', $raw, $m) === 1){
+            return ["id" => $m[1], "level" => (int)$m[2], "success" => (int)$m[3], "destroy" => (int)$m[4]];
+        }
         foreach($item->getLore() as $line){
-            if(preg_match('/^§0\[ONBOOK:([a-z0-9_]+):([1-9][0-9]*):([0-9]{1,3}):([0-9]{1,3})\]$/',$line,$m)===1){
-                return ["id"=>$m[1],"level"=>(int)$m[2],"success"=>(int)$m[3],"destroy"=>(int)$m[4]];
+            if(preg_match('/^§0\[ONBOOK:([a-z0-9_]+):([1-9][0-9]*):([0-9]{1,3}):([0-9]{1,3})\]$/', $line, $m) === 1){
+                return ["id" => $m[1], "level" => (int)$m[2], "success" => (int)$m[3], "destroy" => (int)$m[4]];
             }
         }
         return null;
     }
 
-    public static function makeTntCharge():Item{
-        $item=\pocketmine\block\VanillaBlocks::TNT()->asItem()->setCustomName("§cRescue TNT Charge");
-        $item->setLore(["§7Breaks a nearby derp rescue gate when detonated.","§0[ONUTILITY:rescue_tnt]"]);
-        return $item;
+    // ------------------------------------------------------ rescue utility ---
+
+    public static function makeTntCharge(): Item{
+        $item = \pocketmine\block\VanillaBlocks::TNT()->asItem()->setCustomName("§cRescue TNT Charge");
+        $item->setLore(["§7Breaks a nearby derp rescue gate when detonated."]);
+        return self::setOnString($item, "utility", "rescue_tnt");
     }
 
-    public static function makeCreeperEgg():Item{
-        $item=\pocketmine\item\VanillaItems::EGG()->setCustomName("§2Creeper Egg");
-        $item->setLore(["§7A throwable explosive rescue charge.","§0[ONUTILITY:creeper_egg]"]);
-        return $item;
+    public static function makeCreeperEgg(): Item{
+        $item = \pocketmine\item\VanillaItems::EGG()->setCustomName("§2Creeper Egg");
+        $item->setLore(["§7A throwable explosive rescue charge."]);
+        return self::setOnString($item, "utility", "creeper_egg");
     }
 
-    /** @return string|null */
-    public static function readRescueUtility(Item $item):?string{
+    // ------------------------------------------- cannoning: custom TNT -----
+
+    /**
+     * One of the 8 wiki custom TNT types (wiki.cosmicpe.me/wiki/Cannoning).
+     * Stored as NBT "custom_tnt" with a lore fallback, like the other codec
+     * markers. The base is a TNT block item so it stacks and renders as TNT.
+     */
+    public static function makeCustomTnt(string $type): Item{
+        $def = \Network\Core\Factions\CustomTntRegistry::get($type) ?? \Network\Core\Factions\CustomTntRegistry::get("vanilla");
+        $name = (string)($def["name"] ?? "TNT");
+        $item = \pocketmine\block\VanillaBlocks::TNT()->asItem()->setCustomName("§c" . $name);
+        $item->setLore(["§7" . (string)($def["description"] ?? ""), "§0[ONCUSTOMTNT:" . $type . "]"]);
+        return self::setOnString($item, "custom_tnt", $type);
+    }
+
+    /** @return string|null custom TNT id, or null for vanilla/untagged TNT. */
+    public static function readCustomTnt(Item $item): ?string{
+        $type = self::getOnString($item, "custom_tnt");
+        if($type !== null && \Network\Core\Factions\CustomTntRegistry::exists($type)){ return $type; }
         foreach($item->getLore() as $line){
-            if($line==="§0[ONUTILITY:rescue_tnt]"){return "tnt";}
-            if($line==="§0[ONUTILITY:creeper_egg]"){return "creeper";}
+            if(preg_match('/^§0\[ONCUSTOMTNT:([a-z_]+)\]$/', $line, $m) === 1 && \Network\Core\Factions\CustomTntRegistry::exists($m[1])){
+                return $m[1];
+            }
         }
         return null;
     }
 
-    public static function applyWhiteScroll(Item $item):Item{
-        $lore=$item->getLore();
-        if(!in_array("§0[ONPROTECTED]",$lore,true)){
-            $lore[]="§7White Scroll Protection";
-            $lore[]="§0[ONPROTECTED]";
-            $item->setLore($lore);
-        }
-        return $item;
+    /**
+     * Wiki raid creeper egg (wiki.cosmicpe.me/wiki/Cannoning): a portable
+     * explosion placeable even in enemy territory; the creeper is neutral and
+     * explodes when attacked. Distinct from the rescue-utility creeper egg
+     * above, which is a derp-cell rescue charge.
+     */
+    public static function makeRaidCreeperEgg(): Item{
+        $item = \pocketmine\item\VanillaItems::EGG()->setCustomName("§2Creeper Egg");
+        $item->setLore(["§7Placeable even in enemy territory.", "§7Explodes when the creeper is attacked.", "§0[ONRAIDCREEPER:1]"]);
+        return self::setOnString($item, "utility", "raid_creeper_egg");
     }
 
-    public static function isProtected(Item $item):bool{
-        return in_array("§0[ONPROTECTED]",$item->getLore(),true);
-    }
-
-    public static function removeProtection(Item $item):Item{
-        $lore=array_values(array_filter($item->getLore(),static fn(string $line):bool=>$line!=="§0[ONPROTECTED]"&&$line!=="§7White Scroll Protection"));
-        $item->setLore($lore);
-        return $item;
-    }
-
-    public static function getItemCapacity(Item $item,int $default=4):int{
+    /** True for both uncharged and /smite-charged raid creeper eggs. */
+    public static function isRaidCreeperEgg(Item $item): bool{
+        if(self::getOnString($item, "utility") === "raid_creeper_egg" || self::getOnString($item, "utility") === "raid_creeper_egg_charged"){ return true; }
         foreach($item->getLore() as $line){
-            if(preg_match('/^§0\[ONCAP:(1[0-5]|[4-9])\]$/',$line,$m)===1){return (int)$m[1];}
+            if($line === "§0[ONRAIDCREEPER:1]" || $line === "§0[ONRAIDCREEPER:CHARGED]"){ return true; }
+        }
+        return false;
+    }
+
+    /**
+     * /smite-charged raid creeper egg (wiki Cannoning: /smite charges a
+     * creeper, raising its explosion radius from 4 to 6). A charged egg is
+     * still a raid creeper egg, so isRaidCreeperEgg() stays true for it;
+     * isChargedRaidCreeperEgg() distinguishes the two.
+     */
+    public static function makeChargedRaidCreeperEgg(): Item{
+        $item = \pocketmine\item\VanillaItems::EGG()->setCustomName("§aCharged Creeper Egg");
+        $item->setLore(["§7Placeable even in enemy territory.", "§7Charged by /smite — explosion radius 6.", "§7Explodes when the creeper is attacked.", "§0[ONRAIDCREEPER:CHARGED]"]);
+        return self::setOnString($item, "utility", "raid_creeper_egg_charged");
+    }
+
+    public static function isChargedRaidCreeperEgg(Item $item): bool{
+        if(self::getOnString($item, "utility") === "raid_creeper_egg_charged"){ return true; }
+        foreach($item->getLore() as $line){
+            if($line === "§0[ONRAIDCREEPER:CHARGED]"){ return true; }
+        }
+        return false;
+    }
+
+    /**
+     * Charge one uncharged raid creeper egg into a charged egg. Returns null
+     * when the item is not an uncharged raid creeper egg (charged eggs and
+     * anything else are left alone).
+     */
+    public static function chargeRaidCreeperEgg(Item $item): ?Item{
+        if(!self::isRaidCreeperEgg($item) || self::isChargedRaidCreeperEgg($item)){ return null; }
+        $charged = self::makeChargedRaidCreeperEgg();
+        $charged->setCount($item->getCount());
+        return $charged;
+    }
+
+    /** @return string|null */
+    public static function readRescueUtility(Item $item): ?string{
+        $utility = self::getOnString($item, "utility");
+        if($utility === "rescue_tnt"){ return "tnt"; }
+        if($utility === "creeper_egg"){ return "creeper"; }
+        foreach($item->getLore() as $line){
+            if($line === "§0[ONUTILITY:rescue_tnt]"){ return "tnt"; }
+            if($line === "§0[ONUTILITY:creeper_egg]"){ return "creeper"; }
+        }
+        return null;
+    }
+
+    // -------------------------------------------------------- white scroll ---
+
+    public static function applyWhiteScroll(Item $item): Item{
+        self::migrateLegacyMarkers($item);
+        if(self::isProtected($item)){ return $item; }
+        $lore = $item->getLore();
+        $lore[] = "§7White Scroll Protection";
+        $item->setLore($lore);
+        return self::setOnByte($item, "protected", true);
+    }
+
+    public static function isProtected(Item $item): bool{
+        if(self::getOnByte($item, "protected")){ return true; }
+        return in_array("§0[ONPROTECTED]", $item->getLore(), true);
+    }
+
+    public static function removeProtection(Item $item): Item{
+        self::migrateLegacyMarkers($item);
+        $lore = array_values(array_filter($item->getLore(), static fn(string $line): bool => $line !== "§7White Scroll Protection"));
+        $item->setLore($lore);
+        return self::removeOnKey($item, "protected");
+    }
+
+    // ------------------------------------------------------- enchant slots ---
+
+    public static function getItemCapacity(Item $item, int $default = 9): int{
+        $capacity = self::getOnInt($item, "capacity");
+        if($capacity !== null){ return $capacity; }
+        foreach($item->getLore() as $line){
+            if(preg_match('/^§0\[ONCAP:(1[0-8]|[4-9])\]$/', $line, $m) === 1){ return (int)$m[1]; }
         }
         return $default;
     }
 
-    public static function applyCapacityOrb(Item $item,int $newCapacity):Item{
-        $lore=[];
+    public static function applyCapacityOrb(Item $item, int $newCapacity): Item{
+        self::migrateLegacyMarkers($item);
+        $lore = [];
         foreach($item->getLore() as $line){
-            if(!str_starts_with($line,"§0[ONCAP:")&&!str_starts_with($line,"§7Enchant Slots:")){$lore[]=$line;}
+            if(!str_starts_with($line, "§0[ONCAP:") && !str_starts_with($line, "§7Enchant Slots:")){ $lore[] = $line; }
         }
-        $lore[]="§7Enchant Slots: ".$newCapacity;
-        $lore[]="§0[ONCAP:".$newCapacity."]";
+        $lore[] = "§7Enchant Slots: " . $newCapacity;
         $item->setLore($lore);
-        return $item;
+        return self::setOnInt($item, "capacity", $newCapacity);
     }
 
-    public static function makeEnchantmentOrb():Item{
-        $item=\pocketmine\item\VanillaItems::ENDER_PEARL()->setCustomName("§bEnchantment Orb");
-        $item->setLore(["§7Adds one custom enchantment slot to a weapon or armor piece.","§0[ONUTILITY:enchant_orb]"]);
-        return $item;
+    // --------------------------------------------------------- utility items ---
+
+    public static function makeEnchantmentOrb(): Item{
+        // Wiki (Utility Items): the Enchantment Orb is an Ender Eye.
+        $item = \pocketmine\item\VanillaItems::ENDER_EYE()->setCustomName("§bEnchantment Orb");
+        $item->setLore(["§7Adds one custom enchantment slot to a weapon or armor piece.", "§7Each orb adds one slot, up to 16."]);
+        return self::setOnString($item, "utility", "enchant_orb");
     }
 
-    public static function makeMagicDust(int $bonus=10):Item{
-        $item=\pocketmine\item\VanillaItems::GLOWSTONE_DUST()->setCustomName("§eMagic Dust +".$bonus."%");
-        $item->setLore(["§7Increases an enchanted book's success rate by ".$bonus."%.","§0[ONUTILITY:magic_dust:".$bonus."]"]);
-        return $item;
+    /**
+     * Magic Dust with a rate of 10% or more is called Primal Dust (wiki:
+     * Utility Items). $tier is the dust tier used by the Alchemist
+     * (unique/elite/ultimate/legendary); legacy dust with no stored tier
+     * reads back as "unique".
+     */
+    public static function makeMagicDust(int $bonus = 10, string $tier = "unique"): Item{
+        $name = $bonus >= 10 ? "§ePrimal Dust +" . $bonus . "%" : "§eMagic Dust +" . $bonus . "%";
+        $item = \pocketmine\item\VanillaItems::GLOWSTONE_DUST()->setCustomName($name);
+        $item->setLore(["§7Increases an enchanted book's success rate by " . $bonus . "%.", "§7Tier: §f" . ucfirst(strtolower(trim($tier)))]);
+        return self::setOnString($item, "utility", "magic_dust:" . $bonus . ":" . strtolower(trim($tier)));
     }
 
-    public static function readMagicDust(Item $item):?int{
-        foreach($item->getLore() as $line){if(preg_match('/^§0\[ONUTILITY:magic_dust:([1-9][0-9]?)\]$/',$line,$m)===1){return (int)$m[1];}}
+    public static function readMagicDust(Item $item): ?int{
+        $utility = self::getOnString($item, "utility");
+        if($utility !== null && preg_match('/^magic_dust:([1-9][0-9]?)(?::[a-z]+)?$/', $utility, $m) === 1){ return (int)$m[1]; }
+        foreach($item->getLore() as $line){ if(preg_match('/^§0\[ONUTILITY:magic_dust:([1-9][0-9]?)\]$/', $line, $m) === 1){ return (int)$m[1]; } }
         return null;
     }
 
-    public static function makeRandomizationScroll():Item{
-        $item=\pocketmine\item\VanillaItems::PAPER()->setCustomName("§dRandomization Scroll");
-        $item->setLore(["§7Rerolls the success and destruction rates of an enchanted book.","§0[ONUTILITY:randomization_scroll]"]);
-        return $item;
+    /** Dust tier for the Alchemist ("unique" when the dust stores none). */
+    public static function readMagicDustTier(Item $item): string{
+        $utility = self::getOnString($item, "utility");
+        if($utility !== null && preg_match('/^magic_dust:[1-9][0-9]?:(unique|elite|ultimate|legendary)$/', $utility, $m) === 1){ return $m[1]; }
+        return "unique";
     }
 
-    public static function isRandomizationScroll(Item $item):bool{
-        return in_array("§0[ONUTILITY:randomization_scroll]",$item->getLore(),true);
+    public static function makeRandomizationScroll(): Item{
+        $item = \pocketmine\item\VanillaItems::PAPER()->setCustomName("§dRandomization Scroll");
+        $item->setLore(["§7Rerolls the success and destruction rates of an enchanted book."]);
+        return self::setOnString($item, "utility", "randomization_scroll");
     }
 
-    public static function makeTransmogScroll():Item{
-        $item=\pocketmine\item\VanillaItems::PAPER()->setCustomName("§dTransmog Scroll");
-        $item->setLore(["§7Sorts custom enchantments by Cosmic rarity and adds an enchantment count.","§0[ONUTILITY:transmog_scroll]"]);
-        return $item;
+    public static function isRandomizationScroll(Item $item): bool{
+        return self::getOnString($item, "utility") === "randomization_scroll" || in_array("§0[ONUTILITY:randomization_scroll]", $item->getLore(), true);
     }
 
-    public static function isTransmogScroll(Item $item):bool{
-        return in_array("§0[ONUTILITY:transmog_scroll]",$item->getLore(),true);
+    public static function makeTransmogScroll(): Item{
+        $item = \pocketmine\item\VanillaItems::PAPER()->setCustomName("§dTransmog Scroll");
+        $item->setLore(["§7Sorts custom enchantments by Cosmic rarity and adds an enchantment count."]);
+        return self::setOnString($item, "utility", "transmog_scroll");
     }
 
-    public static function makeBlackScroll():Item{
-        $item=\pocketmine\item\VanillaItems::INK_SAC()->setCustomName("§8Black Scroll");
-        $item->setLore(["§7Extracts one random custom enchantment from a piece of gear.","§0[ONUTILITY:black_scroll]"]);
-        return $item;
+    public static function isTransmogScroll(Item $item): bool{
+        return self::getOnString($item, "utility") === "transmog_scroll" || in_array("§0[ONUTILITY:transmog_scroll]", $item->getLore(), true);
     }
 
-    public static function isBlackScroll(Item $item):bool{
-        return in_array("§0[ONUTILITY:black_scroll]",$item->getLore(),true);
+    public static function makeBlackScroll(): Item{
+        $item = \pocketmine\item\VanillaItems::INK_SAC()->setCustomName("§8Black Scroll");
+        $item->setLore(["§7Extracts one random custom enchantment from a piece of gear.", "§8Does not extract heroic or mastery enchants."]);
+        return self::setOnString($item, "utility", "black_scroll");
     }
 
-    public static function isEnchantmentOrb(Item $item):bool{
-        return in_array("§0[ONUTILITY:enchant_orb]",$item->getLore(),true);
+    public static function isBlackScroll(Item $item): bool{
+        return self::getOnString($item, "utility") === "black_scroll" || in_array("§0[ONUTILITY:black_scroll]", $item->getLore(), true);
     }
 
-    public static function makeWhiteScroll():Item{
-        $item=\pocketmine\item\VanillaItems::PAPER()->setCustomName("§fWhite Scroll");
-        $item->setLore(["§7Protects one item from destruction on a failed enchantment application.","§0[ONUTILITY:white_scroll]"]);
-        return $item;
+    /** Heroic Black Scroll: extracts heroic enchants too (a normal black scroll never extracts heroic or mastery). Success rate is a range, stored as min-max. */
+    public static function makeHeroicBlackScroll(int $minSuccess = 50, int $maxSuccess = 90): Item{
+        $item = \pocketmine\item\VanillaItems::INK_SAC()->setCustomName("§5Heroic Black Scroll");
+        $item->setLore(["§7Extracts one random heroic custom enchantment from a piece of gear.", "§7Book success rate: §f" . $minSuccess . "-" . $maxSuccess . "%"]);
+        return self::setOnString($item, "utility", "heroic_black_scroll:" . $minSuccess . "-" . $maxSuccess);
+    }
+
+    public static function readHeroicBlackScroll(Item $item): ?array{
+        $utility = self::getOnString($item, "utility");
+        if($utility !== null && preg_match('/^heroic_black_scroll:([0-9]{1,3})-([0-9]{1,3})$/', $utility, $m) === 1){
+            return ["min" => (int)$m[1], "max" => (int)$m[2]];
+        }
+        foreach($item->getLore() as $line){
+            if(preg_match('/^§0\\[ONUTILITY:heroic_black_scroll:([0-9]{1,3})-([0-9]{1,3})\\]$/', $line, $m) === 1){
+                return ["min" => (int)$m[1], "max" => (int)$m[2]];
+            }
+        }
+        return null;
+    }
+
+    /** Godly Black Scroll: extracts one specific enchantment, chosen by the player. */
+    public static function makeGodlyBlackScroll(int $minSuccess = 60, int $maxSuccess = 100): Item{
+        $item = \pocketmine\item\VanillaItems::INK_SAC()->setCustomName("§6Godly Black Scroll");
+        $item->setLore(["§7Extracts one specific custom enchantment from a piece of gear.", "§7Book success rate: §f" . $minSuccess . "-" . $maxSuccess . "%"]);
+        return self::setOnString($item, "utility", "godly_black_scroll:" . $minSuccess . "-" . $maxSuccess);
+    }
+
+    public static function readGodlyBlackScroll(Item $item): ?array{
+        $utility = self::getOnString($item, "utility");
+        if($utility !== null && preg_match('/^godly_black_scroll:([0-9]{1,3})-([0-9]{1,3})$/', $utility, $m) === 1){
+            return ["min" => (int)$m[1], "max" => (int)$m[2]];
+        }
+        foreach($item->getLore() as $line){
+            if(preg_match('/^§0\\[ONUTILITY:godly_black_scroll:([0-9]{1,3})-([0-9]{1,3})\\]$/', $line, $m) === 1){
+                return ["min" => (int)$m[1], "max" => (int)$m[2]];
+            }
+        }
+        return null;
+    }
+
+    /** Mastery Shard: applied to an enchanted book, lifts the restriction on applying books to mastery-kit items. */
+    public static function makeMasteryShard(): Item{
+        $item = \pocketmine\item\VanillaItems::PRISMARINE_SHARD()->setCustomName("§dMastery Shard");
+        $item->setLore(["§7Apply to an enchanted book to allow it on mastery-kit items."]);
+        return self::setOnString($item, "utility", "mastery_shard");
+    }
+
+    public static function isMasteryShard(Item $item): bool{
+        return self::getOnString($item, "utility") === "mastery_shard" || in_array("§0[ONUTILITY:mastery_shard]", $item->getLore(), true);
+    }
+
+    public static function markBookWithMasteryShard(Item $book): Item{
+        self::migrateLegacyMarkers($book);
+        return self::setOnByte($book, "masteryShard", true);
+    }
+
+    public static function bookHasMasteryShard(Item $book): bool{
+        if(self::getOnByte($book, "masteryShard")){ return true; }
+        return in_array("§0[ONMASTERYSHARD]", $book->getLore(), true);
+    }
+
+    public static function isEnchantmentOrb(Item $item): bool{
+        return self::getOnString($item, "utility") === "enchant_orb" || in_array("§0[ONUTILITY:enchant_orb]", $item->getLore(), true);
+    }
+
+    public static function makeWhiteScroll(): Item{
+        $item = \pocketmine\item\VanillaItems::PAPER()->setCustomName("§fWhite Scroll");
+        $item->setLore(["§7Protects one item from destruction on a failed enchantment application.", "§7Consumed instead of destroying the item."]);
+        return self::setOnString($item, "utility", "white_scroll");
     }
 
     public static function makeHolyWhiteScroll(): Item{
-        $item=\pocketmine\item\VanillaItems::PAPER()->setCustomName("§f§lHoly White Scroll");
-        $item->setLore(["§7Protects one item from being lost on death.","§0[ONUTILITY:holy_white_scroll]"]);
-        return $item;
+        $item = \pocketmine\item\VanillaItems::PAPER()->setCustomName("§f§lHoly White Scroll");
+        $item->setLore(["§7Protects one item from being lost on death.", "§7Semi-corrupts the item; at 3 applications it is corrupted."]);
+        return self::setOnString($item, "utility", "holy_white_scroll");
     }
 
     public static function isHolyWhiteScroll(Item $item): bool{
-        return in_array("§0[ONUTILITY:holy_white_scroll]", $item->getLore(), true);
+        return self::getOnString($item, "utility") === "holy_white_scroll" || in_array("§0[ONUTILITY:holy_white_scroll]", $item->getLore(), true);
+    }
+
+    // -------------------------------------------------------------- soul gems ---
+
+    /** Total soul charges held across all soul gems in the player's inventory. */
+    public static function totalSoulCharges(Human $player): int{
+        $total = 0;
+        foreach($player->getInventory()->getContents() as $item){
+            if(self::isSoulGem($item)){ $total += self::readSoulCharges($item) ?? $item->getCount(); }
+        }
+        return $total;
+    }
+
+    private static function isSoulGem(Item $item): bool{
+        return self::getOnByte($item, "soulGem") || in_array("§0[ONSOULGEM]", $item->getLore(), true);
+    }
+
+    /** Deduct $amount soul charges from the player's soul gems. Returns false (and deducts nothing) when the player does not hold enough. */
+    public static function consumeSoulCharges(Human $player, int $amount): bool{
+        $inventory = $player->getInventory();
+        $total = 0;
+        foreach($inventory->getContents() as $item){
+            if(self::isSoulGem($item)){ $total += self::readSoulCharges($item) ?? $item->getCount(); }
+        }
+        if($total < $amount){ return false; }
+        $remaining = $amount;
+        foreach($inventory->getContents() as $slot => $item){
+            if($remaining <= 0){ break; }
+            if(!self::isSoulGem($item)){ continue; }
+            $charges = self::readSoulCharges($item);
+            if($charges !== null){
+                $take = min($charges, $remaining);
+                $left = $charges - $take;
+                if($left <= 0){ $inventory->setItem($slot, \pocketmine\item\VanillaItems::AIR()); }
+                else{
+                    $item = self::writeSoulCharges($item, $left);
+                    $inventory->setItem($slot, $item);
+                }
+                $remaining -= $take;
+            }else{
+                $take = min($item->getCount(), $remaining);
+                $inventory->setItem($slot, $item->getCount() <= $take ? \pocketmine\item\VanillaItems::AIR() : $item->setCount($item->getCount() - $take));
+                $remaining -= $take;
+            }
+        }
+        return true;
+    }
+
+    private static function writeSoulCharges(Item $item, int $charges): Item{
+        self::migrateLegacyMarkers($item);
+        $lore = [];
+        foreach($item->getLore() as $line){
+            if(str_starts_with($line, "§7Stored Soul charges:") || str_starts_with($line, "§0[ONSOULCHARGES:")){ continue; }
+            $lore[] = $line;
+        }
+        $lore[] = "§7Stored Soul charges: §d" . $charges;
+        $item->setCustomName("§dSoul Gem §7[" . $charges . " Souls]");
+        $item->setLore($lore);
+        return self::setOnInt($item, "soulCharges", $charges);
+    }
+
+    /** Holy White Scroll corruption: each application semi-corrupts the item; at 3 it is corrupted and no further Holy White Scroll can be applied. Holy Water raises the cap by its stored bonus (wiki: Utility Items). */
+    public static function getHolyCount(Item $item): int{
+        $count = self::getOnInt($item, "holyCount");
+        if($count !== null){ return $count; }
+        foreach($item->getLore() as $line){
+            if(preg_match('/^§0\\[ONHOLYCOUNT:([0-9]+)\\]$/', $line, $m) === 1){ return (int)$m[1]; }
+        }
+        return 0;
+    }
+
+    public static function isHolyCorrupted(Item $item): bool{
+        return self::getHolyCount($item) >= 3 + self::getHolyBonus($item);
+    }
+
+    /** Extra Holy White Scroll applications granted by Holy Water (0 when none applied). */
+    public static function getHolyBonus(Item $item): int{
+        return self::getOnInt($item, "holyBonus") ?? 0;
     }
 
     public static function applyHolyWhiteScroll(Item $item): Item{
-        $lore=$item->getLore();
+        if(self::isHolyCorrupted($item)){ return $item; }
+        self::migrateLegacyMarkers($item);
+        $lore = $item->getLore();
+        $count = self::getHolyCount($item) + 1;
         if(!self::isHolyProtected($item)){
-            $lore[]="§fHoly White Scroll Protection";
-            $lore[]="§0[ONHOLYPROTECTED]";
-            $item->setLore($lore);
+            $lore[] = "§fHoly White Scroll Protection";
         }
-        return $item;
+        if($count >= 3 + self::getHolyBonus($item)){ $lore[] = "§cCORRUPTED — no further Holy White Scrolls"; }
+        $item->setLore($lore);
+        $item = self::setOnByte($item, "holyProtected", true);
+        return self::setOnInt($item, "holyCount", $count);
     }
 
     public static function isHolyProtected(Item $item): bool{
+        if(self::getOnByte($item, "holyProtected")){ return true; }
         return in_array("§0[ONHOLYPROTECTED]", $item->getLore(), true);
     }
 
     public static function removeHolyProtection(Item $item): Item{
-        $item->setLore(array_values(array_filter($item->getLore(), static fn(string $line): bool => $line !== "§0[ONHOLYPROTECTED]" && $line !== "§fHoly White Scroll Protection")));
-        return $item;
+        self::migrateLegacyMarkers($item);
+        $item->setLore(array_values(array_filter($item->getLore(), static fn(string $line): bool => $line !== "§fHoly White Scroll Protection")));
+        return self::removeOnKey($item, "holyProtected");
     }
+
+    /**
+     * Mark an item as holy-protected without consuming one of its 3 Holy
+     * White Scroll applications (used for admin G-set blueprints, which ship
+     * with the protection already active). The caller provides any visible
+     * lore line; this only stores the NBT flag.
+     */
+    public static function markHolyProtected(Item $item): Item{
+        self::migrateLegacyMarkers($item);
+        return self::setOnByte($item, "holyProtected", true);
+    }
+
     public static function makeSoulGem(int $charges = 1): Item{
         $charges = max(1, min(2000, $charges));
-        $item=\pocketmine\item\VanillaItems::NETHER_STAR()->setCustomName("§dSoul Gem §7[".$charges." Souls]");
-        $item->setLore(["§7Stored Soul charges: §d".$charges,"§0[ONSOULGEM]","§0[ONSOULCHARGES:".$charges."]"]);
-        return $item;
+        // Wiki (Utility Items): the Soul Gem is an Emerald.
+        $item = \pocketmine\item\VanillaItems::EMERALD()->setCustomName("§dSoul Gem §7[" . $charges . " Souls]");
+        $item->setLore(["§7Stored Soul charges: §d" . $charges, "§7Click to activate soul mode. The gem must stay in your inventory."]);
+        $item = self::setOnByte($item, "soulGem", true);
+        return self::setOnInt($item, "soulCharges", $charges);
     }
 
     public static function readSoulCharges(Item $item): ?int{
+        $charges = self::getOnInt($item, "soulCharges");
+        if($charges !== null){ return $charges; }
         foreach($item->getLore() as $line){
             if(preg_match('/^§0\[ONSOULCHARGES:([0-9]{1,4})\]$/', $line, $m) === 1){
                 return (int)$m[1];
@@ -241,66 +725,630 @@ final class CosmicEnchantItemCodec{
 
     public static function hasSoulGem(Human $player): bool{
         foreach($player->getInventory()->getContents() as $item){
-            if(in_array("§0[ONSOULGEM]",$item->getLore(),true) && (self::readSoulCharges($item) ?? $item->getCount()) > 0){ return true; }
+            if(self::isSoulGem($item) && (self::readSoulCharges($item) ?? $item->getCount()) > 0){ return true; }
         }
         return false;
     }
 
     public static function consumeSoulGem(Human $player): bool{
-        $inventory=$player->getInventory();
-        foreach($inventory->getContents() as $slot=>$item){
-            if(!in_array("§0[ONSOULGEM]",$item->getLore(),true)){ continue; }
+        $inventory = $player->getInventory();
+        foreach($inventory->getContents() as $slot => $item){
+            if(!self::isSoulGem($item)){ continue; }
             $charges = self::readSoulCharges($item);
             if($charges !== null){
                 if($charges <= 0){ continue; }
                 if($charges === 1){
                     $inventory->setItem($slot, \pocketmine\item\VanillaItems::AIR());
                 }else{
-                    $remaining = $charges - 1;
-                    $lore = [];
-                    foreach($item->getLore() as $line){
-                        if(str_starts_with($line, "§7Stored Soul charges:") || str_starts_with($line, "§0[ONSOULCHARGES:")){ continue; }
-                        $lore[] = $line;
-                    }
-                    $lore[] = "§7Stored Soul charges: §d".$remaining;
-                    $lore[] = "§0[ONSOULCHARGES:".$remaining."]";
-                    $item->setCustomName("§dSoul Gem §7[".$remaining." Souls]");
-                    $item->setLore($lore);
-                    $inventory->setItem($slot, $item);
+                    $inventory->setItem($slot, self::writeSoulCharges($item, $charges - 1));
                 }
                 return true;
             }
-            $inventory->setItem($slot,$item->getCount()<=1?\pocketmine\item\VanillaItems::AIR():$item->setCount($item->getCount()-1));
+            $inventory->setItem($slot, $item->getCount() <= 1 ? \pocketmine\item\VanillaItems::AIR() : $item->setCount($item->getCount() - 1));
             return true;
         }
         return false;
     }
 
+    // ------------------------------------------------------- armor set crystal ---
+
+    // ------------------------------------------------------- armor set crystal ---
+
     public static function hasArmorSetCrystal(Item $item): bool{
-        return in_array("§0[ONCRYSTAL]",$item->getLore(),true);
+        if(self::getOnByte($item, "crystal")){ return true; }
+        return in_array("§0[ONCRYSTAL]", $item->getLore(), true);
     }
 
-    public static function applyArmorSetCrystal(Item $item): Item{
-        $lore=$item->getLore();
-        if(!self::hasArmorSetCrystal($item)){
-            $lore[]="§bArmor Set Crystal Applied";
-            $lore[]="§0[ONCRYSTAL]";
+    /**
+     * Apply an Armor Set Crystal to a piece of non-specialty armor.
+     * Enforces: 1 crystal per piece, non-specialty armor only (a piece
+     * that is already a named set piece — readSetId() non-null — or an Omni
+     * piece is rejected, returned unchanged), and at most 4 crystal bonuses
+     * per piece (the wiki per-set bundle has at most 4 values; a bundle
+     * larger than 4 is rejected). With a $setId the crystal's set bonuses
+     * (CosmicArmorSetService::CRYSTAL_BONUS) are stored in NBT so they
+     * actually affect combat; without one the legacy boolean-only flag is
+     * kept (no bonuses). Returns the item unchanged when rejected.
+     */
+    public static function applyArmorSetCrystal(Item $item, ?string $setId = null): Item{
+        self::migrateLegacyMarkers($item);
+        if(self::hasArmorSetCrystal($item)){ return $item; }
+        if(self::readSetId($item) !== null || self::isOmni($item)){ return $item; }
+        if($setId !== null){
+            $setId = \Network\Core\Gear\CosmicArmorSetService::normalize($setId);
+            if($setId === null){ return $item; }
+            $bonuses = \Network\Core\Gear\CosmicArmorSetService::CRYSTAL_BONUS[$setId] ?? null;
+            if($bonuses === null || count($bonuses) > 4){ return $item; }
+            $item = self::setOnString($item, "crystalSet", $setId);
+            $item = self::writeCrystalBonuses($item, $bonuses);
+            $lore = $item->getLore();
+            $lore[] = "§bArmor Set Crystal Applied §7(" . \Network\Core\Gear\CosmicArmorSetService::all()[$setId]["name"] . ")";
             $item->setLore($lore);
+            return self::setOnByte($item, "crystal", true);
+        }
+        $lore = $item->getLore();
+        $lore[] = "§bArmor Set Crystal Applied";
+        $item->setLore($lore);
+        return self::setOnByte($item, "crystal", true);
+    }
+
+    /** Set id carried by an Armor Set Crystal item, or null when it has none. */
+    public static function readArmorSetCrystalSetId(Item $item): ?string{
+        return self::getOnString($item, "crystalSet");
+    }
+
+    /** @param array<string, float> $bonuses */
+    private static function writeCrystalBonuses(Item $item, array $bonuses): Item{
+        $on = self::onTag($item);
+        $compound = CompoundTag::create();
+        foreach($bonuses as $key => $value){
+            $compound->setFloat($key, (float)$value);
+        }
+        $on->setTag("crystalBonuses", $compound);
+        return self::saveOnTag($item, $on);
+    }
+
+    /**
+     * Crystal bonuses stored on one armor piece (keys: outgoing, incoming,
+     * bow_outgoing, bow_incoming, proc_bonus, pve). Falls back to the
+     * CRYSTAL_BONUS table when the piece only stores a set id; legacy
+     * boolean-only crystals return [] (no bonuses).
+     * @return array<string, float>
+     */
+    public static function readCrystalBonuses(Item $item): array{
+        $on = $item->getNamedTag()->getTag(self::NBT_KEY);
+        if($on instanceof CompoundTag){
+            $compound = $on->getTag("crystalBonuses");
+            if($compound instanceof CompoundTag){
+                $result = [];
+                foreach($compound->getValue() as $key => $tag){
+                    if($tag instanceof \pocketmine\nbt\tag\FloatTag){ $result[$key] = $tag->getValue(); }
+                }
+                return $result;
+            }
+        }
+        $setId = self::getOnString($item, "crystalSet");
+        if($setId !== null){
+            return \Network\Core\Gear\CosmicArmorSetService::CRYSTAL_BONUS[$setId] ?? [];
+        }
+        return [];
+    }
+
+    /** Number of crystal bonus values stored on this piece (max 4). */
+    public static function countCrystalBonuses(Item $item): int{
+        return count(self::readCrystalBonuses($item));
+    }
+
+    /**
+     * Armor Set Crystal item. $successRate is the wiki Tinkerer rate: a
+     * crystal tinkered from special set armor carries 20% (stored on the
+     * item and shown in lore; /ces crystalapply rolls it, and a failed
+     * roll consumes the crystal). Admin-issued crystals (no rate) still
+     * apply at 100%, as before.
+     */
+    public static function makeArmorSetCrystal(string $setId = "", ?int $successRate = null): Item{
+        $setId = strtolower(trim($setId));
+        $item = \pocketmine\item\VanillaItems::DIAMOND()->setCustomName("§bArmor Set Crystal");
+        $lore = ["§7Applies a crystal slot to one armor piece."];
+        if($setId !== ""){ $lore[] = "§7Set: §f" . ucwords(str_replace("_", " ", $setId)); }
+        if($successRate !== null){ $lore[] = "§7Success Rate: §f" . max(0, min(100, $successRate)) . "%"; }
+        $item->setLore($lore);
+        $item = self::setOnString($item, "utility", "armor_set_crystal");
+        if($setId !== ""){ $item = self::setOnString($item, "crystalSet", $setId); }
+        if($successRate !== null){ $item = self::setOnInt($item, "crystalSuccessRate", max(0, min(100, $successRate))); }
+        return $item;
+    }
+
+    /** Success rate stored on an Armor Set Crystal item, or null when it always applies (admin-issued). */
+    public static function readArmorSetCrystalSuccessRate(Item $item): ?int{
+        return self::getOnInt($item, "crystalSuccessRate");
+    }
+
+    public static function isArmorSetCrystalItem(Item $item): bool{
+        return self::getOnString($item, "utility") === "armor_set_crystal" || in_array("§0[ONUTILITY:armor_set_crystal]", $item->getLore(), true);
+    }
+
+    // ------------------------------------------------------------ omni crystal ---
+
+    /**
+     * Omni Crystal: converts non-specialty armor into Omni armor. An Omni
+     * piece is a wildcard matching any set in
+     * CosmicArmorSetService::getEquippedSet(). Applying to a named set
+     * piece (including Ancient, per the wiki) is rejected.
+     */
+    public static function makeOmniCrystal(): Item{
+        $item = \pocketmine\item\VanillaItems::GHAST_TEAR()->setCustomName("§dOmni Crystal");
+        $item->setLore(["§7Converts non-specialty armor into Omni armor.", "§7An Omni piece counts as any set piece for a full-set bonus.", "§7Cannot be applied to named set pieces (including Ancient)."]);
+        return self::setOnString($item, "utility", "omni_crystal");
+    }
+
+    public static function isOmniCrystalItem(Item $item): bool{
+        return self::getOnString($item, "utility") === "omni_crystal";
+    }
+
+    /** Returns the item unchanged when it is already Omni or is a named set piece. */
+    public static function applyOmniCrystal(Item $item): Item{
+        self::migrateLegacyMarkers($item);
+        if(self::isOmni($item) || self::readSetId($item) !== null){ return $item; }
+        $lore = $item->getLore();
+        $lore[] = "§dOmni Armor §7— counts as any set piece";
+        $item->setLore($lore);
+        return self::setOnByte($item, "omni", true);
+    }
+
+    public static function isOmni(Item $item): bool{
+        return self::getOnByte($item, "omni");
+    }
+
+    // -------------------------------------------------------------- secret dust ---
+
+    /** Secret Dust, the Tinkerer's currency (glowstone dust base). */
+    public static function makeSecretDust(int $amount): Item{
+        $item = \pocketmine\item\VanillaItems::GLOWSTONE_DUST()->setCustomName("§fSecret Dust");
+        $item->setLore(["§7Tinkered from an unwanted enchantment book.", "§7Secret Dust is the Tinkerer's currency."]);
+        $item->setCount(max(1, $amount));
+        return self::setOnString($item, "utility", "secret_dust");
+    }
+
+    public static function isSecretDust(Item $item): bool{
+        return self::getOnString($item, "utility") === "secret_dust";
+    }
+
+    // ------------------------------------------------------------- alchemy shard ---
+
+    /**
+     * Alchemy Shard (nether star). Carried in inventory when combining
+     * books at the Alchemist, it allows Soul, Heroic and Mastery books and
+     * is consumed on use.
+     */
+    public static function makeAlchemyShard(): Item{
+        $item = \pocketmine\item\VanillaItems::NETHER_STAR()->setCustomName("§dAlchemy Shard");
+        $item->setLore(["§7Carry one when combining books to allow Soul, Heroic and Mastery books at the Alchemist.", "§7Consumed on use."]);
+        return self::setOnString($item, "utility", "alchemy_shard");
+    }
+
+    public static function isAlchemyShard(Item $item): bool{
+        return self::getOnString($item, "utility") === "alchemy_shard";
+    }
+
+    public static function isWhiteScroll(Item $item): bool{
+        return self::getOnString($item, "utility") === "white_scroll" || in_array("§0[ONUTILITY:white_scroll]", $item->getLore(), true);
+    }
+
+    // ------------------------------------------------- set / mask / tracker ---
+
+    /** Armour-set membership, stored in NBT so it never shows in lore. */
+    public static function markSet(Item $item, string $setId): Item{
+        self::migrateLegacyMarkers($item);
+        return self::setOnString($item, "set", strtolower(trim($setId)));
+    }
+
+    public static function readSetId(Item $item): ?string{
+        $set = self::getOnString($item, "set");
+        if($set !== null){ return $set; }
+        foreach($item->getLore() as $line){
+            if(preg_match('/^§0\[ONSET:([a-z0-9_]+)\]$/', $line, $m) === 1){ return $m[1]; }
+        }
+        return null;
+    }
+
+    /**
+     * Masks attached to a helmet, stored in NBT (list "masks") so they never
+     * show as §0[...] lore lines. A helmet holds up to 5 mask effects
+     * (wiki: Masks — multi-masks are pre-set, max five). The legacy single
+     * "mask" key is kept in sync with the first entry so older items and
+     * CosmicLoadoutService blueprints keep working.
+     */
+    public static function markMask(Item $item, string $mask): Item{
+        $id = \Network\Core\Gear\CosmicMaskCatalog::normalize($mask) ?? strtolower(str_replace(" ", "_", $mask));
+        $masks = self::readMasks($item);
+        if(!in_array($id, $masks, true) && count($masks) < \Network\Core\Gear\CosmicMaskCatalog::MAX_MASKS_PER_HELMET){
+            $masks[] = $id;
+        }
+        return self::writeMasks($item, $masks);
+    }
+
+    public static function readMask(Item $item): ?string{
+        $masks = self::readMasks($item);
+        if($masks !== []){ return $masks[0]; }
+        $mask = self::getOnString($item, "mask");
+        if($mask !== null){ return $mask; }
+        foreach($item->getLore() as $line){
+            if(preg_match('/^§0\[ONMASK:([A-Z0-9_]+)\]$/', $line, $m) === 1){ return strtolower($m[1]); }
+        }
+        return null;
+    }
+
+    /** @return string[] mask ids on this helmet, in application order. */
+    public static function readMasks(Item $item): array{
+        $masks = self::getOnStringList($item, "masks");
+        if($masks !== []){ return $masks; }
+        $single = self::getOnString($item, "mask");
+        if($single !== null){ return [strtolower($single)]; }
+        foreach($item->getLore() as $line){
+            if(preg_match('/^§0\[ONMASK:([A-Z0-9_]+)\]$/', $line, $m) === 1){ return [strtolower($m[1])]; }
+        }
+        return [];
+    }
+
+    /** @param string[] $maskIds */
+    public static function writeMasks(Item $item, array $maskIds): Item{
+        self::migrateLegacyMarkers($item);
+        $maskIds = array_values(array_unique(array_map(static fn(string $id): string => \Network\Core\Gear\CosmicMaskCatalog::normalize($id) ?? strtolower(trim($id)), $maskIds)));
+        $maskIds = array_slice($maskIds, 0, \Network\Core\Gear\CosmicMaskCatalog::MAX_MASKS_PER_HELMET);
+        $lore = [];
+        foreach($item->getLore() as $line){
+            if(!str_starts_with($line, "§dMask:") && !str_starts_with($line, "§0[ONMASK:")){ $lore[] = $line; }
+        }
+        foreach($maskIds as $id){
+            $def = \Network\Core\Gear\CosmicMaskCatalog::get($id);
+            $lore[] = "§dMask: §f" . ($def["name"] ?? ucwords(str_replace("_", " ", $id)));
+        }
+        $item->setLore($lore);
+        $item = self::setOnStringList($item, "masks", $maskIds);
+        if($maskIds === []){
+            $item = self::removeOnKey($item, "mask");
+        }else{
+            $item = self::setOnString($item, "mask", $maskIds[0]);
         }
         return $item;
     }
 
-    public static function makeArmorSetCrystal(): Item{
-        $item=\pocketmine\item\VanillaItems::DIAMOND()->setCustomName("§bArmor Set Crystal");
-        $item->setLore(["§7Applies a crystal slot to one armor piece.","§0[ONUTILITY:armor_set_crystal]"]);
-        return $item;
+    /** Heroic-armour flag (red leather on CosmicPE), stored in NBT. */
+    public static function markHeroicArmor(Item $item): Item{
+        self::migrateLegacyMarkers($item);
+        return self::setOnByte($item, "heroicArmor", true);
     }
 
-    public static function isArmorSetCrystalItem(Item $item): bool{
-        return in_array("§0[ONUTILITY:armor_set_crystal]",$item->getLore(),true);
+    public static function isHeroicArmor(Item $item): bool{
+        if(self::getOnByte($item, "heroicArmor")){ return true; }
+        return in_array("§0[ONHEROICARMOR:1]", $item->getLore(), true);
     }
 
-    public static function isWhiteScroll(Item $item):bool{
-        return in_array("§0[ONUTILITY:white_scroll]",$item->getLore(),true);
+    /** Kill Tracker count on a weapon, stored in NBT. */
+    public static function markKillTracker(Item $item, int $kills): Item{
+        self::migrateLegacyMarkers($item);
+        return self::setOnInt($item, "killTracker", max(0, $kills));
+    }
+
+    public static function readKillTracker(Item $item): ?int{
+        $kills = self::getOnInt($item, "killTracker");
+        if($kills !== null){ return $kills; }
+        foreach($item->getLore() as $line){
+            if(preg_match('/^§0\[ONKILLTRACKER:([0-9]+)\]$/', $line, $m) === 1){ return (int)$m[1]; }
+        }
+        return null;
+    }
+
+    // ------------------------------------------------- item mods & sockets ---
+
+    /** Item Mod ids applied to a piece of gear (NBT list "mods"). */
+    public static function readItemMods(Item $item): array{
+        return self::getOnStringList($item, "mods");
+    }
+
+    /** @param string[] $modIds */
+    public static function writeItemMods(Item $item, array $modIds): Item{
+        self::migrateLegacyMarkers($item);
+        $modIds = array_values(array_unique(array_map(static fn(string $id): string => \Network\Core\Gear\CosmicItemModCatalog::normalize($id) ?? strtolower(trim($id)), $modIds)));
+        $modIds = array_slice($modIds, 0, \Network\Core\Gear\CosmicArmorSocketService::MAX_MODS_PER_PIECE);
+        $lore = [];
+        foreach($item->getLore() as $line){
+            if(!str_starts_with($line, "§eItem Mod:")){ $lore[] = $line; }
+        }
+        foreach($modIds as $id){
+            $def = \Network\Core\Gear\CosmicItemModCatalog::get($id);
+            $lore[] = "§eItem Mod: §f" . ($def["name"] ?? ucwords(str_replace("_", " ", $id)));
+        }
+        $item->setLore($lore);
+        return self::setOnStringList($item, "mods", $modIds);
+    }
+
+    /** Armor Socket counts on a chestplate/leggings: ["amulet"=>n, "backpack"=>n, "belt"=>n]. */
+    public static function readSockets(Item $item): array{
+        $on = $item->getNamedTag()->getTag(self::NBT_KEY);
+        $result = ["amulet" => 0, "backpack" => 0, "belt" => 0];
+        if($on instanceof CompoundTag){
+            $compound = $on->getTag("sockets");
+            if($compound instanceof CompoundTag){
+                foreach($result as $type => $_){
+                    $tag = $compound->getTag($type);
+                    if($tag instanceof IntTag){ $result[$type] = max(0, $tag->getValue()); }
+                }
+            }
+        }
+        return $result;
+    }
+
+    /** @param array<string, int> $sockets */
+    public static function writeSockets(Item $item, array $sockets): Item{
+        self::migrateLegacyMarkers($item);
+        $counts = ["amulet" => 0, "backpack" => 0, "belt" => 0];
+        foreach($counts as $type => $_){ $counts[$type] = max(0, (int)($sockets[$type] ?? 0)); }
+        $lore = [];
+        foreach($item->getLore() as $line){
+            if(!str_starts_with($line, "§7Armor Sockets:")){ $lore[] = $line; }
+        }
+        $parts = [];
+        foreach($counts as $type => $n){ if($n > 0){ $parts[] = ucfirst($type) . " x" . $n; } }
+        if($parts !== []){ $lore[] = "§7Armor Sockets: §f" . implode(", ", $parts); }
+        $item->setLore($lore);
+        $on = self::onTag($item);
+        $compound = CompoundTag::create();
+        foreach($counts as $type => $n){ $compound->setInt($type, $n); }
+        $on->setTag("sockets", $compound);
+        return self::saveOnTag($item, $on);
+    }
+
+    /** Item Mod item (Ender Eye base, wiki icon for Item Mods). */
+    public static function makeItemMod(string $id): Item{
+        $def = \Network\Core\Gear\CosmicItemModCatalog::get($id);
+        if($def === null){ throw new \InvalidArgumentException("Unknown item mod: " . $id); }
+        $item = \pocketmine\item\VanillaItems::ENDER_EYE()->setCustomName("§e" . $def["name"] . " §7Item Mod");
+        $item->setLore(["§7Slot: §f" . ucfirst(str_replace("_", " ", (string)$def["slot"])), "§7" . (string)$def["desc"], "§8Hold this and use §f/itemmod apply <slot>§8 to apply it."]);
+        return self::setOnString($item, "utility", "item_mod:" . $id);
+    }
+
+    public static function readItemMod(Item $item): ?string{
+        $utility = self::getOnString($item, "utility");
+        if($utility !== null && str_starts_with($utility, "item_mod:")){
+            $id = substr($utility, 9);
+            return \Network\Core\Gear\CosmicItemModCatalog::get($id) !== null ? $id : null;
+        }
+        return null;
+    }
+
+    /** Armor Socket item (Tripwire Hook base, wiki icon for Armor Sockets). */
+    public static function makeArmorSocket(string $type, int $slots = 1): Item{
+        $type = strtolower(trim($type));
+        if(!in_array($type, \Network\Core\Gear\CosmicArmorSocketService::SOCKET_TYPES, true)){
+            throw new \InvalidArgumentException("Unknown socket type: " . $type);
+        }
+        $slots = max(1, min(3, $slots));
+        $item = \pocketmine\block\VanillaBlocks::TRIPWIRE_HOOK()->asItem()->setCustomName("§6" . ucfirst($type) . " Armor Socket" . ($slots > 1 ? " §7x" . $slots : ""));
+        $item->setLore(["§7Adds " . $slots . " " . ucfirst($type) . " socket slot" . ($slots > 1 ? "s" : "") . " to a chestplate or leggings.", "§7Sockets are required before Amulet, Backpack and Belt Item Mods can be applied.", "§8Hold this and use §f/itemmod socket apply " . $type . "§8."]);
+        return self::setOnString($item, "utility", "armor_socket:" . $type . ":" . $slots);
+    }
+
+    /** @return array{type:string, slots:int}|null */
+    public static function readArmorSocket(Item $item): ?array{
+        $utility = self::getOnString($item, "utility");
+        if($utility !== null && preg_match('/^armor_socket:(amulet|backpack|belt):([1-3])$/', $utility, $m) === 1){
+            return ["type" => $m[1], "slots" => (int)$m[2]];
+        }
+        return null;
+    }
+
+    /** Mask item (player head base, matching the wiki mask icons). */
+    public static function makeMask(string $id): Item{
+        $def = \Network\Core\Gear\CosmicMaskCatalog::get($id);
+        if($def === null){ throw new \InvalidArgumentException("Unknown mask: " . $id); }
+        $item = \pocketmine\block\VanillaBlocks::PLAYER_HEAD()->asItem()->setCustomName("§d" . $def["name"] . " Mask");
+        $item->setLore(["§7" . (string)$def["desc"], "§8Hold this and use §f/mask apply§8 to apply it to your helmet."]);
+        return self::setOnString($item, "utility", "mask:" . $id);
+    }
+
+    public static function readMaskItem(Item $item): ?string{
+        $utility = self::getOnString($item, "utility");
+        if($utility !== null && str_starts_with($utility, "mask:")){
+            $id = substr($utility, 5);
+            return \Network\Core\Gear\CosmicMaskCatalog::get($id) !== null ? $id : null;
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------ soul trinkets ---
+
+    private static function makeTrinket(string $id, Item $item, string $name, string $desc, int $soulCost): Item{
+        $lore = ["§7" . $desc];
+        if($soulCost > 0){ $lore[] = "§dSoul Cost: §f" . $soulCost . " souls"; }
+        $lore[] = "§8Right-click to use.";
+        $item->setCustomName("§d" . $name);
+        $item->setLore($lore);
+        return self::setOnString($item, "utility", "trinket:" . $id);
+    }
+
+    public static function makeForcefieldTorch(): Item{
+        $def = \Network\Core\Gear\CosmicSoulTrinketCatalog::get("forcefield");
+        return self::makeTrinket("forcefield", \pocketmine\block\VanillaBlocks::REDSTONE_TORCH()->asItem(), (string)$def["name"], (string)$def["desc"], (int)$def["soulCost"]);
+    }
+
+    public static function makeSoulPearl(): Item{
+        $def = \Network\Core\Gear\CosmicSoulTrinketCatalog::get("soul_pearl");
+        return self::makeTrinket("soul_pearl", \pocketmine\item\VanillaItems::ENDER_PEARL(), (string)$def["name"], (string)$def["desc"], (int)$def["soulCost"]);
+    }
+
+    public static function makeHauntedTombstone(): Item{
+        $def = \Network\Core\Gear\CosmicSoulTrinketCatalog::get("tombstone");
+        return self::makeTrinket("tombstone", \pocketmine\block\VanillaBlocks::CLAY()->asItem(), (string)$def["name"], (string)$def["desc"], (int)$def["soulCost"]);
+    }
+
+    public static function makeSoulAnvil(): Item{
+        $def = \Network\Core\Gear\CosmicSoulTrinketCatalog::get("soul_anvil");
+        return self::makeTrinket("soul_anvil", \pocketmine\block\VanillaBlocks::ANVIL()->asItem(), (string)$def["name"], (string)$def["desc"], (int)$def["soulCost"]);
+    }
+
+    public static function makeBattlestaff(): Item{
+        $def = \Network\Core\Gear\CosmicSoulTrinketCatalog::get("battlestaff");
+        return self::makeTrinket("battlestaff", \pocketmine\item\VanillaItems::BLAZE_ROD(), (string)$def["name"], (string)$def["desc"], (int)$def["soulCost"]);
+    }
+
+    public static function makeEmpPulse(): Item{
+        $def = \Network\Core\Gear\CosmicSoulTrinketCatalog::get("emp");
+        return self::makeTrinket("emp", \pocketmine\block\VanillaBlocks::REDSTONE_TORCH()->asItem(), (string)$def["name"], (string)$def["desc"], (int)$def["soulCost"]);
+    }
+
+    public static function makeEscapistPearl(): Item{
+        $def = \Network\Core\Gear\CosmicSoulTrinketCatalog::get("escapist_pearl");
+        return self::makeTrinket("escapist_pearl", \pocketmine\item\VanillaItems::ENDER_PEARL(), (string)$def["name"], (string)$def["desc"], (int)$def["soulCost"]);
+    }
+
+    /** Trinket id carried by an item, or null. */
+    public static function readTrinket(Item $item): ?string{
+        $utility = self::getOnString($item, "utility");
+        if($utility !== null && str_starts_with($utility, "trinket:")){
+            $id = substr($utility, 8);
+            return \Network\Core\Gear\CosmicSoulTrinketCatalog::get($id) !== null ? $id : null;
+        }
+        return null;
+    }
+
+    // --------------------------------------------------------- holy water ---
+
+    /**
+     * Holy Water (Milk Bucket base, wiki icon). A consumable that increases
+     * the number of Holy White Scrolls that can be applied to a
+     * semi-corrupted item by <amount>. PLUGIN DEFAULT: each Holy Water
+     * grants +1 application (the wiki gives "<amount>" with no fixed
+     * number, so the amount is stored on the item and defaults to 1).
+     */
+    public static function makeHolyWater(int $amount = 1): Item{
+        $amount = max(1, $amount);
+        $item = \pocketmine\item\VanillaItems::MILK_BUCKET()->setCustomName("§fHoly Water §7[+" . $amount . "]");
+        $item->setLore(["§7Increases the number of Holy White Scrolls that can be applied to a semi-corrupted item by " . $amount . ".", "§8Hold this and use §f/trinket holy apply <slot>§8."]);
+        return self::setOnString($item, "utility", "holy_water:" . $amount);
+    }
+
+    public static function readHolyWaterAmount(Item $item): ?int{
+        $utility = self::getOnString($item, "utility");
+        if($utility !== null && preg_match('/^holy_water:([1-9][0-9]*)$/', $utility, $m) === 1){ return (int)$m[1]; }
+        return null;
+    }
+
+    /** Apply Holy Water to a semi-corrupted item, raising its Holy White Scroll cap. Returns the item unchanged when it is not Holy Water-applicable (it is already corrupted at its current cap). */
+    public static function applyHolyWater(Item $item, int $amount): Item{
+        if(self::isHolyCorrupted($item)){ return $item; }
+        self::migrateLegacyMarkers($item);
+        $bonus = self::getHolyBonus($item) + max(1, $amount);
+        $lore = [];
+        foreach($item->getLore() as $line){
+            if(!str_starts_with($line, "§bHoly Water: +")){ $lore[] = $line; }
+        }
+        $lore[] = "§bHoly Water: +" . $bonus . " Holy White Scroll applications";
+        $item->setLore($lore);
+        return self::setOnInt($item, "holyBonus", $bonus);
+    }
+
+    // ----------------------------------------------------- titan attributes ---
+
+    /** Heroic Sword flag: Titan Attributes only apply to Heroic Swords (golden swords on CosmicPE). A golden sword counts as heroic; any sword can be marked heroic by an admin blueprint. */
+    public static function markHeroicSword(Item $item): Item{
+        self::migrateLegacyMarkers($item);
+        return self::setOnByte($item, "heroicSword", true);
+    }
+
+    public static function isHeroicSword(Item $item): bool{
+        if(self::getOnByte($item, "heroicSword")){ return true; }
+        return $item->getTypeId() === \pocketmine\item\VanillaItems::GOLDEN_SWORD()->getTypeId();
+    }
+
+    /** Titan Attribute orb item (Nether Star base — PLUGIN DEFAULT base item; the wiki gives no orb base item). */
+    public static function makeTitanOrb(string $attrId): Item{
+        $def = \Network\Core\Gear\CosmicTitanAttributeCatalog::get($attrId);
+        if($def === null){ throw new \InvalidArgumentException("Unknown titan attribute: " . $attrId); }
+        $item = \pocketmine\item\VanillaItems::NETHER_STAR()->setCustomName("§5Titan Attribute: " . $def["name"] . " §7[Lv 1]");
+        $item->setLore(["§7Ability: §f" . $def["ability"], "§7" . $def["desc"], "§8Hold this and use §f/titan apply§8 on a Heroic Sword."]);
+        return self::setOnString($item, "utility", "titan_orb:" . $attrId);
+    }
+
+    public static function readTitanOrb(Item $item): ?string{
+        $utility = self::getOnString($item, "utility");
+        if($utility !== null && str_starts_with($utility, "titan_orb:")){
+            $id = substr($utility, 10);
+            return \Network\Core\Gear\CosmicTitanAttributeCatalog::get($id) !== null ? $id : null;
+        }
+        return null;
+    }
+
+    /** Titan Attribute Booster (Ender Eye base, wiki icon). +1 level, max 1 per 24 hours. */
+    public static function makeTitanBooster(): Item{
+        $item = \pocketmine\item\VanillaItems::ENDER_EYE()->setCustomName("§5Titan Attribute Booster");
+        $item->setLore(["§7Increases the level of any titan attribute imbued on a weapon by +1.", "§7Only 1 booster is applicable per 24 hours.", "§8Hold this and use §f/titan booster§8."]);
+        return self::setOnString($item, "utility", "titan_booster");
+    }
+
+    public static function isTitanBooster(Item $item): bool{
+        return self::getOnString($item, "utility") === "titan_booster";
+    }
+
+    /** Titan Attribute Extractor (Ghast Tear base, wiki icon). Extracts the orb, resetting its level to 1, at 100% success. */
+    public static function makeTitanExtractor(): Item{
+        $item = \pocketmine\item\VanillaItems::GHAST_TEAR()->setCustomName("§5Titan Attribute Extractor");
+        $item->setLore(["§7Extracts the Titan Attribute orb from a weapon, resetting its level to 1.", "§7The orb will have a 100% success rate.", "§8Hold this and use §f/titan extract§8."]);
+        return self::setOnString($item, "utility", "titan_extractor");
+    }
+
+    public static function isTitanExtractor(Item $item): bool{
+        return self::getOnString($item, "utility") === "titan_extractor";
+    }
+
+    /** @return array{id:string, level:int, xp:int}|null */
+    public static function readTitan(Item $item): ?array{
+        $id = self::getOnString($item, "titan");
+        if($id === null){ return null; }
+        if(\Network\Core\Gear\CosmicTitanAttributeCatalog::get($id) === null){ return null; }
+        return ["id" => $id, "level" => max(1, self::getOnInt($item, "titanLevel") ?? 1), "xp" => max(0, self::getOnInt($item, "titanXp") ?? 0)];
+    }
+
+    /** @param array{id:string, level:int, xp:int} $titan */
+    public static function writeTitan(Item $item, array $titan): Item{
+        self::migrateLegacyMarkers($item);
+        $def = \Network\Core\Gear\CosmicTitanAttributeCatalog::get($titan["id"]);
+        if($def === null){ return $item; }
+        $level = max(1, min(\Network\Core\Gear\CosmicTitanAttributeCatalog::MAX_LEVEL, (int)$titan["level"]));
+        $xp = max(0, (int)$titan["xp"]);
+        $lore = [];
+        foreach($item->getLore() as $line){
+            if(!str_starts_with($line, "§5Titan Attribute:") && !str_starts_with($line, "§7Titan XP:")){ $lore[] = $line; }
+        }
+        $lore[] = "§5Titan Attribute: " . $def["name"] . " §7[Lv " . $level . "]";
+        if($level < \Network\Core\Gear\CosmicTitanAttributeCatalog::MAX_LEVEL){
+            $lore[] = "§7Titan XP: §f" . $xp . "/" . \Network\Core\Gear\CosmicTitanAttributeCatalog::xpForLevelUp($level);
+        }
+        $item->setLore($lore);
+        $item = self::setOnString($item, "titan", $titan["id"]);
+        $item = self::setOnInt($item, "titanLevel", $level);
+        return self::setOnInt($item, "titanXp", $xp);
+    }
+
+    public static function removeTitan(Item $item): Item{
+        self::migrateLegacyMarkers($item);
+        $lore = [];
+        foreach($item->getLore() as $line){
+            if(!str_starts_with($line, "§5Titan Attribute:") && !str_starts_with($line, "§7Titan XP:")){ $lore[] = $line; }
+        }
+        $item->setLore($lore);
+        $item = self::removeOnKey($item, "titan");
+        $item = self::removeOnKey($item, "titanLevel");
+        return self::removeOnKey($item, "titanXp");
+    }
+
+    /** Unix time a Titan Attribute Booster was last used on this weapon (0 = never). */
+    public static function readTitanBoosterAt(Item $item): int{
+        return self::getOnInt($item, "titanBoosterAt") ?? 0;
+    }
+
+    public static function writeTitanBoosterAt(Item $item, int $now): Item{
+        return self::setOnInt($item, "titanBoosterAt", $now);
     }
 }

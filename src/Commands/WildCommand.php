@@ -14,6 +14,7 @@ final class WildCommand extends Command{
         $this->setPermission("originalnetwork.command");
     }
     public function execute(CommandSender $sender,string $commandLabel,array $args):bool{
+        if(!$this->testPermission($sender)){return true;}
         if(!$sender instanceof Player){$sender->sendMessage("This command can only be used in-game.");return true;}
         $this->plugin->getFactionCampaign()->sendToWild($sender);
         return true;

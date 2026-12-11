@@ -14,4 +14,11 @@ enum BotAction : string{
     case GUARD = "guard";
     case PROTECT_TEAMMATE = "protect_teammate";
     case REPOSITION = "reposition";
+    // Combat-consumable and pressure decisions (BotCombatBrain + services).
+    case PEARL = "pearl";
+    case SPEED = "speed";
+    case GAPPLE = "gapple";
+    case PUNISH = "punish";
+    case COMBO = "combo";
+    case BOW = "bow";
 }

@@ -28,11 +28,11 @@ final class EnchantCommand extends Command{
         if($sub==="info"){
             $this->plugin->getCosmicEnchantService()->showInfo($sender,(string)($args[1]??""));
             return true;
-        }        if($sub==="soulgem"||$sub==="crystal"||$sub==="holy_scroll"){
+        }        if($sub==="soulgem"||$sub==="crystal"||$sub==="holy_scroll"||$sub==="heroic_scroll"||$sub==="godly_scroll"||$sub==="mastery_shard"){
             if(!$sender->hasPermission("originalnetwork.admin")){$sender->sendMessage("§cYou cannot create special Cosmic materials.");return true;}
-            $item=match($sub){"soulgem"=>CosmicEnchantItemCodec::makeSoulGem(),"holy_scroll"=>CosmicEnchantItemCodec::makeHolyWhiteScroll(),default=>CosmicEnchantItemCodec::makeArmorSetCrystal()};
+            $item=match($sub){"soulgem"=>CosmicEnchantItemCodec::makeSoulGem(),"holy_scroll"=>CosmicEnchantItemCodec::makeHolyWhiteScroll(),"heroic_scroll"=>CosmicEnchantItemCodec::makeHeroicBlackScroll(),"godly_scroll"=>CosmicEnchantItemCodec::makeGodlyBlackScroll(),"mastery_shard"=>CosmicEnchantItemCodec::makeMasteryShard(),default=>CosmicEnchantItemCodec::makeArmorSetCrystal()};
             foreach($sender->getInventory()->addItem($item) as $leftover){$sender->getWorld()->dropItem($sender->getPosition(),$leftover);}
-            $sender->sendMessage("§aSpecial Cosmic material issued: ".($sub==="soulgem"?"Soul Gem":($sub==="holy_scroll"?"Holy White Scroll":"Armor Set Crystal")).".");
+            $sender->sendMessage("§aSpecial Cosmic material issued: ".match($sub){"soulgem"=>"Soul Gem","holy_scroll"=>"Holy White Scroll","heroic_scroll"=>"Heroic Black Scroll","godly_scroll"=>"Godly Black Scroll","mastery_shard"=>"Mastery Shard",default=>"Armor Set Crystal"}.".");
             return true;
         }
         if($sub==="crystalapply"){
@@ -41,10 +41,24 @@ final class EnchantCommand extends Command{
             if(!CosmicEnchantItemCodec::isArmorSetCrystalItem($crystal)||$slot<0||$slot>=36||$slot===$inventory->getHeldItemIndex()){$sender->sendMessage("§cHold an Armor Set Crystal and choose another inventory slot.");return true;}
             $target=$inventory->getItem($slot);$enchants=CosmicEnchantItemCodec::readItem($target);
             foreach($enchants as $id=>$level){$definition=$this->plugin->getEnchantments()->get($id);if($definition?->tier===\Network\Core\Enchantments\EnchantmentTier::MASTERY){$sender->sendMessage("§cMastery enchantments block Armor Set Crystals on the same item.");return true;}}
-            if(!$target instanceof \pocketmine\item\Durable||CosmicEnchantItemCodec::hasArmorSetCrystal($target)){$sender->sendMessage("§cChoose an uncrystalled durable armor piece.");return true;}
+            if(!$target instanceof \pocketmine\item\Armor||CosmicEnchantItemCodec::readSetId($target)!==null||CosmicEnchantItemCodec::isOmni($target)){$sender->sendMessage("§cChoose a plain (non-set) durable armor piece. Crystals cannot be applied to named set pieces or Omni armor.");return true;}
+            if(CosmicEnchantItemCodec::hasArmorSetCrystal($target)){$sender->sendMessage("§cThat piece already has an Armor Set Crystal (1 crystal per piece).");return true;}
+            $setId=CosmicEnchantItemCodec::readArmorSetCrystalSetId($crystal);
+            // Tinkered crystals carry a success rate (wiki: 20% for crystals
+            // tinkered from special set armor). Roll it: a failed roll
+            // consumes the crystal and applies nothing. Crystals without a
+            // stored rate (e.g. admin-issued) still apply at 100%.
+            $successRate=CosmicEnchantItemCodec::readArmorSetCrystalSuccessRate($crystal);
+            if($successRate!==null && mt_rand(1,100)>$successRate){
+                $inventory->setItemInHand($crystal->getCount()<=1?\pocketmine\item\VanillaItems::AIR():$crystal->setCount($crystal->getCount()-1));
+                $sender->sendMessage("§cThe Armor Set Crystal shattered — its ".$successRate."% success roll failed. The armor piece is unchanged.");
+                return true;
+            }
+            $result=CosmicEnchantItemCodec::applyArmorSetCrystal($target,$setId);
+            if(!CosmicEnchantItemCodec::hasArmorSetCrystal($result)){$sender->sendMessage("§cThat crystal could not be applied (unknown set on the crystal, or the piece already has a crystal).");return true;}
             $inventory->setItemInHand($crystal->getCount()<=1?\pocketmine\item\VanillaItems::AIR():$crystal->setCount($crystal->getCount()-1));
-            $inventory->setItem($slot,CosmicEnchantItemCodec::applyArmorSetCrystal($target));
-            $sender->sendMessage("§bArmor Set Crystal applied.");
+            $inventory->setItem($slot,$result);
+            $sender->sendMessage("§bArmor Set Crystal applied".($setId!==null?" (§f".ucwords(str_replace("_"," ",$setId))."§b bonuses)":"").".");
             return true;
         }
         if($sub==="redeem"){
@@ -55,15 +69,22 @@ final class EnchantCommand extends Command{
             $this->plugin->getCosmicEnchantService()->search($sender,(string)($args[1]??""));
             return true;
         }
-        if(!in_array($sub,["help","apply","protect","holy","orb","dust","reroll","extract","transmog"],true)){
+        if(!in_array($sub,["help","apply","protect","holy","orb","dust","reroll","extract","transmog","extractheroic","extractgodly","shard"],true)){
             $this->plugin->getCosmicEnchantService()->search($sender,$sub);
             return true;
         }
-        if(in_array($sub,["apply","protect","holy","orb","dust","reroll","extract","transmog"],true)){
-            if(!isset($args[1])||!ctype_digit((string)$args[1])){
-                $sender->sendMessage("§cUsage: /ces ".$sub." <inventory-slot 0-35>");
-                return true;
-            }
+        if($sub==="extractgodly"){
+            if(!isset($args[1])||!ctype_digit((string)$args[1])||!isset($args[2])){$sender->sendMessage("§cUsage: /ces extractgodly <inventory-slot 0-35> <enchantment-id>");return true;}
+            $this->plugin->getCosmicEnchantService()->extractGodly($sender,(int)$args[1],(string)$args[2]);
+            return true;
+        }
+        if($sub==="shard"){
+            if(!isset($args[1])||!ctype_digit((string)$args[1])){$sender->sendMessage("§cUsage: /ces shard <book-slot 0-35>");return true;}
+            $this->plugin->getCosmicEnchantService()->applyMasteryShard($sender,(int)$args[1]);
+            return true;
+        }
+        if(in_array($sub,["apply","protect","holy","orb","dust","reroll","extract","transmog","extractheroic"],true)){
+            if(!isset($args[1])||!ctype_digit((string)$args[1])){$sender->sendMessage("§cUsage: /ces ".$sub." <inventory-slot 0-35>");return true;}
             $slot=(int)$args[1];
             $service=$this->plugin->getCosmicEnchantService();
             match($sub){
@@ -74,6 +95,7 @@ final class EnchantCommand extends Command{
                 "dust"=>$service->applyMagicDust($sender,$slot),
                 "reroll"=>$service->rerollBook($sender,$slot),
                 "extract"=>$service->extractEnchantment($sender,$slot),
+                "extractheroic"=>$service->extractHeroic($sender,$slot),
                 "transmog"=>$service->transmogItem($sender,$slot)
             };
             return true;

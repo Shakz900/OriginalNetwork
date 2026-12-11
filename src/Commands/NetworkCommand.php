@@ -155,20 +155,14 @@ final class NetworkCommand extends Command{
                     }else{$sender->sendMessage("§eUsage: /network event envoy|koth");}
                 }elseif($subcommand==="eotw"){
                     if($action==="start"){
-                        if($history->getSeason()["state"]==="EOTW_ACTIVE" || $history->getSeason()["state"]==="EOTW_WARNING"){
+                        $started=$controls->startEotw($sender->getName(),static function() use ($sender): void{
+                            $sender->sendMessage("EOTW is now active. Claims are locked and F Top is frozen.");
+                        });
+                        if(!$started){
                             $sender->sendMessage("EOTW is already active or in its warning period.");
                             return true;
                         }
-                        $controls->setSeasonState("EOTW_WARNING",$sender->getName());
-                        $this->plugin->getServer()->broadcastMessage("EOTW WARNING: final faction war begins in 60 seconds.");
                         $sender->sendMessage("EOTW warning started. Claiming remains open for 60 seconds.");
-                        $this->plugin->getScheduler()->scheduleDelayedTask(new \pocketmine\scheduler\ClosureTask(function() use ($sender): void{
-                            if($this->plugin->getHistory()->getSeason()["state"]!=="EOTW_WARNING"){ return; }
-                            $this->plugin->getHistory()->setSeasonState("EOTW_ACTIVE");
-                            $this->plugin->getFactionTerritory()->beginEotw();
-                            $this->plugin->getServer()->broadcastMessage("END OF THE WORLD: final faction war has begun.");
-                            $sender->sendMessage("EOTW is now active. Claims are locked and F Top is frozen.");
-                        }),1200);
                         $sender->sendMessage("§cEOTW started: claiming locked, F Top frozen, 60-second warning period; map reset remains separate and protected. World reset remains separate and protected.");
                     }elseif($action==="stop"){
                         $controls->setSeasonState("ACTIVE",$sender->getName());

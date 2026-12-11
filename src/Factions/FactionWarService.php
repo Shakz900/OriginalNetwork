@@ -24,7 +24,9 @@ final class FactionWarService implements Listener{
         if(!is_file($this->path)){ $this->save(); return; }
         $data = json_decode((string)file_get_contents($this->path), true);
         if(!is_array($data) || ($data["version"] ?? null) !== 1 || !is_array($data["stats"] ?? null) || !is_array($data["recent_kills"] ?? null)){
-            throw new RuntimeException("Faction war save is invalid; refusing to overwrite it.");
+            @copy($this->path, $this->path . ".corrupt-" . time() . ".bak");
+            $this->plugin->getLogger()->warning("Faction war save was invalid; starting from a clean state. A backup was retained.");
+            $this->save(); return;
         }
         $this->state = array_replace($this->state, $data);
     }

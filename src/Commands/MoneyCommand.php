@@ -11,11 +11,12 @@ use pocketmine\player\Player;
 final class MoneyCommand extends Command{
     public function __construct(private Main $plugin){
         parent::__construct("money", "View your wallet or pay another player", "/money [pay <player> <amount>]");
-        $this->setAliases(["balance", "pay"]);
+        $this->setAliases(["balance", "pay", "bal"]);
         $this->setPermission("originalnetwork.command");
     }
 
     public function execute(CommandSender $sender, string $commandLabel, array $args) : bool{
+        if(!$this->testPermission($sender)){ return true; }
         if(strtolower($commandLabel) === "pay"){ $args = array_merge(["pay"], $args); }
         $sub = strtolower($args[0] ?? "balance");
         if($sub === "balance" || $sub === "wallet"){

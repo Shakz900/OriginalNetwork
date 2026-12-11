@@ -13,17 +13,37 @@ use pocketmine\player\Player;
 use RuntimeException;
 
 final class FactionTerritoryService implements Listener{
-    private array $state = ["version" => 1, "claims" => [], "power" => [], "wealth" => [], "last_ftop_payout" => 0, "eotw" => ["stage" => 0, "next_tick" => 0, "frozen_top" => false]];
+    private array $state = ["version" => 1, "claims" => [], "power" => [], "wealth" => [], "points" => [], "last_breach" => [], "last_ftop_payout" => 0, "last_ftop_weekly_payout" => 0, "eotw" => ["stage" => 0, "next_tick" => 0, "frozen_top" => false]];
     private string $path;
 
+    /** Daily F Top rewards (legacy, kept): 1st/2nd/3rd. */
+    public const DAILY_REWARDS = [10000, 5000, 2500];
+    /**
+     * Weekly F Top rewards (wiki: positions #1-#3 get WEEKLY rewards).
+     * PLUGIN DEFAULT — 7x the daily amounts. The real amounts are announced
+     * in the CosmicPE Discord and are not published on the wiki, so no wiki
+     * figure exists to use. Override in config: factions.ftop.weekly_rewards.
+     */
+    public const WEEKLY_REWARDS = [70000, 35000, 17500];
+    public const DAILY_INTERVAL_SECONDS = 86400;
+    public const WEEKLY_INTERVAL_SECONDS = 604800;
+
     private const BLOCK_VALUES = [
-        "Monster Spawner" => 50000,
         "Obsidian" => 250,
         "Diamond Block" => 5000,
         "Emerald Block" => 3000,
         "Gold Block" => 1000,
         "Iron Block" => 250
     ];
+
+    /**
+     * Wiki spawner value for one spawner of the given type (FactionSpawnerService::MOB_TYPES).
+     * Unknown types fall back to the zombie value.
+     */
+    public function getSpawnerWealth(string $type) : int{
+        $data = FactionSpawnerService::MOB_TYPES[strtolower(trim($type))] ?? FactionSpawnerService::MOB_TYPES[FactionSpawnerService::DEFAULT_TYPE];
+        return (int)$data["value"];
+    }
 
     public function __construct(private Main $plugin){
         $this->path = $plugin->getDataFolder() . "faction_territory.json";
@@ -34,9 +54,63 @@ final class FactionTerritoryService implements Listener{
         if(!is_file($this->path)){ $this->save(); return; }
         $decoded = json_decode((string)file_get_contents($this->path), true);
         if(!is_array($decoded) || ($decoded["version"] ?? null) !== 1 || !is_array($decoded["claims"] ?? null)){
-            throw new RuntimeException("Faction territory save is invalid; refusing to overwrite it.");
+            @copy($this->path, $this->path . ".corrupt-" . time() . ".bak");
+            $this->plugin->getLogger()->warning("Faction territory save was invalid; starting from a clean state. A backup was retained.");
+            $this->save(); return;
         }
         $this->state = array_replace($this->state, $decoded);
+        $this->normalizeClaims();
+    }
+
+    /**
+     * Claims are stored as ["owner" => factionId, "type" => core|base|raid|premium,
+     * "claimed_at" => ts, "rent_due" => ts|null, "weekly_rent" => int].
+     * Saves written before claim types existed store a bare faction id string;
+     * those migrate to type "base", except each faction's first claim in file
+     * order, which becomes its core (the wiki defines the core as the first
+     * claim, and the base location follows it).
+     */
+    private function normalizeClaims() : void{
+        $changed = false;
+        $seenCore = [];
+        foreach($this->state["claims"] as $key => $entry){
+            if(is_string($entry)){
+                $owner = $entry;
+                $type = isset($seenCore[$owner]) ? ClaimTypeRules::TYPE_BASE : ClaimTypeRules::TYPE_CORE;
+                $seenCore[$owner] = true;
+                $this->state["claims"][$key] = ["owner" => $owner, "type" => $type, "claimed_at" => time(), "rent_due" => null, "weekly_rent" => 0];
+                $changed = true;
+                continue;
+            }
+            if(is_array($entry) && is_string($entry["owner"] ?? null)){
+                $seenCore[(string)$entry["owner"]] = true;
+            }
+        }
+        if($changed){ $this->save(); }
+    }
+
+    /** Normalized claim entry for a "world:chunkX:chunkZ" key, or null. */
+    private function claimEntry(string $key) : ?array{
+        $entry = $this->state["claims"][$key] ?? null;
+        if(is_string($entry)){
+            return ["owner" => $entry, "type" => ClaimTypeRules::TYPE_BASE, "claimed_at" => time(), "rent_due" => null, "weekly_rent" => 0];
+        }
+        if(is_array($entry) && is_string($entry["owner"] ?? null)){
+            return array_replace(["type" => ClaimTypeRules::TYPE_BASE, "claimed_at" => time(), "rent_due" => null, "weekly_rent" => 0], $entry);
+        }
+        return null;
+    }
+
+    private function ownerOf(string $key) : ?string{
+        return $this->claimEntry($key)["owner"] ?? null;
+    }
+
+    private function typeOf(string $key) : string{
+        return (string)($this->claimEntry($key)["type"] ?? ClaimTypeRules::TYPE_BASE);
+    }
+
+    private function setClaim(string $key, string $owner, string $type, int $claimedAt, ?int $rentDue, int $weeklyRent) : void{
+        $this->state["claims"][$key] = ["owner" => $owner, "type" => $type, "claimed_at" => $claimedAt, "rent_due" => $rentDue, "weekly_rent" => $weeklyRent];
     }
 
     private function save() : void{
@@ -63,27 +137,53 @@ final class FactionTerritoryService implements Listener{
         if($faction === null){ $player->sendMessage("§cCreate or join a faction first."); return; }
         if(!in_array($faction["role"], ["leader", "officer"], true)){ $player->sendMessage("§cOnly faction leaders and officers can claim land."); return; }
         $key = $this->key($player);
-        $owner = $this->state["claims"][$key] ?? null;
-        if($owner === $faction["faction_id"]){ $player->sendMessage("§eYour faction already owns this chunk."); return; }
+        $owner = $this->ownerOf($key);
+        if($owner === $faction["faction_id"]){ $player->sendMessage("§eYour faction already owns this chunk (" . $this->typeOf($key) . " claim)."); return; }
         $chunkX = $player->getPosition()->getFloorX() >> 4;
         $chunkZ = $player->getPosition()->getFloorZ() >> 4;
-        $claimCount = $this->countClaims((string)$faction["faction_id"]);
-        if($claimCount > 0 && !$this->hasAdjacentClaim((string)$faction["faction_id"], $player->getWorld()->getFolderName(), $chunkX, $chunkZ)){
-            $player->sendMessage("§cYour next claim must connect to one of your existing chunks.");
-            return;
-        }
+        $worldName = $player->getWorld()->getFolderName();
+        $factionId = (string)$faction["faction_id"];
+        $claimCount = $this->countClaims($factionId);
+        $isFirst = $claimCount === 0;
         if($owner !== null){
-            $ownerPower = (int)($this->state["power"][$owner] ?? 10) + $this->plugin->getFactionProgression()->bonusPower((string)$owner);
+            $ownerPower = $this->claimPower((string)$owner);
             $ownerClaims = $this->countClaims($owner);
             if($ownerPower >= $ownerClaims){ $player->sendMessage("§cThis chunk is protected by another faction."); return; }
         }
-        $power = (int)($this->state["power"][$faction["faction_id"]] ?? 10) + $this->plugin->getFactionProgression()->bonusPower((string)$faction["faction_id"]);
-        $claims = $this->countClaims($faction["faction_id"]);
+        $power = $this->claimPower($factionId);
+        $claims = $claimCount;
         if($claims >= $power){ $player->sendMessage("§cNot enough faction power. Claims: ".$claims." / Power: ".$power.". Gain power or overclaim a weakened rival."); return; }
-        $this->state["claims"][$key] = $faction["faction_id"];
-        $this->plugin->getFactionProgression()->addXp((string)$faction["faction_id"], 50, "territory claim");
+        // Classify the claim (wiki: core / base / raid / premium).
+        $core = $this->coreChunk($factionId, $worldName);
+        $connected = $isFirst || $this->isConnectedToCore($factionId, $worldName, $chunkX, $chunkZ);
+        $chebyshev = $core === null ? 0 : max(abs($chunkX - $core[0]), abs($chunkZ - $core[1]));
+        $warzoneDistance = $this->distanceToWarzoneSpawn($worldName, $chunkX, $chunkZ);
+        $type = ClaimTypeRules::classify($isFirst, $connected, $chebyshev, $warzoneDistance);
+        $rentDue = null;
+        $weeklyRent = 0;
+        if($type === ClaimTypeRules::TYPE_PREMIUM){
+            $rent = ClaimTypeRules::premiumRent((int)$warzoneDistance);
+            if($rent === null){ $player->sendMessage("§cPremium rent could not be priced for this chunk."); return; }
+            if(!$this->plugin->getEconomy()->debitFactionBankById($factionId, (int)$rent["initial"], "Premium claim purchase")){
+                $player->sendMessage("§cPremium claim: your faction bank needs §a$" . number_format((int)$rent["initial"]) . "§c to claim this chunk (" . $warzoneDistance . " chunk(s) from the warzone). Weekly rent after that: §a$" . number_format((int)$rent["weekly"]) . "§c.");
+                return;
+            }
+            $rentDue = time() + ClaimTypeRules::PREMIUM_RENT_SECONDS;
+            $weeklyRent = (int)$rent["weekly"];
+            $player->sendMessage("§6Premium claim purchased for §a$" . number_format((int)$rent["initial"]) . "§6. Weekly rent §a$" . number_format($weeklyRent) . "§6 is due in 7 days — see §f/f showpremiumclaims§6.");
+        }
+        $this->setClaim($key, $factionId, $type, time(), $rentDue, $weeklyRent);
+        $this->reclassify($factionId, $worldName);
+        $this->plugin->getFactionProgression()->addXp($factionId, 50, "territory claim");
         $this->save();
-        $player->sendMessage("§aChunk claimed for §f".$faction["name"]."§a. §7Claims: ".($claims+1)." / Power: ".$power);
+        $label = match($type){
+            ClaimTypeRules::TYPE_CORE => "§eCORE claim §7— this chunk is your base. It cannot be unclaimed without /f unclaimall.",
+            ClaimTypeRules::TYPE_PREMIUM => "§6PREMIUM claim §7— weekly rent applies.",
+            ClaimTypeRules::TYPE_RAID => "§2RAID claim §7— disconnected from your core, it auto-unclaims after 8 hours.",
+            default => "§abase claim",
+        };
+        $player->sendMessage("§aChunk claimed for §f".$faction["name"]."§a (" . $label . "§a). §7Claims: ".($claims+1)." / Power: ".$power);
+        $this->plugin->getOnboarding()->recordLandClaimed($player->getUniqueId()->toString());
     }
 
     public function unclaim(Player $player) : void{
@@ -91,16 +191,213 @@ final class FactionTerritoryService implements Listener{
         $faction = $this->faction($player);
         if($faction === null || !in_array($faction["role"], ["leader", "officer"], true)){ $player->sendMessage("§cOnly faction leaders and officers can unclaim."); return; }
         $key = $this->key($player);
-        if(($this->state["claims"][$key] ?? null) !== $faction["faction_id"]){ $player->sendMessage("§cYour faction does not own this chunk."); return; }
+        if($this->ownerOf($key) !== $faction["faction_id"]){ $player->sendMessage("§cYour faction does not own this chunk."); return; }
+        if($this->typeOf($key) === ClaimTypeRules::TYPE_CORE){
+            $player->sendMessage("§cThe core claim cannot be unclaimed on its own — it is your base. Use §f/f unclaimall§c to remove every claim.");
+            return;
+        }
         unset($this->state["claims"][$key]);
+        // A base claim that loses its link to the core becomes a raid claim (wiki).
+        $this->reclassify((string)$faction["faction_id"], $player->getWorld()->getFolderName());
         $this->save();
         $player->sendMessage("§eChunk unclaimed.");
     }
 
+    /** Leader-only: remove every claim of the faction (the only way to drop a core claim). */
+    public function unclaimAll(Player $player) : void{
+        if($this->plugin->getHistory()->getSeason()["state"]==="EOTW_ACTIVE"){ $player->sendMessage("§cClaims are locked during EOTW."); return; }
+        $faction = $this->faction($player);
+        if($faction === null || ($faction["role"] ?? "") !== "leader"){ $player->sendMessage("§cOnly the faction leader can unclaim all land."); return; }
+        $factionId = (string)$faction["faction_id"];
+        $removed = 0;
+        foreach(array_keys($this->state["claims"]) as $key){
+            if($this->ownerOf((string)$key) === $factionId){ unset($this->state["claims"][$key]); ++$removed; }
+        }
+        $this->save();
+        $player->sendMessage($removed === 0 ? "§7Your faction owns no land." : "§eUnclaimed all " . $removed . " chunk(s). Your base is gone — the next claim will be a new core.");
+    }
+
+    /** /f showpremiumclaims — wiki command: view due premium rent. */
+    public function showPremiumClaims(Player $player) : void{
+        $faction = $this->faction($player);
+        if($faction === null){ $player->sendMessage("§cYou are not in a faction."); return; }
+        $factionId = (string)$faction["faction_id"];
+        $rows = [];
+        foreach($this->state["claims"] as $key => $entry){
+            $claim = $this->claimEntry((string)$key);
+            if($claim === null || $claim["owner"] !== $factionId || $claim["type"] !== ClaimTypeRules::TYPE_PREMIUM){ continue; }
+            $parts = explode(":", (string)$key);
+            $rows[] = ["chunk" => "(" . ($parts[1] ?? "?") . ", " . ($parts[2] ?? "?") . ")", "due" => (int)($claim["rent_due"] ?? 0), "weekly" => (int)($claim["weekly_rent"] ?? 0)];
+        }
+        $player->sendMessage("§6§lPREMIUM CLAIMS §7— §f" . count($rows) . " rented chunk(s)");
+        if($rows === []){
+            $player->sendMessage("§7No premium claims. Chunks within 3 chunks of the warzone spawn are premium rentals (wiki prices: 1 chunk $1.5M, 2 chunks $1.125M, 3 chunks $750k, plus weekly rent).");
+            return;
+        }
+        $now = time();
+        foreach($rows as $row){
+            $dueIn = max(0, $row["due"] - $now);
+            $player->sendMessage("§7- §f" . $row["chunk"] . " §7— weekly §a$" . number_format($row["weekly"]) . " §7due in §f" . (int)($dueIn / 86400) . "d " . (int)(($dueIn % 86400) / 3600) . "h §7(faction bank is charged automatically; unpaid rent unclaims the chunk)");
+        }
+    }
+
+    /** /f map — ASCII chunk map around the player (wiki: core yellow, base light-green, raid dark-green). */
+    public function showMap(Player $player) : void{
+        if(!$this->worldAllowed($player)){ $player->sendMessage("§c/f map only works in the Faction Warzone."); return; }
+        $faction = $this->faction($player);
+        $ownId = $faction === null ? null : (string)$faction["faction_id"];
+        $chunkX = $player->getPosition()->getFloorX() >> 4;
+        $chunkZ = $player->getPosition()->getFloorZ() >> 4;
+        $worldName = $player->getWorld()->getFolderName();
+        $halfW = (int)floor(FactionMapRenderer::WIDTH / 2);
+        $halfH = (int)floor(FactionMapRenderer::HEIGHT / 2);
+        $grid = [];
+        for($dz = -$halfH; $dz <= $halfH; ++$dz){
+            for($dx = -$halfW; $dx <= $halfW; ++$dx){
+                $key = $worldName . ":" . ($chunkX + $dx) . ":" . ($chunkZ + $dz);
+                $claim = $this->claimEntry($key);
+                if($claim !== null){
+                    $grid[($chunkX + $dx) . ":" . ($chunkZ + $dz)] = ["owner" => $claim["owner"], "type" => (string)($claim["type"] ?? ClaimTypeRules::TYPE_BASE)];
+                }
+            }
+        }
+        $player->sendMessage("§6§lFACTION MAP §7— §fchunk (" . $chunkX . ", " . $chunkZ . ")");
+        foreach(FactionMapRenderer::render($grid, $chunkX, $chunkZ, $ownId) as $line){
+            $player->sendMessage($line);
+        }
+    }
+
+    /** Remove raid claims older than 8 hours (wiki). Call from a scheduled task and on claim actions. */
+    public function sweepRaidExpiry() : int{
+        $now = time();
+        $removed = 0;
+        foreach(array_keys($this->state["claims"]) as $key){
+            $claim = $this->claimEntry((string)$key);
+            if($claim !== null && $claim["type"] === ClaimTypeRules::TYPE_RAID && ClaimTypeRules::isRaidExpired((int)($claim["claimed_at"] ?? $now), $now)){
+                unset($this->state["claims"][(string)$key]);
+                ++$removed;
+            }
+        }
+        if($removed > 0){ $this->save(); }
+        return $removed;
+    }
+
+    /**
+     * Charge weekly premium rent from faction banks; a faction that cannot
+     * pay loses the chunk (wiki: "Failure to pay timely rent will
+     * automatically unclaim the land"). Call from a scheduled task.
+     */
+    public function sweepPremiumRent() : int{
+        $now = time();
+        $charged = 0;
+        $unclaimed = 0;
+        foreach(array_keys($this->state["claims"]) as $key){
+            $claim = $this->claimEntry((string)$key);
+            if($claim === null || $claim["type"] !== ClaimTypeRules::TYPE_PREMIUM){ continue; }
+            $rentDue = (int)($claim["rent_due"] ?? 0);
+            if($rentDue <= 0 || !ClaimTypeRules::isPremiumRentDue($rentDue, $now)){ continue; }
+            $weekly = (int)($claim["weekly_rent"] ?? 0);
+            if($weekly > 0 && $this->plugin->getEconomy()->debitFactionBankById((string)$claim["owner"], $weekly, "Premium claim weekly rent")){
+                $this->state["claims"][(string)$key]["rent_due"] = $now + ClaimTypeRules::PREMIUM_RENT_SECONDS;
+                ++$charged;
+            }else{
+                unset($this->state["claims"][(string)$key]);
+                ++$unclaimed;
+                $this->plugin->getLogger()->info("Premium claim " . (string)$key . " unclaimed: faction " . (string)$claim["owner"] . " could not pay weekly rent.");
+            }
+        }
+        if($charged > 0 || $unclaimed > 0){ $this->save(); }
+        return $charged + $unclaimed;
+    }
+
+    /** The faction's core chunk in a world, or null. */
+    private function coreChunk(string $factionId, string $worldName) : ?array{
+        foreach($this->state["claims"] as $key => $entry){
+            $claim = $this->claimEntry((string)$key);
+            if($claim === null || $claim["owner"] !== $factionId || $claim["type"] !== ClaimTypeRules::TYPE_CORE){ continue; }
+            $parts = explode(":", (string)$key);
+            if(count($parts) === 3 && $parts[0] === $worldName){
+                return [(int)$parts[1], (int)$parts[2]];
+            }
+        }
+        return null;
+    }
+
+    /**
+     * BFS from the core through same-faction claims: is (chunkX, chunkZ)
+     * connected? A chunk counts as connected when it is in the connected
+     * set OR adjacent to it — the chunk being classified for a new claim
+     * is not owned yet, so adjacency to the connected set is the test
+     * that matters for /f claim.
+     */
+    private function isConnectedToCore(string $factionId, string $worldName, int $chunkX, int $chunkZ) : bool{
+        $core = $this->coreChunk($factionId, $worldName);
+        if($core === null){ return false; }
+        $seen = [$core[0] . ":" . $core[1] => true];
+        $queue = [$core];
+        while($queue !== []){
+            [$x, $z] = array_pop($queue);
+            if($x === $chunkX && $z === $chunkZ){ return true; }
+            foreach([[$x - 1, $z], [$x + 1, $z], [$x, $z - 1], [$x, $z + 1]] as [$nx, $nz]){
+                if($nx === $chunkX && $nz === $chunkZ){ return true; }
+                $id = $nx . ":" . $nz;
+                if(isset($seen[$id])){ continue; }
+                if($this->ownerOf($worldName . ":" . $nx . ":" . $nz) !== $factionId){ continue; }
+                $seen[$id] = true;
+                $queue[] = [$nx, $nz];
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Reclassify a faction's non-core, non-premium claims after a claim /
+     * unclaim: connected claims are base, disconnected ones become raid
+     * (wiki claim transformation). A claim that flips to raid gets a fresh
+     * 8-hour clock.
+     */
+    private function reclassify(string $factionId, string $worldName) : void{
+        $core = $this->coreChunk($factionId, $worldName);
+        if($core === null){ return; }
+        $now = time();
+        foreach(array_keys($this->state["claims"]) as $key){
+            $claim = $this->claimEntry((string)$key);
+            if($claim === null || $claim["owner"] !== $factionId){ continue; }
+            if($claim["type"] === ClaimTypeRules::TYPE_CORE || $claim["type"] === ClaimTypeRules::TYPE_PREMIUM){ continue; }
+            $parts = explode(":", (string)$key);
+            if(count($parts) !== 3 || $parts[0] !== $worldName){ continue; }
+            $connected = $this->isConnectedToCore($factionId, $worldName, (int)$parts[1], (int)$parts[2]);
+            $chebyshev = max(abs((int)$parts[1] - $core[0]), abs((int)$parts[2] - $core[1]));
+            $want = (!$connected || $chebyshev > ClaimTypeRules::MAX_BASE_DISTANCE_CHUNKS) ? ClaimTypeRules::TYPE_RAID : ClaimTypeRules::TYPE_BASE;
+            if($want !== $claim["type"]){
+                $this->state["claims"][(string)$key]["type"] = $want;
+                if($want === ClaimTypeRules::TYPE_RAID){
+                    $this->state["claims"][(string)$key]["claimed_at"] = $now;
+                }
+            }
+        }
+    }
+
+    /**
+     * Chebyshev chunk distance from the warzone spawn chunk, or null when
+     * the warzone world is not loaded. PLUGIN DEFAULT: this plugin's whole
+     * factions world is the warzone, so "distance from the warzone" is
+     * measured from its spawn chunk (the wiki's warzone is a region inside
+     * the overworld, which this plugin does not model).
+     */
+    private function distanceToWarzoneSpawn(string $worldName, int $chunkX, int $chunkZ) : ?int{
+        $warzoneName = (string)$this->plugin->getConfig()->getNested("worlds.factions", "cosmic_warzone");
+        if($worldName !== $warzoneName){ return null; }
+        $world = $this->plugin->getWorldRegistry()->getLoadedWorld("factions");
+        if($world === null){ return null; }
+        $spawn = $world->getSpawnLocation();
+        $spawnChunkX = (int)floor($spawn->x) >> 4;
+        $spawnChunkZ = (int)floor($spawn->z) >> 4;
+        return max(abs($chunkX - $spawnChunkX), abs($chunkZ - $spawnChunkZ));
+    }
+
     public function getClaimOwner(string $worldName, int $blockX, int $blockZ) : ?string{
-        $key = $worldName . ":" . ($blockX >> 4) . ":" . ($blockZ >> 4);
-        $owner = $this->state["claims"][$key] ?? null;
-        return is_string($owner) ? $owner : null;
+        return $this->ownerOf($worldName . ":" . ($blockX >> 4) . ":" . ($blockZ >> 4));
     }
 
     /** Persist an AI faction's land-rush claim without granting it human faction membership. */
@@ -109,14 +406,14 @@ final class FactionTerritoryService implements Listener{
             return false;
         }
         $key = $worldName . ":" . ($blockX >> 4) . ":" . ($blockZ >> 4);
-        $owner = $this->state["claims"][$key] ?? null;
+        $owner = $this->ownerOf($key);
         if($owner !== null && $owner !== $factionId){
             return false;
         }
         if($owner === $factionId){
             return true;
         }
-        $this->state["claims"][$key] = $factionId;
+        $this->setClaim($key, $factionId, ClaimTypeRules::TYPE_BASE, time(), null, 0);
         $this->save();
         return true;
     }
@@ -125,7 +422,7 @@ final class FactionTerritoryService implements Listener{
     public function releaseAiClaim(string $worldName,int $blockX,int $blockZ,string $expectedOwner) : bool{
         if($worldName===""||$expectedOwner===""){return false;}
         $key=$worldName.":".($blockX>>4).":".($blockZ>>4);
-        if(($this->state["claims"][$key]??null)!==$expectedOwner){return false;}
+        if($this->ownerOf($key)!==$expectedOwner){return false;}
         unset($this->state["claims"][$key]);
         $this->save();
         return true;
@@ -134,32 +431,28 @@ final class FactionTerritoryService implements Listener{
     public function transferAiClaim(string $worldName,int $blockX,int $blockZ,string $expectedOwner,string $newOwner) : bool{
         if($worldName===""||$expectedOwner===""||$newOwner===""||$expectedOwner===$newOwner||$this->plugin->getHistory()->getSeason()["state"]==="EOTW_ACTIVE"){return false;}
         $key=$worldName.":".($blockX>>4).":".($blockZ>>4);
-        $owner=$this->state["claims"][$key]??null;
+        $owner=$this->ownerOf($key);
         if($owner!==null && $owner!==$expectedOwner && $owner!==$newOwner){return false;}
-        $this->state["claims"][$key]=$newOwner;
+        $entry = $this->claimEntry($key);
+        $this->setClaim($key, $newOwner, $entry["type"] ?? ClaimTypeRules::TYPE_BASE, (int)($entry["claimed_at"] ?? time()), isset($entry["rent_due"]) ? (int)$entry["rent_due"] : null, (int)($entry["weekly_rent"] ?? 0));
         $this->save();
         return true;
     }
     public function releaseFaction(string $factionId) : void{
         $changed = false;
-        foreach($this->state["claims"] as $key => $owner){
-            if($owner === $factionId){ unset($this->state["claims"][$key]); $changed = true; }
+        foreach(array_keys($this->state["claims"]) as $key){
+            if($this->ownerOf((string)$key) === $factionId){ unset($this->state["claims"][(string)$key]); $changed = true; }
         }
         $hadMetadata = isset($this->state["power"][$factionId]) || isset($this->state["wealth"][$factionId]);
         unset($this->state["power"][$factionId], $this->state["wealth"][$factionId]);
         if($changed || $hadMetadata){ $this->save(); }
     }
 
-    private function hasAdjacentClaim(string $factionId, string $worldName, int $chunkX, int $chunkZ) : bool{
-        foreach([[$chunkX - 1, $chunkZ],[$chunkX + 1, $chunkZ],[$chunkX, $chunkZ - 1],[$chunkX, $chunkZ + 1]] as [$x, $z]){
-            if(($this->state["claims"][$worldName . ":" . $x . ":" . $z] ?? null) === $factionId){ return true; }
-        }
-        return false;
-    }
-
     private function countClaims(string $factionId) : int{
         $count = 0;
-        foreach($this->state["claims"] as $owner){ if($owner === $factionId){ ++$count; } }
+        foreach(array_keys($this->state["claims"]) as $key){
+            if($this->ownerOf((string)$key) === $factionId){ ++$count; }
+        }
         return $count;
     }
 
@@ -172,10 +465,19 @@ final class FactionTerritoryService implements Listener{
         $before = (int)($this->state["power"][$id] ?? 10);
         $this->state["power"][$id] = max(0, $before - 2);
         $this->save();
+        // Wiki per-player power (PlayerPowerService) also drops -10 on death;
+        // the faction pool -2 above is the legacy pool and is kept unchanged.
+        $personal = $this->plugin->getPlayerPower()->onDeath($player->getUniqueId()->toString());
         $player->sendMessage("§cFaction power lost: -2 §7(".$this->state["power"][$id]." remaining). Excess claims are now vulnerable to overclaim.");
+        $player->sendMessage("§cYour power: -10 §7(".$personal." remaining, min -20).");
     }
 
-    private function valueFor(Block $block) : int{
+    private function valueFor(Block $block, ?string $spawnerType = null) : int{
+        if($block->getName() === "Monster Spawner"){
+            // Per-type wiki value. Unregistered spawners have no stored type,
+            // so they count as the default (zombie) until registered.
+            return $this->getSpawnerWealth($spawnerType ?? FactionSpawnerService::DEFAULT_TYPE);
+        }
         return self::BLOCK_VALUES[$block->getName()] ?? 0;
     }
 
@@ -187,13 +489,22 @@ final class FactionTerritoryService implements Listener{
         $worldName = $player->getWorld()->getFolderName();
         foreach($event->getTransaction()->getBlocks() as [$x, $y, $z, $block]){
             $key = $worldName . ":" . ($x >> 4) . ":" . ($z >> 4);
-            $owner = $this->state["claims"][$key] ?? null;
+            $owner = $this->ownerOf($key);
             if($owner !== null && ($faction["faction_id"] ?? null) !== $owner){
                 $event->cancel();
                 $player->sendMessage("§cThat chunk belongs to another faction.");
                 return;
             }
-            if($owner !== null){ $placedValue += $this->valueFor($block); }
+            if($owner !== null){
+                $spawnerType = null;
+                if($block->getName() === "Monster Spawner"){
+                    // Type of the spawner item being placed, else a spawner
+                    // already registered at these coords, else the default.
+                    $spawnerType = FactionSpawnerService::parseSpawnerType($player->getInventory()->getItemInHand())
+                        ?? $this->plugin->getFactionSpawners()->getSpawnerTypeAt((int)$x, (int)$y, (int)$z);
+                }
+                $placedValue += $this->valueFor($block, $spawnerType);
+            }
         }
         if($placedValue > 0 && $faction !== null && !($this->state["eotw"]["frozen_top"]??false)){
             $id = $faction["faction_id"];
@@ -208,7 +519,7 @@ final class FactionTerritoryService implements Listener{
         $block = $event->getBlock();
         $position = $block->getPosition();
         $key = $position->getWorld()->getFolderName() . ":" . ($position->getFloorX() >> 4) . ":" . ($position->getFloorZ() >> 4);
-        $owner = $this->state["claims"][$key] ?? null;
+        $owner = $this->ownerOf($key);
         $faction = $this->faction($player);
         if($owner !== null && ($faction["faction_id"] ?? null) !== $owner){
             $event->cancel();
@@ -216,7 +527,11 @@ final class FactionTerritoryService implements Listener{
             return;
         }
         if($owner !== null && !($this->state["eotw"]["frozen_top"]??false)){
-            $value = $this->valueFor($block);
+            $spawnerType = null;
+            if($block->getName() === "Monster Spawner"){
+                $spawnerType = $this->plugin->getFactionSpawners()->getSpawnerTypeAt($position->getFloorX(), $position->getFloorY(), $position->getFloorZ());
+            }
+            $value = $this->valueFor($block, $spawnerType);
             if($value > 0){
                 $this->state["wealth"][$owner] = max(0, (int)($this->state["wealth"][$owner] ?? 0) - $value);
                 $this->save();
@@ -245,7 +560,7 @@ final class FactionTerritoryService implements Listener{
         $worldName=(string)$this->plugin->getConfig()->getNested("worlds.factions","cosmic_warzone");
         $spawn=$this->plugin->getWorldRegistry()->ensureLoaded("factions")->getSpawnLocation();
         $cx=(int)floor($spawn->x);$cz=(int)floor($spawn->z);$removed=0;
-        foreach($this->state["claims"] as $key=>$owner){
+        foreach(array_keys($this->state["claims"]) as $key){
             $parts=explode(":",(string)$key);
             if(count($parts)!==3 || $parts[0]!==$worldName){continue;}
             $chunkX=(int)$parts[1];$chunkZ=(int)$parts[2];
@@ -274,35 +589,116 @@ final class FactionTerritoryService implements Listener{
         if($changed){ $this->save(); }
     }
 
+    /**
+     * Wiki claim capacity: the faction's effective power for claim /
+     * overclaim checks. The wiki model (sum of members' per-player power,
+     * max 150 each, + the "Faction Power Boost" /f upgrade) is the
+     * capacity source; the legacy faction pool stays as a floor so no
+     * faction ever loses claim capacity it already had (a faction of
+     * low-power members can have a wiki sum below its pool). Pure, so the
+     * capacity rule is unit-testable; claimPower() gathers the inputs.
+     */
+    public static function effectiveClaimPower(int $poolPower, int $wikiPower, int $bonusPower) : int{
+        return max($poolPower, $wikiPower) + $bonusPower;
+    }
+
+    /** Effective claim capacity for a faction (wiki member sum vs pool floor, + upgrade boost). */
+    public function claimPower(string $factionId) : int{
+        $pool = (int)($this->state["power"][$factionId] ?? 10);
+        $memberUuids = array_values(array_filter(array_map(static fn(array $m) : string => (string)($m["uuid"] ?? ""), $this->plugin->getDatabase()->getFactionMembers($factionId))));
+        $wiki = $this->plugin->getPlayerPower()->factionWikiPower($memberUuids);
+        return self::effectiveClaimPower($pool, $wiki, $this->plugin->getFactionProgression()->bonusPower($factionId));
+    }
+
     public function showPower(Player $player) : void{
         $faction = $this->faction($player);
         if($faction === null){ $player->sendMessage("§cYou are not in a faction."); return; }
         $id = $faction["faction_id"];
         $power = (int)($this->state["power"][$id] ?? 10);
         $claims = $this->countClaims($id);
+        $capacity = $this->claimPower($id);
         $player->sendMessage("§6FACTION POWER §7— §f".$faction["name"]);
-        $player->sendMessage("§7Power: §a".$power." §8| §7Claims: §f".$claims." §8| §7Overclaim exposure: ".max(0, $claims-$power));
+        $player->sendMessage("§7Pool power: §a".$power." §8| §7Claim capacity: §a".$capacity." §8| §7Claims: §f".$claims." §8| §7Overclaim exposure: ".max(0, $claims-$capacity));
+        // Wiki per-player power: the player's own power, and the wiki
+        // faction power = sum of members' power. Claim/overclaim checks
+        // use the effective capacity above (wiki sum vs pool floor).
+        $personal = $this->plugin->getPlayerPower()->getPower($player->getUniqueId()->toString());
+        $memberUuids = array_map(static fn(array $m) : string => (string)($m["uuid"] ?? ""), $this->plugin->getDatabase()->getFactionMembers($id));
+        $wikiPower = $this->plugin->getPlayerPower()->factionWikiPower(array_values(array_filter($memberUuids)));
+        $boost = $this->plugin->getFactionProgression()->bonusPower($id);
+        $player->sendMessage("§7Your power: §a".$personal." §7/ 150 §8| §7Wiki faction power (members' sum + ".$boost." boost): §a".($wikiPower + $boost));
+        $player->sendMessage("§8Wiki: power is per-player (max 150, +1/min even offline, -10 on death, min -20).");
+    }
+
+    /** Wiki /f top points: KOTH wins, skirmish wins, envoy/boss participation and placed wealth feed one points total. */
+    public function addPoints(string $factionId,int $amount,string $reason="") : void{
+        if($factionId===""||$amount===0){return;}
+        $this->state["points"][$factionId]=max(0,(int)($this->state["points"][$factionId]??0)+$amount);
+        $this->save();
+    }
+
+    public function getPoints(string $factionId) : int{
+        return max(0,(int)($this->state["points"][$factionId]??0));
+    }
+
+    /** Raid breach: the raiding faction steals 10-25% of the victim's points, at most once per victim per 8 hours. */
+    public function stealPoints(string $victimId,string $thiefId) : int{
+        if($victimId===""||$thiefId===""||$victimId===$thiefId){return 0;}
+        $now=time();
+        if($now-(int)($this->state["last_breach"][$victimId]??0)<28800){return 0;}
+        $victimPoints=$this->getPoints($victimId);
+        if($victimPoints<100){return 0;}
+        $stolen=(int)round($victimPoints*random_int(10,25)/100);
+        $this->state["points"][$victimId]=max(0,$victimPoints-$stolen);
+        $this->state["points"][$thiefId]=($this->state["points"][$thiefId]??0)+$stolen;
+        $this->state["last_breach"][$victimId]=$now;
+        $this->save();
+        return $stolen;
+    }
+
+    /**
+     * F Top payout mode from config factions.ftop.mode: "daily+weekly"
+     * (default), "daily" or "weekly". Unknown values fall back to daily+weekly.
+     */
+    public function ftopMode() : string{
+        $mode = strtolower(trim((string)$this->plugin->getConfig()->getNested("factions.ftop.mode", "daily+weekly")));
+        return in_array($mode, ["daily", "weekly", "daily+weekly"], true) ? $mode : "daily+weekly";
+    }
+
+    /** Weekly rewards, config-overridable (factions.ftop.weekly_rewards, [1st, 2nd, 3rd]). */
+    public function weeklyRewards() : array{
+        $configured = $this->plugin->getConfig()->getNested("factions.ftop.weekly_rewards", self::WEEKLY_REWARDS);
+        if(!is_array($configured) || count($configured) !== 3){ return self::WEEKLY_REWARDS; }
+        $rewards = array_map(static fn($v) : int => max(0, (int)$v), array_values($configured));
+        return $rewards;
+    }
+
+    /** Factions ranked by points, highest first (shared by daily/weekly payouts and /f top). */
+    private function topRows() : array{
+        $rows = [];
+        $ids = array_unique(array_merge(array_keys($this->state["points"] ?? []), array_keys($this->state["wealth"])));
+        foreach($ids as $id){
+            $factionId = (string)$id;
+            if($this->plugin->getDatabase()->getFactionById($factionId) === null && !str_starts_with($factionId, "ai:")){ continue; }
+            $rows[] = ["id" => $factionId, "points" => $this->getPoints($factionId)];
+        }
+        usort($rows, static fn(array $a, array $b) : int => $b["points"] <=> $a["points"]);
+        return $rows;
     }
 
     public function payTopRewards() : void{
         if(($this->state["eotw"]["frozen_top"] ?? false) || $this->plugin->getHistory()->getSeason()["state"] !== "ACTIVE"){
             return;
         }
+        if($this->ftopMode() === "weekly"){ return; }
         $now = time();
-        if($now - (int)($this->state["last_ftop_payout"] ?? 0) < 86400){
+        if($now - (int)($this->state["last_ftop_payout"] ?? 0) < self::DAILY_INTERVAL_SECONDS){
             return;
         }
-        $rows = [];
-        foreach($this->state["wealth"] as $id => $wealth){
-            $factionId = (string)$id;
-            if($this->plugin->getDatabase()->getFactionById($factionId) === null){ continue; }
-            $rows[] = ["id" => $factionId, "wealth" => max(0, (int)$wealth)];
-        }
-        usort($rows, static fn(array $a, array $b): int => $b["wealth"] <=> $a["wealth"]);
+        $rows = $this->topRows();
         if($rows === []){ return; }
-        $rewards = [10000, 5000, 2500];
         foreach(array_slice($rows, 0, 3) as $index => $row){
-            $reward = $rewards[$index];
+            $reward = self::DAILY_REWARDS[$index];
             if(!$this->plugin->getEconomy()->creditFactionBank($row["id"], $reward, "Daily Faction Top #" . ($index + 1))){
                 $this->plugin->getLogger()->warning("Faction Top payout paused because a faction bank credit failed.");
                 return;
@@ -310,22 +706,80 @@ final class FactionTerritoryService implements Listener{
         }
         $this->state["last_ftop_payout"] = $now;
         $this->save();
-        $this->plugin->getServer()->broadcastMessage("Â§6Â§lFACTION TOP REWARDS Â§rÂ§eDaily payouts have been deposited: Â§61st $10,000 Â§8| Â§e2nd $5,000 Â§8| Â§63rd $2,500Â§e.");
+        $this->plugin->getServer()->broadcastMessage("§6§lFACTION TOP REWARDS §r§eDaily payouts have been deposited: §61st $10,000 §8| §e2nd $5,000 §8| §63rd $2,500§e.");
         $this->plugin->getHistory()->record("faction_top_payout", "system", "", "", "Daily Faction Top rewards distributed to the top three factions", 5);
+    }
+
+    /**
+     * Wiki weekly F Top payout: positions #1-#3, once every 7 days.
+     * Amounts are a PLUGIN DEFAULT (see WEEKLY_REWARDS) — the wiki says the
+     * real weekly amounts are announced in the CosmicPE Discord.
+     */
+    public function payWeeklyTopRewards() : void{
+        if(($this->state["eotw"]["frozen_top"] ?? false) || $this->plugin->getHistory()->getSeason()["state"] !== "ACTIVE"){
+            return;
+        }
+        if($this->ftopMode() === "daily"){ return; }
+        $now = time();
+        if((int)($this->state["last_ftop_weekly_payout"] ?? 0) === 0){
+            // First run: start the weekly clock, do not pay out immediately.
+            $this->state["last_ftop_weekly_payout"] = $now;
+            $this->save();
+            return;
+        }
+        if($now - (int)($this->state["last_ftop_weekly_payout"] ?? 0) < self::WEEKLY_INTERVAL_SECONDS){
+            return;
+        }
+        $rows = $this->topRows();
+        if($rows === []){ return; }
+        $rewards = $this->weeklyRewards();
+        foreach(array_slice($rows, 0, 3) as $index => $row){
+            $reward = $rewards[$index];
+            if(!$this->plugin->getEconomy()->creditFactionBank($row["id"], $reward, "Weekly Faction Top #" . ($index + 1))){
+                $this->plugin->getLogger()->warning("Weekly Faction Top payout paused because a faction bank credit failed.");
+                return;
+            }
+        }
+        $this->state["last_ftop_weekly_payout"] = $now;
+        $this->save();
+        $this->plugin->getServer()->broadcastMessage("§6§lFACTION TOP REWARDS §r§eWeekly payouts have been deposited: §61st $" . number_format($rewards[0]) . " §8| §e2nd $" . number_format($rewards[1]) . " §8| §63rd $" . number_format($rewards[2]) . "§e.");
+        $this->plugin->getHistory()->record("faction_top_weekly_payout", "system", "", "", "Weekly Faction Top rewards distributed to the top three factions", 5);
+    }
+
+    /**
+     * Wiki end-of-map F Top bonus: a larger reward for #1-#3 at the end of
+     * the map. The amounts are announced in the CosmicPE Discord and are NOT
+     * published on the wiki, so this never pays automatically — it reports
+     * the pending status so an operator can pay the Discord-announced
+     * amounts by hand. Returns status info for /f top.
+     */
+    public function endOfMapBonusInfo() : array{
+        return [
+            "status" => "pending",
+            "amounts" => null,
+            "note" => "End-of-map bonus amounts are announced in the CosmicPE Discord, not on the wiki — no amount is known, so nothing is paid automatically.",
+        ];
     }
 
     public function showTop(Player $player) : void{
         $rows = [];
-        foreach($this->state["wealth"] as $id => $wealth){
-            $rows[] = ["id" => (string)$id, "wealth" => (int)$wealth, "claims" => $this->countClaims((string)$id)];
+        $ids=array_unique(array_merge(array_keys($this->state["points"]??[]),array_keys($this->state["wealth"])));
+        foreach($ids as $id){
+            $rows[] = ["id" => (string)$id, "points" => $this->getPoints((string)$id), "wealth" => (int)($this->state["wealth"][$id]??0), "claims" => $this->countClaims((string)$id)];
         }
-        usort($rows, static fn(array $a, array $b) : int => $b["wealth"] <=> $a["wealth"]);
-        $player->sendMessage("§6§lFACTION TOP §7— §fPlaced block value");
+        usort($rows, static fn(array $a, array $b) : int => $b["points"] <=> $a["points"]);
+        $player->sendMessage("§6§lFACTION TOP §7— §fPoints (KOTH, skirmishes, raids, placed wealth)");
         foreach(array_slice($rows, 0, 10) as $i => $row){
             $faction = $this->plugin->getDatabase()->getFactionById($row["id"]);
-            $name = is_array($faction) ? (string)$faction["name"] : "Faction";
-            $player->sendMessage("§e".($i+1).". §f".$name." §7— §6".$row["wealth"]." §7value, ".$row["claims"]." claims");
+            $name = is_array($faction) ? (string)$faction["name"] : (str_starts_with($row["id"],"ai:")?substr($row["id"],3):"Faction");
+            $player->sendMessage("§e".($i+1).". §f".$name." §7— §6".$row["points"]." pts §7(".$row["wealth"]." wealth, ".$row["claims"]." claims)");
         }
-        if($rows === []){ $player->sendMessage("§7No placed wealth has been recorded yet."); }
+        if($rows === []){ $player->sendMessage("§7No faction points have been recorded yet."); }
+        // Wiki: #1-#3 get weekly rewards + a larger end-of-map reward.
+        $weekly = $this->weeklyRewards();
+        $nextWeekly = (int)($this->state["last_ftop_weekly_payout"] ?? 0) + self::WEEKLY_INTERVAL_SECONDS;
+        $player->sendMessage("§7Daily: §f1st $" . number_format(self::DAILY_REWARDS[0]) . " §8| §72nd $" . number_format(self::DAILY_REWARDS[1]) . " §8| §73rd $" . number_format(self::DAILY_REWARDS[2]));
+        $player->sendMessage("§7Weekly: §f1st $" . number_format($weekly[0]) . " §8| §72nd $" . number_format($weekly[1]) . " §8| §73rd $" . number_format($weekly[2]) . " §7(next: " . date("Y-m-d H:i", $nextWeekly) . ")");
+        $player->sendMessage("§7End-of-map bonus: §famounts announced in the CosmicPE Discord §7— not paid automatically.");
     }
 }

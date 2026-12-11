@@ -19,10 +19,14 @@ final class BotPathfinder{
      * @param array{0:int,1:int,2:int} $goal
      * @return list<array{0:int,1:int,2:int}>
      */
-    public static function findPath(array $walkable, array $start, array $goal, int $maxExpanded = 160) : array{
+    public static function findPath(array $walkable, array $start, array $goal, int $maxExpanded = 600) : array{
         $startKey = self::key($start[0], $start[1], $start[2]);
         if(!isset($walkable[$startKey])){
             $walkable[$startKey] = true;
+        }
+        $goalKey = self::key($goal[0], $goal[1], $goal[2]);
+        if(!isset($walkable[$goalKey])){
+            $walkable[$goalKey] = true;
         }
 
         $open = new SplPriorityQueue();
@@ -104,7 +108,7 @@ final class BotPathfinder{
      * Builds a small local navigation grid and returns a path toward the target.
      * Searches only loaded nearby terrain; no chunk generation is triggered.
      */
-    public static function findWorldPath(World $world, Vector3 $from, Vector3 $to, int $radius = 8, int $maxExpanded = 160) : array{
+    public static function findWorldPath(World $world, Vector3 $from, Vector3 $to, int $radius = 8, int $maxExpanded = 600) : array{
         $sx = (int) floor($from->x);
         $sy = (int) floor($from->y);
         $sz = (int) floor($from->z);
@@ -130,7 +134,10 @@ final class BotPathfinder{
     }
 
     private static function heuristic(array $node, array $goal) : float{
-        return sqrt(($node[0] - $goal[0]) ** 2 + ($node[2] - $goal[2]) ** 2) + (abs($node[1] - $goal[1]) * 1.2);
+        // Admissible: matches the step cost used in findPath (1.0 horizontal,
+        // 0.35 per Y level). The old 1.2 Y factor overestimated ~3.4x and made
+        // A* prefer long flat detours over a single step up.
+        return sqrt(($node[0] - $goal[0]) ** 2 + ($node[2] - $goal[2]) ** 2) + (abs($node[1] - $goal[1]) * 0.35);
     }
 
     private static function key(int $x, int $y, int $z) : string{

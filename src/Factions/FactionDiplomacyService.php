@@ -4,17 +4,22 @@ declare(strict_types=1);
 namespace Network\Core\Factions;
 
 use Network\Core\Main;
+use pocketmine\entity\effect\EffectInstance;
+use pocketmine\entity\effect\VanillaEffects;
 use pocketmine\entity\Location;
 use pocketmine\event\entity\EntityDamageByEntityEvent;
 use pocketmine\entity\projectile\Projectile;
 use pocketmine\event\Listener;
 use pocketmine\player\Player;
+use pocketmine\utils\Uuid;
 use pocketmine\world\Position;
 use RuntimeException;
 
 final class FactionDiplomacyService implements Listener{
-    private array $state = ["version" => 1, "relations" => [], "requests" => [], "homes" => []];
+    private array $state = ["version" => 1, "relations" => [], "requests" => [], "homes" => [], "focus" => []];
     private string $path;
+    /** UUIDs currently carrying the focus highlight (in-memory only). */
+    private array $highlighted = [];
 
     public function __construct(private Main $plugin){
         $this->path = $plugin->getDataFolder() . "faction_diplomacy.json";
@@ -25,10 +30,12 @@ final class FactionDiplomacyService implements Listener{
         if(!is_file($this->path)){ $this->save(); return; }
         $data = json_decode((string)file_get_contents($this->path), true);
         if(!is_array($data) || ($data["version"] ?? null) !== 1){
-            throw new RuntimeException("Faction diplomacy save is invalid; refusing to overwrite it.");
+            @copy($this->path, $this->path . ".corrupt-" . time() . ".bak");
+            $this->plugin->getLogger()->warning("Faction diplomacy save was invalid; starting from a clean state. A backup was retained.");
+            $this->save(); return;
         }
-        foreach(["relations", "requests", "homes"] as $key){
-            if(!is_array($data[$key] ?? null)){ throw new RuntimeException("Faction diplomacy field " . $key . " is invalid."); }
+        foreach(["relations", "requests", "homes", "focus"] as $key){
+            if(!is_array($data[$key] ?? null)){ $data[$key] = []; }
         }
         $this->state = array_replace($this->state, $data);
     }
@@ -80,7 +87,8 @@ final class FactionDiplomacyService implements Listener{
             $player->sendMessage("§cYour factions are enemies. Request a truce first.");
             return false;
         }
-        $this->state["requests"][(string)$target["faction_id"]] = [
+        $this->pruneRequests();
+        $this->state["requests"][$key] = [
             "from" => (string)$source["faction_id"],
             "to" => (string)$target["faction_id"],
             "type" => $type,
@@ -102,17 +110,60 @@ final class FactionDiplomacyService implements Listener{
         $source = $this->plugin->getDatabase()->getFactionByName($sourceName);
         if($target === null || !$this->canManage($player, $target) || $source === null){ return false; }
         $targetId = (string)$target["faction_id"];
-        $request = $this->state["requests"][$targetId] ?? null;
-        if(!is_array($request) || ($request["from"] ?? "") !== $source["faction_id"] || time() - (int)($request["created"] ?? 0) > 86400){
+        $key = $this->key((string)$source["faction_id"], $targetId);
+        $request = $this->state["requests"][$key] ?? null;
+        if(!is_array($request) || ($request["from"] ?? "") !== $source["faction_id"] || time() - (int)($request["created"] ?? 0) > 604800){
             $player->sendMessage("§cNo valid pending diplomacy request from that faction.");
             return false;
         }
-        $key = $this->key((string)$source["faction_id"], $targetId);
         $this->state["relations"][$key] = ["type" => (string)$request["type"], "since" => time()];
-        unset($this->state["requests"][$targetId]);
+        unset($this->state["requests"][$key]);
         $this->save();
         $this->plugin->getServer()->broadcastMessage("§6DIPLOMACY §8» §f" . $source["name"] . " §7and §f" . $target["name"] . " §7are now §a" . strtoupper((string)$request["type"]) . "§7.");
         return true;
+    }
+
+    /** Target declines a pending request from a named faction. */
+    public function decline(Player $player, string $sourceName) : bool{
+        $target = $this->faction($player);
+        $source = $this->plugin->getDatabase()->getFactionByName($sourceName);
+        if($target === null || !$this->canManage($player, $target) || $source === null){ return false; }
+        $key = $this->key((string)$source["faction_id"], (string)$target["faction_id"]);
+        $request = $this->state["requests"][$key] ?? null;
+        if(!is_array($request) || ($request["from"] ?? "") !== $source["faction_id"]){
+            $player->sendMessage("§cNo pending diplomacy request from that faction.");
+            return false;
+        }
+        unset($this->state["requests"][$key]);
+        $this->save();
+        $player->sendMessage("§eDeclined the " . $request["type"] . " request from §f" . $source["name"] . "§e.");
+        return true;
+    }
+
+    /** Sender withdraws their own pending request. */
+    public function cancel(Player $player, string $targetName) : bool{
+        $source = $this->faction($player);
+        $target = $this->plugin->getDatabase()->getFactionByName($targetName);
+        if($source === null || !$this->canManage($player, $source) || $target === null){ return false; }
+        $key = $this->key((string)$source["faction_id"], (string)$target["faction_id"]);
+        $request = $this->state["requests"][$key] ?? null;
+        if(!is_array($request) || ($request["from"] ?? "") !== $source["faction_id"]){
+            $player->sendMessage("§cNo pending diplomacy request to that faction.");
+            return false;
+        }
+        unset($this->state["requests"][$key]);
+        $this->save();
+        $player->sendMessage("§eWithdrew the " . $request["type"] . " request to §f" . $target["name"] . "§e.");
+        return true;
+    }
+
+    /** Requests older than 7 days expire instead of sitting stale forever. */
+    private function pruneRequests() : void{
+        $changed = false;
+        foreach($this->state["requests"] as $k => $request){
+            if(!is_array($request) || time() - (int)($request["created"] ?? 0) > 604800){ unset($this->state["requests"][$k]); $changed = true; }
+        }
+        if($changed){ $this->save(); }
     }
 
     public function setEnemy(Player $player, string $targetName) : bool{
@@ -138,10 +189,11 @@ final class FactionDiplomacyService implements Listener{
             }
         }
         if($shown === 0){ $player->sendMessage("§7No active alliances, truces or wars."); }
-        $request = $this->state["requests"][$id] ?? null;
-        if(is_array($request)){
+        $this->pruneRequests();
+        foreach($this->state["requests"] as $request){
+            if(!is_array($request) || ($request["to"] ?? "") !== $id){ continue; }
             $from = $this->plugin->getDatabase()->getFactionById((string)$request["from"]);
-            if($from !== null){ $player->sendMessage("§ePending " . $request["type"] . " request from " . $from["name"] . "."); }
+            if($from !== null){ $player->sendMessage("§ePending " . $request["type"] . " request from " . $from["name"] . ". Accept: /f diplomacy accept " . $from["name"] . " | Decline: /f diplomacy decline " . $from["name"]); }
         }
     }
 
@@ -169,8 +221,214 @@ final class FactionDiplomacyService implements Listener{
         $player->sendMessage("§aTeleported to your faction home.");
     }
 
+    /**
+     * /f focus — the faction's current focus target. Any faction member can
+     * set it (it is a combat callout, not diplomacy, so no leader gate);
+     * the Target Tracking bow enchant also sets it automatically when it
+     * procs. The target is a player or a whole faction (target_type
+     * "player"|"faction"); re-focusing replaces the previous target (wiki
+     * changelog 2024-11-14: "/f focus now unfocuses previous target").
+     * The focused target is highlighted for the faction: FactionFocusTask
+     * re-applies GLOWING every 5s (visible through walls — the wiki's
+     * pink floating arrow + "** FOCUSING **" text has no vanilla Bedrock
+     * equivalent; glowing is the closest real in-game highlight).
+     * @return array{target_type: string, target_name: string, target_uuid: string, target_faction: string, set_by: string, set_at: int}|null
+     */
+    public function getFocus(string $factionId) : ?array{
+        $entry = $this->state["focus"][$factionId] ?? null;
+        return is_array($entry) ? self::normalizeFocusEntry($entry) : null;
+    }
+
+    /** One focus entry. Pure, so the target-type rules are unit-testable. @return array{target_type: string, target_name: string, target_uuid: string, target_faction: string, set_by: string, set_at: int} */
+    public static function focusEntry(string $targetType, string $targetName, string $targetUuid, string $targetFaction, string $setBy, int $setAt) : array{
+        return ["target_type" => $targetType === "faction" ? "faction" : "player", "target_name" => $targetName, "target_uuid" => $targetUuid, "target_faction" => $targetFaction, "set_by" => $setBy, "set_at" => $setAt];
+    }
+
+    /** Old saves store player-only entries without target_type; read them as player targets. */
+    public static function normalizeFocusEntry(array $entry) : array{
+        $type = (string)($entry["target_type"] ?? "player");
+        return self::focusEntry($type, (string)($entry["target_name"] ?? ""), (string)($entry["target_uuid"] ?? ""), (string)($entry["target_faction"] ?? ""), (string)($entry["set_by"] ?? ""), (int)($entry["set_at"] ?? 0));
+    }
+
+    /** Does this focus entry target the player with $uuid? */
+    public static function entryTargetsPlayer(array $entry, string $uuid) : bool{
+        $entry = self::normalizeFocusEntry($entry);
+        return $entry["target_type"] === "player" && $entry["target_uuid"] !== "" && $entry["target_uuid"] === $uuid;
+    }
+
+    /** Does this focus entry target the faction with $factionId? */
+    public static function entryTargetsFaction(array $entry, string $factionId) : bool{
+        $entry = self::normalizeFocusEntry($entry);
+        return $entry["target_type"] === "faction" && $entry["target_faction"] !== "" && $entry["target_faction"] === $factionId;
+    }
+
+    /** All player UUIDs a focus entry highlights (target player, or online members of a target faction — resolved by the caller). */
+    public static function entryTargetUuids(array $entry) : array{
+        $entry = self::normalizeFocusEntry($entry);
+        if($entry["target_type"] === "player"){
+            return $entry["target_uuid"] !== "" ? [$entry["target_uuid"]] : [];
+        }
+        return [];
+    }
+
+    public function setFocus(Player $setter, Player $target) : bool{
+        $faction = $this->faction($setter);
+        if($faction === null){
+            $setter->sendMessage("§cYou are not in a faction.");
+            return false;
+        }
+        if($target === $setter){
+            $setter->sendMessage("§cYou cannot focus yourself.");
+            return false;
+        }
+        $factionId = (string)$faction["faction_id"];
+        $previous = $this->getFocus($factionId);
+        $this->state["focus"][$factionId] = self::focusEntry("player", $target->getName(), $target->getUniqueId()->toString(), "", $setter->getName(), time());
+        $this->save();
+        if($previous !== null){ $this->clearHighlightFor($previous); }
+        $this->notifyFaction($factionId, "§d§lFOCUS §r§f" . $target->getName() . " §7is now your faction's focus target — set by §f" . $setter->getName() . "§7. The target glows through walls.");
+        return true;
+    }
+
+    /** Focus a whole enemy faction by id/name (every online member is highlighted). Returns false when the setter is not in a faction. */
+    public function setFocusFaction(Player $setter, string $factionId, string $factionName) : bool{
+        $faction = $this->faction($setter);
+        if($faction === null){
+            $setter->sendMessage("§cYou are not in a faction.");
+            return false;
+        }
+        if((string)$faction["faction_id"] === $factionId){
+            $setter->sendMessage("§cYou cannot focus your own faction.");
+            return false;
+        }
+        $ownId = (string)$faction["faction_id"];
+        $previous = $this->getFocus($ownId);
+        $this->state["focus"][$ownId] = self::focusEntry("faction", $factionName, "", $factionId, $setter->getName(), time());
+        $this->save();
+        if($previous !== null){ $this->clearHighlightFor($previous); }
+        $this->notifyFaction($ownId, "§d§lFOCUS §r§f" . $factionName . " §7is now your faction's focus target — set by §f" . $setter->getName() . "§7. Its online members glow through walls.");
+        return true;
+    }
+
+    /** Message every online member of a faction. */
+    private function notifyFaction(string $factionId, string $message) : void{
+        foreach($this->plugin->getServer()->getOnlinePlayers() as $member){
+            $memberFaction = $this->plugin->getDatabase()->getFactionForPlayer($member->getUniqueId()->toString());
+            if(($memberFaction["faction_id"] ?? null) === $factionId){
+                $member->sendMessage($message);
+            }
+        }
+    }
+
+    /**
+     * Re-apply the focus highlight (GLOWING, visible through walls) to
+     * every focused target and clear it from players who are no longer
+     * focused. Called every 5s by FactionFocusTask; the effect lasts
+     * 10s so a missed tick never leaves a stale glow for long.
+     */
+    public function applyFocusHighlight() : void{
+        $wanted = [];
+        foreach($this->state["focus"] as $factionId => $entry){
+            if(!is_array($entry)){ continue; }
+            $entry = self::normalizeFocusEntry($entry);
+            if($entry["target_type"] === "player"){
+                $uuid = $entry["target_uuid"];
+                if($uuid === ""){ continue; }
+                $target = $this->playerByUuid($uuid);
+                if($target !== null && $target->isAlive()){
+                    $target->getEffects()->add(new EffectInstance(VanillaEffects::GLOWING(), 200, 0, false));
+                    $wanted[$uuid] = true;
+                }
+            }else{
+                $targetFactionId = $entry["target_faction"];
+                if($targetFactionId === ""){ continue; }
+                foreach($this->plugin->getServer()->getOnlinePlayers() as $member){
+                    $memberFaction = $this->plugin->getDatabase()->getFactionForPlayer($member->getUniqueId()->toString());
+                    if(($memberFaction["faction_id"] ?? null) === $targetFactionId && $member->isAlive()){
+                        $member->getEffects()->add(new EffectInstance(VanillaEffects::GLOWING(), 200, 0, false));
+                        $wanted[$member->getUniqueId()->toString()] = true;
+                    }
+                }
+            }
+        }
+        foreach(array_keys($this->highlighted) as $uuid){
+            if(!isset($wanted[(string)$uuid])){ $this->clearHighlightUuid((string)$uuid); }
+        }
+        $this->highlighted = $wanted;
+    }
+
+    private function playerByUuid(string $uuid) : ?Player{
+        try{
+            $player = $this->plugin->getServer()->getPlayerByUUID(Uuid::fromString($uuid));
+        }catch(\Throwable){
+            return null;
+        }
+        return $player instanceof Player ? $player : null;
+    }
+
+    private function clearHighlightUuid(string $uuid) : void{
+        $player = $this->playerByUuid($uuid);
+        if($player !== null){ $player->getEffects()->remove(VanillaEffects::GLOWING()); }
+        unset($this->highlighted[$uuid]);
+    }
+
+    /** Remove the highlight from a focus entry's target(s) immediately (on re-focus / clear). */
+    private function clearHighlightFor(array $entry) : void{
+        $entry = self::normalizeFocusEntry($entry);
+        if($entry["target_type"] === "player"){
+            if($entry["target_uuid"] !== ""){ $this->clearHighlightUuid($entry["target_uuid"]); }
+            return;
+        }
+        $targetFactionId = $entry["target_faction"];
+        if($targetFactionId === ""){ return; }
+        foreach($this->plugin->getDatabase()->getFactionMembers($targetFactionId) as $member){
+            $uuid = (string)($member["uuid"] ?? "");
+            if($uuid !== "" && isset($this->highlighted[$uuid])){ $this->clearHighlightUuid($uuid); }
+        }
+    }
+
+    /** Clear the faction's focus. Returns false when there was none. */
+    public function clearFocus(Player $player) : bool{
+        $faction = $this->faction($player);
+        if($faction === null){
+            $player->sendMessage("§cYou are not in a faction.");
+            return false;
+        }
+        $factionId = (string)$faction["faction_id"];
+        $entry = $this->getFocus($factionId);
+        if($entry === null){
+            $player->sendMessage("§7Your faction has no focus target set.");
+            return false;
+        }
+        unset($this->state["focus"][$factionId]);
+        $this->save();
+        $this->clearHighlightFor($entry);
+        $this->notifyFaction($factionId, "§eFaction focus cleared by §f" . $player->getName() . "§e.");
+        return true;
+    }
+
+    /** Announce the faction's focus target to the player who asked. */
+    public function showFocus(Player $player) : void{
+        $faction = $this->faction($player);
+        if($faction === null){
+            $player->sendMessage("§cYou are not in a faction.");
+            return;
+        }
+        $focus = $this->getFocus((string)$faction["faction_id"]);
+        if($focus === null){
+            $player->sendMessage("§7Your faction has no focus target. Set one with §f/f focus <player|faction>§7.");
+            return;
+        }
+        $label = $focus["target_type"] === "faction" ? "faction §f" . $focus["target_name"] : "§f" . $focus["target_name"];
+        $player->sendMessage("§6§lFACTION FOCUS §r" . $label . " §7— set by §f" . $focus["set_by"] . " §7" . date("d/m H:i", (int)$focus["set_at"]) . " §7(the target glows through walls)");
+    }
+
     public function purgeFaction(string $factionId) : void{
-        unset($this->state["homes"][$factionId], $this->state["requests"][$factionId]);
+        unset($this->state["homes"][$factionId]);
+        unset($this->state["focus"][$factionId]);
+        foreach($this->state["requests"] as $k => $request){
+            if(str_contains((string)$k, $factionId)){ unset($this->state["requests"][$k]); }
+        }
         foreach($this->state["relations"] as $key => $relation){
             $pair = explode("|", (string)$key, 2);
             if(in_array($factionId, $pair, true)){ unset($this->state["relations"][$key]); }

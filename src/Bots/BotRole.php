@@ -9,4 +9,5 @@ enum BotRole : string{
     case DEFENDER = "defender";
     case SUPPORT = "support";
     case TANK = "tank";
+    case ARCHER = "archer";
 }

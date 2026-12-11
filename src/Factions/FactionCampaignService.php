@@ -8,7 +8,11 @@ use Network\Core\Main;
 use Network\Core\Gear\GearService;
 use Network\Core\Gear\CosmicLoadoutService;
 use Network\Core\Practice\PlayerStateSnapshot;
+use pocketmine\block\Block;
 use pocketmine\block\tile\Chest;
+use pocketmine\block\tile\Sign;
+use pocketmine\block\utils\DyeColor;
+use pocketmine\block\utils\SignText;
 use pocketmine\block\VanillaBlocks;
 use pocketmine\entity\Human;
 use pocketmine\entity\animation\ArmSwingAnimation;
@@ -20,6 +24,9 @@ use pocketmine\event\entity\EntityDamageByEntityEvent;
 use pocketmine\event\entity\EntityDamageEvent;
 use pocketmine\event\entity\EntityPreExplodeEvent;
 use pocketmine\event\inventory\InventoryOpenEvent;
+use pocketmine\item\Item;
+use pocketmine\item\enchantment\EnchantmentInstance;
+use pocketmine\item\enchantment\VanillaEnchantments;
 use pocketmine\item\VanillaItems;
 use pocketmine\item\PotionType;
 use pocketmine\math\Vector3;
@@ -48,8 +55,26 @@ final class FactionCampaignService extends Task{
     /** @var array<string, array<string, array<string, mixed>>> */
     private array $aiAgents=[];
     private array $activeKoth=[];
+    /** Faction id => tick of its last gear investment (throttled, see below). */
+    private array $lastGearInvestment=[];
+    /** Per-faction last AI chat tick (1200 ticks = 60 s throttle). */
+    private array $lastAiChatTick=[];
+    /** Active event assignments: faction id => ["event"=>..., "until"=>tick, ...]. */
+    private array $aiEventAssignments=[];
+    /** AI raid parties hunting player factions (see stageAiRaidOnPlayerFaction). */
+    private array $aiRaidParties=[];
+    /** NPC entity id => last seen health, for noticing when a player hits them. */
+    private array $agentLastHealth=[];
+    private array $sentryLastHealth=[];
+    /** Faction name => [uuid, until-tick] of the player its captain is avenging. */
+    private array $sentryAttacker=[];
+    private array $sentryGrudgeTick=[];
+    /** Faction id => tick until which its agents converge on an attacked teammate. */
+    private array $aiSupportCall=[];
+    private ?array $activeBoss=null;
+    private int $nextBossTick=36000;
     private array $envoyChests=[];
-    private int $nextEnvoyTick=72000;
+    private int $nextEnvoyTick=36000;
     private int $nextKothTick=24000;
     private int $lastForcedEnvoyTick=-1200;
     private int $tick=0;
@@ -59,6 +84,29 @@ final class FactionCampaignService extends Task{
     private int $floorY=4;
     private string $dataPath;
     private const NAMES=["VoidLegion","SolarOrder","NebulaKings","Eclipse","Starfall","IronComets","NightRaid","AstralWolves","NovaGuard","DarkMatter","SkyReapers","Obsidian","RiftWalkers","CosmicForge","Frostborn","CrimsonOrbit","PhantomCore","Celestial","RogueGalaxy","TitanForge"];
+    /** KOTH capture target: +1 progress per tick, so 6000 ticks = 300 s = the 5-minute hold in the broadcast. */
+    private const KOTH_CAPTURE_TICKS=6000;
+    /**
+     * Warzone boss rotation. HP keeps this server's existing scale (Plague 300 / Yijki 400).
+     * Faction points are the wiki base points x5 (Brood 93, King 100, Undead 121, Plague 102, Yijki 129).
+     * The warzone boss is picked with equal odds; the wiki LMS chances do NOT apply here
+     * (LmsService::spawnLmsBoss() uses those chances for the LMS arena boss instead).
+     * The Timeless Dragon is an End boss and is not spawned: this server has no End world.
+     */
+    private const BOSSES=[
+        "Brood Mother"=>["hp"=>300.0,"voucher"=>"ultimate","points"=>465,"extra_diamonds"=>0],
+        "King Slime"=>["hp"=>300.0,"voucher"=>"ultimate","points"=>500,"extra_diamonds"=>0],
+        "Undead Assassin"=>["hp"=>400.0,"voucher"=>"legendary","points"=>605,"extra_diamonds"=>0],
+        "Plague Bloater"=>["hp"=>300.0,"voucher"=>"legendary","points"=>510,"extra_diamonds"=>0],
+        "Yijki World Destroyer"=>["hp"=>400.0,"voucher"=>"legendary","points"=>645,"extra_diamonds"=>16],
+    ];
+    /**
+     * Envoy tier weights (out of 139.55). Godly has no wiki % — weight 2 is a plugin default.
+     * Heroic 6.55 is the wiki figure.
+     */
+    private const ENVOY_TIER_WEIGHTS=["simple"=>50.0,"unique"=>31.0,"elite"=>25.0,"ultimate"=>18.0,"legendary"=>7.0,"heroic"=>6.55,"godly"=>2.0];
+    /** Tiers whose envoy chests are guarded by an Undead Guardian NPC. */
+    private const ENVOY_GUARDED_TIERS=["elite","ultimate","legendary","heroic","godly"];
     private const SIZES=[30,28,26,24,22,20,18,16,15,14,13,12,11,10,9,8,7,6,5,4];
     private const AGENTS=["Astra","Ravager","Nyx","Orion","Vex","Kairo","Blitz","Rogue","Onyx","Echo","Drift","Zephyr","Jinx","Titan","Nova","Cipher","Frost","Rift","Havoc","Sable","Comet","Reign","Ghost","Pyro","Vortex","Hex","Storm","Lunar","Dusk","Aether","Mako","Zero","Karma","Flare","Rune","Atlas","Cinder","Shade","Pulse","Quake","Spectre","Venom","Raze","Glitch","Archer","Stryker","Wraith","Ember","Volt","Cobalt"];
     public function __construct(private Main $plugin){
@@ -69,6 +117,8 @@ final class FactionCampaignService extends Task{
         if(is_file($this->dataPath)){
             $data=json_decode((string)file_get_contents($this->dataPath),true);
             if(is_array($data)&&isset($data["factions"])&&is_array($data["factions"])&&($data["version"]??0)===2&&count($data["factions"])===20){$this->factions=$data["factions"]; $this->ensureAiProgressionFields(); return;}
+            @copy($this->dataPath, $this->dataPath . ".corrupt-" . time() . ".bak");
+            $this->plugin->getLogger()->warning("AI faction roster save was invalid; regenerating the roster. A backup was retained.");
         }
         $this->generateRoster(); $this->ensureAiProgressionFields(); $this->save();
     }
@@ -117,8 +167,12 @@ final class FactionCampaignService extends Task{
         $changed=false;
         $costs=[1=>[120,8],2=>[320,16],3=>[680,28],4=>[1200,45]];
         foreach($this->factions as &$faction){
+            $factionId=(string)$faction["id"];
+            // Faction level makes members learn faster (director skill bonus).
+            $skillBonus=$this->plugin->getAiFactionDirector()->getSkillBonus($factionId);
+            $tierChanged=false;
             foreach($faction["members"] as &$member){
-                $skill=(float)($member["skill"]??0.5);
+                $skill=min(0.95,(float)($member["skill"]??0.5)+$skillBonus);
                 $member["gear_xp"]+=(int)round(12.0+$skill*10.0);
                 $member["materials"]+=(int)max(1,round(1.0+$skill*2.0));
                 $tier=(int)$member["gear_tier"];
@@ -131,23 +185,85 @@ final class FactionCampaignService extends Task{
                         $member["gear_tier"]=$next;
                         ++$member["crafted_items"];
                         if($next>=2){++$member["books_crafted"];}
-                        $changed=true;
+                        $changed=true;$tierChanged=true;
                         if(($member["role"]??"")==="leader"){
                             foreach($this->sentries as &$sentry){
                                 if(($sentry["faction"]??"")===$faction["name"] && !$sentry["npc"]->isClosed()){
-                                    $this->equipCaptainProgression($sentry["npc"],$member);
+                                    $this->equipCaptainProgression($sentry["npc"],$member,$factionId);
                                 }
                             }
                             unset($sentry);
+                            if($next>=4){
+                                // A leader finishing a God Set is the visible
+                                // payoff of the whole grind: enchanted cosmic
+                                // gear, not a number in a JSON file.
+                                $this->plugin->getHistory()->record("ai_godset",$factionId,$factionId,$factionId,
+                                    $member["name"]." of ".$faction["name"]." completed a God Set — enchanted cosmic gear, Protection IV / Sharpness V",7);
+                                $this->plugin->getLogger()->info("AI God Set: ".$member["name"]." of ".$faction["name"]." completed a God Set (gear tier 4).");
+                            }
                         }
                         $this->plugin->getLogger()->info("AI crafting: ".$member["name"]." of ".$faction["name"]." crafted gear tier ".$next." for ".$member["archetype"].".");
                     }
                 }
             }
             unset($member);
+            if($tierChanged){
+                // Re-dress the visible crew in the faction's new best gear so
+                // progression shows in-game the same tick it happens.
+                $bestTier=0;
+                foreach($faction["members"] as $member){$bestTier=max($bestTier,(int)($member["gear_tier"]??0));}
+                $this->reequipVisibleAgents($factionId,$bestTier);
+            }
+            // Economy brain: what is this faction's vault and stockpile for?
+            // Grind more, invest in the next tier, or save/buy a God Set.
+            // Investing spends real persisted resources and buys every member
+            // bonus gear XP — the grind paying off visibly, faster.
+            $avgTier=0.0;$count=0;
+            foreach($faction["members"] as $member){$avgTier+=(float)($member["gear_tier"]??0);++$count;}
+            $avgTier=$count>0?$avgTier/$count:0.0;
+            $stockpile=$this->plugin->getAiFactionDirector()->getStockpile($factionId);
+            $decision=AiFactionBrain::nextGearInvestment((int)($faction["vault"]??0),(int)($stockpile["diamonds"]??0),$avgTier,count($faction["members"]));
+            if($decision==="invest_gear" || $decision==="buy_godset"){
+                // Throttled: at most one investment per faction per 6 minutes,
+                // or every faction would buy its way to God Sets in one hour
+                // and the tiers would mean nothing. Progression should be
+                // visible over days, not finished before lunch.
+                if($this->tick-(int)($this->lastGearInvestment[$factionId]??-100000)<7200){continue;}
+                $cost=AiFactionBrain::gearInvestmentCost($avgTier);
+                $vaultCost=$decision==="buy_godset"?AiFactionBrain::GOD_SET_VAULT_COST:AiFactionBrain::GEAR_INVEST_VAULT_COST;
+                if((int)($faction["vault"]??0)>=$vaultCost && $this->plugin->getAiFactionDirector()->spendResources($factionId,$cost)){
+                    $faction["vault"]-=$vaultCost;
+                    $this->lastGearInvestment[$factionId]=$this->tick;
+                    $bonus=$decision==="buy_godset"?100:40;
+                    foreach($faction["members"] as &$member){$member["gear_xp"]+=(int)$bonus;}
+                    unset($member);
+                    $changed=true;
+                    $this->plugin->getHistory()->record("ai_gear_investment",$factionId,$factionId,$factionId,
+                        $faction["name"].($decision==="buy_godset"?" invested in a God Set fund (vault -".$vaultCost.", stockpile spent)":" invested vault and stockpile into gear crafting (vault -".$vaultCost.")")."; members gained +".$bonus." gear XP",4);
+                }
+            }
         }
         unset($faction);
         if($changed || $this->tick%6000===0){$this->save();}
+    }
+
+    /** Re-dress a faction's visible scout/worker/builder in its best gear tier. */
+    private function reequipVisibleAgents(string $factionId,int $tier) : void{
+        $roles=$this->aiAgents[$factionId]??[];
+        $faction=null;
+        foreach($this->factions as $candidate){if((string)$candidate["id"]===$factionId){$faction=$candidate;break;}}
+        if($faction===null){return;}
+        $personality=AiFactionPersonality::forFaction($factionId);
+        foreach($roles as $role=>&$agent){
+            $npc=$agent["npc"]??null;
+            if(!$npc instanceof Human || $npc->isClosed() || !$npc->isAlive()){continue;}
+            $memberIndex=$role==="scout"?3:($role==="worker"?4:1);
+            $member=$faction["members"][$memberIndex]??$faction["members"][0];
+            $this->equipAgentGear($npc,$tier,(string)($member["archetype"]??"attack"),(string)$personality["gear_focus"]);
+            $stats=self::gearTierStats($tier,(string)$personality["gear_focus"]);
+            $npc->setNameTag("\xC2\xA7b".$member["name"]." \xC2\xA77[\xC2\xA7f".$faction["name"]." \xC2\xA78| \xC2\xA7e".strtoupper($role)." \xC2\xA78| \xC2\xA76".$stats["set_name"]."\xC2\xA77]");
+        }
+        unset($agent);
     }
 
     private function expandAiTerritories():void{
@@ -174,7 +290,7 @@ final class FactionCampaignService extends Task{
         if($changed){ $this->save(); }
     }
 
-    private function equipCaptainProgression(Human $npc,array $member):void{
+    private function equipCaptainProgression(Human $npc,array $member,string $factionId=""):void{
         $tier=max(0,min(4,(int)($member["gear_tier"]??0)));
         $archetype=(string)($member["archetype"]??"tank");
         if($tier>=4){
@@ -204,8 +320,187 @@ final class FactionCampaignService extends Task{
             $npc->getInventory()->setItem(0,$tier>=2?VanillaItems::DIAMOND_SWORD():VanillaItems::IRON_SWORD());
             $npc->getInventory()->setItem(1,VanillaItems::GOLDEN_APPLE()->setCount(8));
         }
+        // Consumables in the same slots the agent heal helper reads.
+        $npc->getInventory()->setItem(2,VanillaItems::GOLDEN_APPLE()->setCount(4));
+        $npc->getInventory()->setItem(3,VanillaItems::SPLASH_POTION()->setType(PotionType::STRONG_HEALING())->setCount(2));
+        // Gear tier is visible in the body, not just the inventory: higher
+        // tiers fight with more health and harder hits (see gearTierStats).
+        // Gear focus comes from the faction's personality (damage/tank).
+        $focus=$factionId!==""?AiFactionPersonality::gearFocus(AiFactionPersonality::archetype($factionId)):"balanced";
+        $stats=self::gearTierStats($tier,$focus);
+        $npc->setMaxHealth((float)$stats["health"]);
+        if($npc->getHealth()>(float)$stats["health"]){$npc->setHealth((float)$stats["health"]);}
+    }
+
+    /**
+     * Visible gear stats for a gear tier — the grind -> gear -> God Sets
+     * ladder, made physical. Tier 0 leather, 1 iron, 2 diamond, 3 enchanted
+     * diamond, 4 a full God Set (GearService god items, Protection IV /
+     * Sharpness V). Damage focus hits harder, tank focus survives longer.
+     * Returns ["health"=>float,"damage"=>float,"set_name"=>string].
+     */
+    public static function gearTierStats(int $tier,string $focus="balanced") : array{
+        $tier=max(0,min(4,$tier));
+        $health=[20.0,28.0,36.0,44.0,52.0][$tier];
+        $damage=[4.0,5.0,6.5,8.0,10.0][$tier];
+        if($focus==="tank"){$health+=8.0;$damage=max(3.0,$damage-1.0);}
+        elseif($focus==="damage"){$damage+=1.5;}
+        return [
+            "health"=>$health,
+            "damage"=>$damage,
+            "set_name"=>["Leather","Iron","Diamond","Enchanted Diamond","God Set"][$tier],
+        ];
+    }
+
+    /** Armour pieces for a gear tier (tier 4 is the God Set). */
+    public static function gearTierArmour(int $tier) : array{
+        $tier=max(0,min(4,$tier));
+        if($tier>=4){
+            return [GearService::godHelmet(),GearService::godChestplate(),GearService::godLeggings(),GearService::godBoots()];
+        }
+        $sets=[
+            [VanillaItems::LEATHER_CAP(),VanillaItems::LEATHER_TUNIC(),VanillaItems::LEATHER_PANTS(),VanillaItems::LEATHER_BOOTS()],
+            [VanillaItems::IRON_HELMET(),VanillaItems::IRON_CHESTPLATE(),VanillaItems::IRON_LEGGINGS(),VanillaItems::IRON_BOOTS()],
+            [VanillaItems::DIAMOND_HELMET(),VanillaItems::DIAMOND_CHESTPLATE(),VanillaItems::DIAMOND_LEGGINGS(),VanillaItems::DIAMOND_BOOTS()],
+            [VanillaItems::DIAMOND_HELMET(),VanillaItems::DIAMOND_CHESTPLATE(),VanillaItems::DIAMOND_LEGGINGS(),VanillaItems::DIAMOND_BOOTS()],
+        ];
+        $pieces=$sets[$tier];
+        if($tier>=3){
+            // Enchanted diamond: Protection II / Unbreaking II, visible on hover.
+            foreach($pieces as $piece){
+                $piece->addEnchantment(new EnchantmentInstance(VanillaEnchantments::PROTECTION(),2));
+                $piece->addEnchantment(new EnchantmentInstance(VanillaEnchantments::UNBREAKING(),2));
+            }
+        }
+        return $pieces;
+    }
+
+    /** Dress an NPC in its faction's current gear tier, with potions/apples to use. */
+    private function equipAgentGear(Human $npc,int $tier,string $archetype,string $focus) : void{
+        $tier=max(0,min(4,$tier));
+        if($tier>=4){
+            $loadout=CosmicLoadoutService::createLoadout($archetype);
+            if(count($loadout)>=5){
+                $npc->getArmorInventory()->setHelmet($loadout[0]);
+                $npc->getArmorInventory()->setChestplate($loadout[1]);
+                $npc->getArmorInventory()->setLeggings($loadout[2]);
+                $npc->getArmorInventory()->setBoots($loadout[3]);
+                $npc->getInventory()->setItem(0,$loadout[4]);
+                if(isset($loadout[5])){$npc->getInventory()->setItem(1,$loadout[5]);}
+            }else{
+                $armour=self::gearTierArmour($tier);
+                $npc->getArmorInventory()->setHelmet($armour[0]);
+                $npc->getArmorInventory()->setChestplate($armour[1]);
+                $npc->getArmorInventory()->setLeggings($armour[2]);
+                $npc->getArmorInventory()->setBoots($armour[3]);
+                $npc->getInventory()->setItem(0,GearService::godSword());
+            }
+        }else{
+            $armour=self::gearTierArmour($tier);
+            $npc->getArmorInventory()->setHelmet($armour[0]);
+            $npc->getArmorInventory()->setChestplate($armour[1]);
+            $npc->getArmorInventory()->setLeggings($armour[2]);
+            $npc->getArmorInventory()->setBoots($armour[3]);
+            if($archetype==="bow"){
+                $npc->getInventory()->setItem(0,VanillaItems::BOW());
+                $npc->getInventory()->setItem(1,VanillaItems::ARROW()->setCount(64));
+            }else{
+                $npc->getInventory()->setItem(0,$tier>=2?VanillaItems::DIAMOND_SWORD():VanillaItems::IRON_SWORD());
+            }
+        }
+        // Consumables a smart NPC actually uses: golden apples to heal, a
+        // splash healing potion for emergencies (see npcUseHeal()).
+        $npc->getInventory()->setItem(2,VanillaItems::GOLDEN_APPLE()->setCount(4));
+        $npc->getInventory()->setItem(3,VanillaItems::SPLASH_POTION()->setType(PotionType::STRONG_HEALING())->setCount(2));
+        $stats=self::gearTierStats($tier,$focus);
+        $npc->setMaxHealth((float)$stats["health"]);
+        $npc->setHealth((float)$stats["health"]);
+    }
+
+    /** Faction id for an NPC's faction name, or "" when it is not an AI faction. */
+    private function factionIdForName(string $name) : string{
+        foreach($this->factions as $faction){if((string)$faction["name"]===$name){return (string)$faction["id"];}}
+        return "";
+    }
+
+    /**
+     * An NPC uses a consumable like a player would: golden apple first,
+     * splash healing when badly hurt. Returns true when something was used.
+     */
+    private function npcUseHeal(Human $npc,int $nowTick,int $cooldownTicks=200) : bool{
+        $key=$npc->getId();
+        if($nowTick<(int)($this->agentLastHealth[$key."_heal"]??0)){return false;}
+        $healthRatio=$npc->getHealth()/max(1.0,$npc->getMaxHealth());
+        $apple=$npc->getInventory()->getItem(2);
+        if($healthRatio<0.55 && !$apple->isNull() && $apple->getCount()>0){
+            $apple->pop();
+            $npc->getInventory()->setItem(2,$apple);
+            $npc->setHealth(min($npc->getMaxHealth(),$npc->getHealth()+6.0));
+            $this->agentLastHealth[$key."_heal"]=$nowTick+$cooldownTicks;
+            return true;
+        }
+        $potion=$npc->getInventory()->getItem(3);
+        if($healthRatio<0.35 && !$potion->isNull() && $potion->getCount()>0){
+            $potion->pop();
+            $npc->getInventory()->setItem(3,$potion);
+            $npc->setHealth(min($npc->getMaxHealth(),$npc->getHealth()+8.0));
+            $this->agentLastHealth[$key."_heal"]=$nowTick+$cooldownTicks;
+            return true;
+        }
+        return false;
+    }
+
+    /** Rough gear score 0-4 for a player, from their worn armour (god-named counts most). */
+    private function estimatePlayerGearScore(Player $player) : float{
+        $score=0.0;$pieces=0;
+        foreach($player->getArmorInventory()->getContents() as $item){
+            $name=strtolower($item->getCustomName());
+            if(str_contains($name,"god")){$score+=4.0;}
+            elseif($item->getTypeId()===(method_exists(VanillaItems::class,"NETHERITE_HELMET")?VanillaItems::NETHERITE_HELMET()->getTypeId():-1)
+                ||$item->getTypeId()===(method_exists(VanillaItems::class,"NETHERITE_CHESTPLATE")?VanillaItems::NETHERITE_CHESTPLATE()->getTypeId():-2)
+                ||$item->getTypeId()===(method_exists(VanillaItems::class,"NETHERITE_LEGGINGS")?VanillaItems::NETHERITE_LEGGINGS()->getTypeId():-3)
+                ||$item->getTypeId()===(method_exists(VanillaItems::class,"NETHERITE_BOOTS")?VanillaItems::NETHERITE_BOOTS()->getTypeId():-4)){$score+=3.0;}
+            elseif(in_array($item->getTypeId(),[VanillaItems::DIAMOND_HELMET()->getTypeId(),VanillaItems::DIAMOND_CHESTPLATE()->getTypeId(),VanillaItems::DIAMOND_LEGGINGS()->getTypeId(),VanillaItems::DIAMOND_BOOTS()->getTypeId()],true)){$score+=2.0;}
+            elseif(in_array($item->getTypeId(),[VanillaItems::IRON_HELMET()->getTypeId(),VanillaItems::IRON_CHESTPLATE()->getTypeId(),VanillaItems::IRON_LEGGINGS()->getTypeId(),VanillaItems::IRON_BOOTS()->getTypeId()],true)){$score+=1.0;}
+            ++$pieces;
+        }
+        return $pieces>0?$score/$pieces:0.0;
+    }
+
+    /** Player-faction id for a player, or "player:<uuid>" when factionless. */
+    private function playerFactionId(Player $player) : string{
+        $faction=$this->plugin->getDatabase()->getFactionForPlayer($player->getUniqueId()->toString());
+        return $faction!==null?(string)$faction["faction_id"]:"player:".$player->getUniqueId()->toString();
+    }
+
+    private function playerFactionName(Player $player) : string{
+        $faction=$this->plugin->getDatabase()->getFactionForPlayer($player->getUniqueId()->toString());
+        return $faction!==null?(string)($faction["name"]??$player->getName()):$player->getName();
+    }
+
+    private function findOnlinePlayer(string $uuid) : ?Player{
+        foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
+            if($player->getUniqueId()->toString()===$uuid){return $player;}
+        }
+        return null;
+    }
+
+    /**
+     * Throttled faction chat from the campaign service: at most one line per
+     * faction per 60 seconds (1200 ticks). $force bypasses it for rare events.
+     */
+    private function announceAiChat(string $factionId,string $displayName,string $event,string $targetName="",string $eventName="",bool $force=false) : bool{
+        $last=(int)($this->lastAiChatTick[$factionId]??-100000);
+        if(!$force && ($this->tick-$last)<1200){return false;}
+        $line=AiFactionChat::pickLineFor($factionId,$displayName,$event,$targetName,$eventName,(int)floor(time()/60));
+        if($line===""){return false;}
+        $this->lastAiChatTick[$factionId]=$this->tick;
+        $this->plugin->getServer()->broadcastMessage($line);
+        return true;
     }
     public function getFactions():array{return $this->factions;}
+    /** Visible AI agents (scout/worker/builder NPCs) keyed by faction id. */
+    public function getAiAgents():array{return $this->aiAgents;}
     public function getSummary():array{$sizes=array_map(static fn(array $f):int=>count($f["members"]),$this->factions);return ["factions"=>count($this->factions),"agents"=>array_sum($sizes),"largest"=>max($sizes)];}
     public function ensureWorld():void{
         if($this->mapReady||$this->mapBuildStarted){return;}
@@ -253,8 +548,9 @@ final class FactionCampaignService extends Task{
         if($this->world===null){return;}
         try{
             $this->buildHub($this->world);
-            foreach($this->factions as $f){$this->buildBase($this->world,$f);}
+            foreach($this->factions as $index=>$f){$this->buildBase($this->world,$f,$index);}
             $this->spawnFactionSentries();
+            try{$this->plugin->getSpawnNpcs()->spawnSpawnNpcs($this->world, $this->world->getSafeSpawn());}catch(\Throwable $e){$this->plugin->getLogger()->warning("Spawn NPCs failed: ".$e->getMessage());}
             $this->mapReady=true;
             $this->plugin->getLogger()->info("Faction map ready: 20 original bases, 298 persistent AI agents and loot vaults.");
         }catch(\Throwable $exception){
@@ -281,6 +577,8 @@ final class FactionCampaignService extends Task{
         return ["world"=>$this->world,"x"=>$x+0.5,"y"=>$this->floorY+1.0,"z"=>$z+0.5,"label"=>$label];
     }
     public function isReady():bool{return $this->mapReady;}
+    /** Campaign Warzone floor Y, set by buildHub() once the map is built; default 4 until then. */
+    public function getFloorY():int{return $this->floorY;}
 
     /** Launch one physical captain from each AI faction towards its assigned base. */
     public function startFactionGame():bool{
@@ -302,11 +600,11 @@ final class FactionCampaignService extends Task{
                 $this->world,
                 rad2deg($angle)+180.0,
                 0.0
-            ),BotMatchService::createBotSkin());
-            $npc->setNameTag("Ã‚Â§e".$faction["members"][0]["name"]." Ã‚Â§7Ã¢â‚¬â€ Ã‚Â§6".$faction["name"]." Land Rush");
+            ),BotMatchService::createRoleSkin(BotMatchService::ROLE_CAPTAIN));
+            $npc->setNameTag("§e".$faction["members"][0]["name"]." §7— §6".$faction["name"]." Land Rush");
             $npc->setNameTagVisible(true);
             $npc->setNameTagAlwaysVisible(true);
-            $this->equipCaptainProgression($npc,$faction["members"][0]);
+            $this->equipCaptainProgression($npc,$faction["members"][0],(string)$faction["id"]);
             $npc->spawnToAll();
             $this->landRushUnits[]=[
                 "npc"=>$npc,
@@ -317,7 +615,7 @@ final class FactionCampaignService extends Task{
                 "build_step"=>0
             ];
         }
-        $this->plugin->getServer()->broadcastMessage("Ã‚Â§6Ã‚Â§lSTART OF THE WORLD! Ã‚Â§rÃ‚Â§e20 AI faction captains have launched from Spawn. Race for territory!");
+        $this->plugin->getServer()->broadcastMessage("§6§lSTART OF THE WORLD! §r§e20 AI faction captains have launched from Spawn. Race for territory!");
         $this->plugin->getLogger()->info("SOTW land rush started: ".count($this->landRushUnits)." physical AI faction captains deployed.");
         return true;
     }
@@ -354,9 +652,9 @@ final class FactionCampaignService extends Task{
                 $unit["arrived"]=true;
                 $unit["build_step"]=$claimed?0:112;
                 $npc->setMotion(new Vector3(0.0,$npc->getMotion()->y,0.0));
-                $status=$claimed?"Ã‚Â§aCLAIMED / BUILDING":"Ã‚Â§cCONTESTED";
-                $npc->setNameTag("Ã‚Â§e".$faction["members"][0]["name"]." Ã‚Â§7Ã¢â‚¬â€ Ã‚Â§6".$faction["name"]." Ã‚Â§8[".$status."Ã‚Â§8]");
-                $this->plugin->getServer()->broadcastMessage("Ã‚Â§6LAND RUSH Ã‚Â§8Ã‚Â» ".$status." Ã‚Â§f".$faction["name"]." Ã‚Â§7reached its assigned base.");
+                $status=$claimed?"§aCLAIMED / BUILDING":"§cCONTESTED";
+                $npc->setNameTag("§e".$faction["members"][0]["name"]." §7— §6".$faction["name"]." §8[".$status."§8]");
+                $this->plugin->getServer()->broadcastMessage("§6LAND RUSH §8>> ".$status." §f".$faction["name"]." §7reached its assigned base.");
                 $this->plugin->getHistory()->record("ai_land_rush",(string)$faction["id"],(string)$faction["id"],"",$claimed?"Captured its starting territory":"Reached a contested starting territory",3);
                 continue;
             }
@@ -371,7 +669,7 @@ final class FactionCampaignService extends Task{
         unset($unit);
         if($arrived>=count($this->landRushUnits)){
             $this->landRushActive=false;
-            $this->plugin->getServer()->broadcastMessage("Ã‚Â§6SOTW LAND RUSH Ã‚Â§8Ã‚Â» Ã‚Â§eThe opening territory race has finished. AI factions are holding their starting claims.");
+            $this->plugin->getServer()->broadcastMessage("§6SOTW LAND RUSH §8>> §eThe opening territory race has finished. AI factions are holding their starting claims.");
             $this->plugin->getLogger()->info("SOTW land rush completed: all AI captains arrived or were lost.");
         }
     }
@@ -536,6 +834,13 @@ final class FactionCampaignService extends Task{
             $world->setBlockAt($sx+123,$y,$sz,VanillaBlocks::GOLD());
         }
 
+        // Warzone terrain dressing (own marker, off-lane at +121/+19, so maps built before this overhaul gain it exactly once).
+        $terrainMarker=$world->getBlockAt($sx+121,$y,$sz+19);
+        if($terrainMarker->getTypeId()!==VanillaBlocks::GOLD()->getTypeId()){
+            $this->buildWarzoneTerrain($world,$sx,$sz,$y);
+            $world->setBlockAt($sx+121,$y,$sz+19,VanillaBlocks::GOLD());
+        }
+
         // The Warzone landing deck stays at ground level; a water basin makes the spawn drop safe.
         for($x=-12;$x<=12;++$x){
             for($z=-12;$z<=12;++$z){
@@ -554,8 +859,61 @@ final class FactionCampaignService extends Task{
             for($h=1;$h<=5;++$h){$world->setBlockAt($sx+$dx,$y+$h,$sz+$dz,VanillaBlocks::GOLD());}
         }
 
-        // Elevated spaceship spawn: jump from the ship into the central Warzone water landing.
+        // KOTH hill (wiki: daily arena event, capture the control point; capture radius is 6 blocks).
+        // A low stone platform ring around the landing basin, obsidian pillars and a floating gold
+        // frame over the beacon, so the hill reads from anywhere in the Warzone. The ring stays
+        // outside the 9x9 water basin the smoke test validates, and the beacon itself is still
+        // placed by startKoth() when the event begins.
+        for($x=-7;$x<=7;++$x){
+            for($z=-7;$z<=7;++$z){
+                $chebyshev=max(abs($x),abs($z));
+                if($chebyshev>=5&&$chebyshev<=7){
+                    $world->setBlockAt($sx+$x,$y+1,$sz+$z,$chebyshev===7?VanillaBlocks::POLISHED_BLACKSTONE_BRICKS():VanillaBlocks::STONE_BRICKS());
+                }
+            }
+        }
+        foreach([[-7,-7],[-7,7],[7,-7],[7,7]] as [$dx,$dz]){
+            $world->setBlockAt($sx+$dx,$y+1,$sz+$dz,VanillaBlocks::GOLD());
+        }
+        foreach([[-5,-5],[-5,5],[5,-5],[5,5]] as [$dx,$dz]){
+            for($h=1;$h<=3;++$h){$world->setBlockAt($sx+$dx,$y+$h,$sz+$dz,VanillaBlocks::OBSIDIAN());}
+            $world->setBlockAt($sx+$dx,$y+4,$sz+$dz,VanillaBlocks::GOLD());
+        }
+        for($offset=-5;$offset<=5;++$offset){
+            $world->setBlockAt($sx+$offset,$y+4,$sz-5,VanillaBlocks::GOLD());
+            $world->setBlockAt($sx+$offset,$y+4,$sz+5,VanillaBlocks::GOLD());
+            $world->setBlockAt($sx-5,$y+4,$sz+$offset,VanillaBlocks::GOLD());
+            $world->setBlockAt($sx+5,$y+4,$sz+$offset,VanillaBlocks::GOLD());
+        }
+
+        // South water channel: a safe landing strip under the spaceship's south rim exit.
+        // It cuts the KOTH platform ring on the south side, so the channel stays continuous water.
+        for($x=-2;$x<=2;++$x){
+            for($z=5;$z<=12;++$z){
+                $world->setBlockAt($sx+$x,$y+1,$sz+$z,VanillaBlocks::WATER());
+            }
+        }
+
+        // Elevated spaceship spawn (wiki: on first join you spawn inside a spaceship with the
+        // Tinkerer, the Enchanter and other NPCs; jump down to enter the warzone, /spawn to return).
+        // Original design with real volume: tapered hull below the deck, rooms divided by partitions,
+        // a glass cockpit, and a marked drop shaft over the central water basin. The rim is posts,
+        // not a continuous wall, so land-rush captains and players can still walk off the edge.
         $deckY=$y+32;
+        // Tapered hull under the deck, visible from the Warzone floor.
+        for($x=-9;$x<=9;++$x){
+            for($z=-9;$z<=9;++$z){
+                if(($x*$x+$z*$z)<=81){$world->setBlockAt($sx+$x,$deckY-1,$sz+$z,VanillaBlocks::POLISHED_BLACKSTONE_BRICKS());}
+            }
+        }
+        for($x=-5;$x<=5;++$x){
+            for($z=-5;$z<=5;++$z){
+                if(($x*$x+$z*$z)<=25){$world->setBlockAt($sx+$x,$deckY-2,$sz+$z,VanillaBlocks::DARK_PRISMARINE());}
+            }
+        }
+        // Rear thrusters glowing under the hull.
+        foreach([[-3,8],[3,8],[0,9]] as [$dx,$dz]){$world->setBlockAt($sx+$dx,$deckY-1,$sz+$dz,VanillaBlocks::GLOWSTONE());}
+        // Deck disc.
         for($x=-12;$x<=12;++$x){
             for($z=-12;$z<=12;++$z){
                 if(($x*$x+$z*$z)<=144){
@@ -563,27 +921,160 @@ final class FactionCampaignService extends Task{
                 }
             }
         }
+        // Glowstone floor lights inset in the deck.
+        foreach([[-4,-4],[-4,4],[4,-4],[4,4]] as [$dx,$dz]){$world->setBlockAt($sx+$dx,$deckY,$sz+$dz,VanillaBlocks::GLOWSTONE());}
+        // Drop shaft: 3x3 opening in the deck directly above the central water basin.
+        for($x=-1;$x<=1;++$x){
+            for($z=2;$z<=4;++$z){$world->setBlockAt($sx+$x,$deckY,$sz+$z,VanillaBlocks::AIR());}
+        }
+        // Gold frame around the shaft at deck level, glass safety rails on the east, west and south sides.
+        foreach([[-2,1],[-1,1],[0,1],[1,1],[2,1],[-2,5],[-1,5],[0,5],[1,5],[2,5],[-2,2],[-2,3],[-2,4],[2,2],[2,3],[2,4]] as [$dx,$dz]){
+            $world->setBlockAt($sx+$dx,$deckY,$sz+$dz,VanillaBlocks::GOLD());
+        }
+        for($z=2;$z<=4;++$z){
+            $world->setBlockAt($sx-2,$deckY+1,$sz+$z,VanillaBlocks::GLASS());
+            $world->setBlockAt($sx+2,$deckY+1,$sz+$z,VanillaBlocks::GLASS());
+        }
+        for($x=-1;$x<=1;++$x){$world->setBlockAt($sx+$x,$deckY+1,$sz+5,VanillaBlocks::GLASS());}
+        $this->placeNamedSign($world,$sx+3,$deckY+1,$sz+3,"DROP SHAFT","JUMP TO WARZONE");
+        // Rim posts around the deck edge (no continuous wall, so NPCs can still leave the ship).
+        $rimPosts=[[12,0],[-12,0],[0,12],[0,-12],[10,6],[6,10],[-6,10],[-10,6],[-10,-6],[-6,-10],[6,-10],[10,-6]];
+        foreach($rimPosts as $postIndex=>[$dx,$dz]){
+            for($h=1;$h<=2;++$h){$world->setBlockAt($sx+$dx,$deckY+$h,$sz+$dz,VanillaBlocks::POLISHED_BLACKSTONE_BRICKS());}
+            if($postIndex%3===0){$world->setBlockAt($sx+$dx,$deckY+3,$sz+$dz,VanillaBlocks::GOLD());}
+        }
         foreach([[-12,-12],[-12,12],[12,-12],[12,12]] as [$dx,$dz]){
             for($h=1;$h<=5;++$h){$world->setBlockAt($sx+$dx,$deckY+$h,$sz+$dz,VanillaBlocks::GOLD());}
+            $world->setBlockAt($sx+$dx,$deckY+6,$sz+$dz,VanillaBlocks::GLOWSTONE());
         }
-        // Original spaceship silhouette: central hull, swept wings and glass cockpit.
-        for($z=-9;$z<=5;++$z){
-            for($x=-1;$x<=1;++$x){$world->setBlockAt($sx+$x,$deckY+1,$sz+$z,VanillaBlocks::POLISHED_BLACKSTONE_BRICKS());}
+        // Diagonal wing struts join the floating gold corner pillars to the deck.
+        foreach([[-1,-1],[-1,1],[1,-1],[1,1]] as [$sxSign,$szSign]){
+            for($step=1;$step<=3;++$step){
+                $world->setBlockAt($sx+$sxSign*(8+$step),$deckY+1,$sz+$szSign*(8+$step),VanillaBlocks::POLISHED_BLACKSTONE_BRICKS());
+            }
         }
+        // Swept wings (kept from the original silhouette).
         for($z=-4;$z<=2;++$z){
             for($x=-7;$x<=-2;++$x){$world->setBlockAt($sx+$x,$deckY+1,$sz+$z,VanillaBlocks::DARK_PRISMARINE());}
             for($x=2;$x<=7;++$x){$world->setBlockAt($sx+$x,$deckY+1,$sz+$z,VanillaBlocks::DARK_PRISMARINE());}
         }
-        foreach([-1,0,1] as $dx){$world->setBlockAt($sx+$dx,$deckY+2,$sz-9,VanillaBlocks::GLASS());}
-        foreach([-1,1] as $dx){$world->setBlockAt($sx+$dx,$deckY+1,$sz+6,VanillaBlocks::GOLD());}
+        // Glass cockpit at the bow (north): light-blue glass walls, glass roof with a gold trim, floor lights.
+        $cockpitGlass=self::dyedGlass(DyeColor::LIGHT_BLUE());
+        for($h=1;$h<=2;++$h){
+            for($x=-2;$x<=2;++$x){$world->setBlockAt($sx+$x,$deckY+$h,$sz-9,$cockpitGlass);}
+            for($z=-9;$z<=-6;++$z){
+                $world->setBlockAt($sx-2,$deckY+$h,$sz+$z,$cockpitGlass);
+                $world->setBlockAt($sx+2,$deckY+$h,$sz+$z,$cockpitGlass);
+            }
+        }
+        for($x=-2;$x<=2;++$x){
+            for($z=-9;$z<=-6;++$z){
+                $edge=$x===-2||$x===2||$z===-9||$z===-6;
+                $world->setBlockAt($sx+$x,$deckY+3,$sz+$z,$edge?VanillaBlocks::GOLD():$cockpitGlass);
+            }
+        }
+        foreach([[-1,-8],[1,-8]] as [$dx,$dz]){$world->setBlockAt($sx+$dx,$deckY,$sz+$dz,VanillaBlocks::GLOWSTONE());}
+        $this->placeNamedSign($world,$sx+3,$deckY+1,$sz-7,"COCKPIT","");
+        // Room partitions divide the deck into a west cargo hold and an east armoury, each with a doorway.
+        foreach([-6,6] as $wallX){
+            for($z=-4;$z<=4;++$z){
+                if($z===0||$z===1){continue;}
+                $world->setBlockAt($sx+$wallX,$deckY+1,$sz+$z,VanillaBlocks::POLISHED_BLACKSTONE_BRICKS());
+                $world->setBlockAt($sx+$wallX,$deckY+2,$sz+$z,($z===-4||$z===4)?VanillaBlocks::GOLD():VanillaBlocks::POLISHED_BLACKSTONE_BRICKS());
+            }
+        }
+        $this->placeNamedSign($world,$sx-8,$deckY+1,$sz+3,"CARGO","");
+        $this->placeNamedSign($world,$sx+8,$deckY+1,$sz+3,"ARMOURY","");
+        // Central beacon platform (kept): the beacon beam marks spawn from across the Warzone.
         for($x=-2;$x<=2;++$x){
             for($z=-2;$z<=2;++$z){$world->setBlockAt($sx+$x,$deckY+2,$sz+$z,VanillaBlocks::POLISHED_BLACKSTONE_BRICKS());}
         }
         $world->setBlockAt($sx,$deckY+2,$sz,VanillaBlocks::BEACON());
         $world->setSpawnLocation(new Vector3($sx+0.5,$deckY+3,$sz+0.5));
     }
-    private function buildBase(World $world,array $f):void{
+    /**
+     * Warzone terrain dressing: hills, ruined pillars, craters, cover walls and obsidian spikes.
+     * Sites sit on the midpoints between the 20 faction lanes (odd multiples of 9 degrees), so no
+     * feature ever blocks a lane, a base approach, or the central pathfinding lane at (0, +80).
+     */
+    private function buildWarzoneTerrain(World $world,int $sx,int $sz,int $y):void{
+        $sites=[
+            [27,40,0],[63,40,1],[99,40,3],[135,40,2],[171,40,4],[207,40,0],[243,40,1],[279,40,3],[315,40,2],[351,40,4],
+            [9,62,0],[81,62,1],[153,62,3],[225,62,2],[297,62,4],
+            [45,85,0],[135,85,1],[225,85,3],[315,85,2],
+            [189,108,0],[333,108,1],
+        ];
+        foreach($sites as [$angle,$radius,$type]){
+            $rad=deg2rad($angle);
+            $cx=$sx+(int)round(cos($rad)*$radius);
+            $cz=$sz+(int)round(sin($rad)*$radius);
+            match($type){
+                0 => $this->buildTerrainHill($world,$cx,$cz,$y),
+                1 => $this->buildTerrainRuin($world,$cx,$cz,$y,$angle),
+                2 => $this->buildTerrainCrater($world,$cx,$cz,$y),
+                3 => $this->buildTerrainCoverWall($world,$cx,$cz,$y,$angle),
+                default => $this->buildTerrainSpike($world,$cx,$cz,$y),
+            };
+        }
+    }
+    private function buildTerrainHill(World $world,int $cx,int $cz,int $y):void{
+        for($x=-2;$x<=2;++$x){
+            for($z=-2;$z<=2;++$z){
+                $world->setBlockAt($cx+$x,$y+1,$cz+$z,(($x+$z)&1)===0?VanillaBlocks::STONE():VanillaBlocks::COBBLESTONE());
+            }
+        }
+        for($x=-1;$x<=1;++$x){
+            for($z=-1;$z<=1;++$z){$world->setBlockAt($cx+$x,$y+2,$cz+$z,VanillaBlocks::STONE());}
+        }
+        $world->setBlockAt($cx,$y+3,$cz,VanillaBlocks::GLOWSTONE());
+    }
+    private function buildTerrainRuin(World $world,int $cx,int $cz,int $y,int $angle):void{
+        for($x=-1;$x<=1;++$x){
+            for($z=-1;$z<=1;++$z){$world->setBlockAt($cx+$x,$y+1,$cz+$z,VanillaBlocks::STONE_BRICKS());}
+        }
+        $height=2+($angle%3);
+        for($h=2;$h<=$height;++$h){$world->setBlockAt($cx,$y+$h,$cz,VanillaBlocks::STONE_BRICKS());}
+        $world->setBlockAt($cx,$y+$height+1,$cz,($angle%2)===0?VanillaBlocks::GOLD():VanillaBlocks::OBSIDIAN());
+        $world->setBlockAt($cx+2,$y+1,$cz,VanillaBlocks::COBBLESTONE());
+    }
+    private function buildTerrainCrater(World $world,int $cx,int $cz,int $y):void{
+        for($x=-2;$x<=2;++$x){
+            for($z=-2;$z<=2;++$z){
+                $edge=abs($x)===2||abs($z)===2;
+                $world->setBlockAt($cx+$x,$y+1,$cz+$z,$edge?VanillaBlocks::COBBLESTONE():VanillaBlocks::NETHERRACK());
+            }
+        }
+        foreach([[-1,0],[1,0],[0,-1],[0,1]] as [$dx,$dz]){$world->setBlockAt($cx+$dx,$y+1,$cz+$dz,VanillaBlocks::OBSIDIAN());}
+        $world->setBlockAt($cx,$y+1,$cz,VanillaBlocks::LAVA());
+    }
+    private function buildTerrainCoverWall(World $world,int $cx,int $cz,int $y,int $angle):void{
+        $rad=deg2rad($angle);
+        // Tangential wall: run along the tangent's dominant axis so the wall faces the lane.
+        $alongX=abs(sin($rad))>=abs(cos($rad));
+        for($offset=-2;$offset<=2;++$offset){
+            $wx=$cx+($alongX?$offset:0);
+            $wz=$cz+($alongX?0:$offset);
+            for($h=1;$h<=2;++$h){
+                $world->setBlockAt($wx,$y+$h,$wz,$offset===0?VanillaBlocks::OBSIDIAN():VanillaBlocks::STONE_BRICKS());
+            }
+        }
+        $world->setBlockAt($cx,$y+3,$cz,VanillaBlocks::GOLD());
+    }
+    private function buildTerrainSpike(World $world,int $cx,int $cz,int $y):void{
+        for($x=0;$x<=1;++$x){
+            for($z=0;$z<=1;++$z){
+                for($h=1;$h<=3;++$h){$world->setBlockAt($cx+$x,$y+$h,$cz+$z,VanillaBlocks::OBSIDIAN());}
+            }
+        }
+        $world->setBlockAt($cx,$y+4,$cz,VanillaBlocks::GOLD());
+        $world->setBlockAt($cx+2,$y+1,$cz,VanillaBlocks::GLOWSTONE());
+        $world->setBlockAt($cx-2,$y+1,$cz,VanillaBlocks::GLOWSTONE());
+    }
+    private function buildBase(World $world,array $f,int $index=0):void{
         $cx=(int)$f["base_x"];$cz=(int)$f["base_z"];$y=$this->floorY;
+        $color=self::factionColor($index);
+        $wool=self::dyedWool($color);
+        $glass=self::dyedGlass($color);
         for($x=-6;$x<=6;++$x){for($z=-6;$z<=6;++$z){
             $world->setBlockAt($cx+$x,$y,$cz+$z,VanillaBlocks::STONE_BRICKS());
             if(abs($x)===6||abs($z)===6){for($h=1;$h<=5;++$h){$world->setBlockAt($cx+$x,$y+$h,$cz+$z,VanillaBlocks::OBSIDIAN());}}
@@ -596,22 +1087,55 @@ final class FactionCampaignService extends Task{
                 $world->setBlockAt($cx+$fx*6+$rx*$offset,$y+$height,$cz+$fz*6+$rz*$offset,VanillaBlocks::AIR());
             }
         }
+        // Per-faction identity (same 13x13 layout, different colours). Nothing here touches the
+        // validated raid/derp/vault blocks: the entrance gap, vault chest and derp cell are untouched.
+        // Coloured wool inlay ring on the interior floor.
+        for($x=-5;$x<=5;++$x){
+            for($z=-5;$z<=5;++$z){
+                if(max(abs($x),abs($z))===5){$world->setBlockAt($cx+$x,$y,$cz+$z,$wool);}
+            }
+        }
+        // Coloured glass windows at head height on all four walls, and above the entrance.
+        $at=static fn(int $lateral,int $forward):array=>[$cx+$rx*$lateral+$fx*$forward,$cz+$rz*$lateral+$fz*$forward];
+        foreach([[-1,-6],[0,-6],[1,-6],[-6,-1],[-6,0],[-6,1],[6,-1],[6,0],[6,1],[-1,6],[0,6],[1,6]] as [$lateral,$forward]){
+            [$wx,$wz]=$at($lateral,$forward);
+            $world->setBlockAt($wx,$y+4,$wz,$glass);
+        }
+        // Coloured glass ring around the roof edge, visible from the spaceship.
+        for($x=-6;$x<=6;++$x){
+            for($z=-6;$z<=6;++$z){
+                if(abs($x)===6||abs($z)===6){$world->setBlockAt($cx+$x,$y+6,$cz+$z,$glass);}
+            }
+        }
+        // Corner pillar caps cycle gold / glowstone / iron so factions differ even at a glance.
+        $cap=($index%3)===0?VanillaBlocks::GOLD():(($index%3)===1?VanillaBlocks::GLOWSTONE():VanillaBlocks::IRON());
+        foreach([[-5,-5],[-5,5],[5,-5],[5,5]] as [$dx,$dz]){$world->setBlockAt($cx+$dx,$y+9,$cz+$dz,$cap);}
+        // Wool banner poles flanking the derp-channel mouth, outside the base walls.
+        $bannerHeight=($index%2)===0?3:4;
+        foreach([-2,2] as $side){
+            for($h=1;$h<=$bannerHeight;++$h){
+                $world->setBlockAt($cx+$rx*$side+$fx*7,$y+$h,$cz+$rz*$side+$fz*7,$wool);
+            }
+            if($bannerHeight===4){$world->setBlockAt($cx+$rx*$side+$fx*7,$y+4,$cz+$rz*$side+$fz*7,VanillaBlocks::GOLD());}
+        }
+        // Named sign at the entrance, on the warzone floor beside the channel mouth.
+        $this->placeNamedSign($world,$cx+$rx*3+$fx*9,$y+1,$cz+$rz*3+$fz*9,"§6".$f["name"],"§7Base");
         $world->setBlockAt($cx,$y+1,$cz,VanillaBlocks::CHEST());
         $tile=$world->getTileAt($cx,$y+1,$cz);
         if(!$tile instanceof Chest){
             $tile=new Chest($world,new Vector3($cx,$y+1,$cz));
             $world->addTile($tile);
         }
-        $tile->setName("Ã‚Â§6".$f["name"]." Vault");
+        $tile->setName("§6".$f["name"]." Vault");
         if(count($tile->getInventory()->getContents())===0){
             $tile->getInventory()->addItem(GearService::godSword(),GearService::godBow(),GearService::godChestplate(),GearService::godHelmet(),GearService::godLeggings(),GearService::godBoots(),VanillaItems::ARROW()->setCount(32),VanillaItems::GOLDEN_APPLE()->setCount(8),VanillaItems::SPLASH_POTION()->setType(PotionType::HEALING()),VanillaItems::SPLASH_POTION()->setType(PotionType::STRONG_HEALING()),VanillaItems::SPLASH_POTION()->setType(PotionType::HEALING()),VanillaItems::SPLASH_POTION()->setType(PotionType::STRONG_HEALING()),VanillaItems::DIAMOND()->setCount(16),\Network\Core\Enchantments\CosmicEnchantItemCodec::makeVoucher("simple"),\Network\Core\Enchantments\CosmicEnchantItemCodec::makeVoucher("unique"),\Network\Core\Enchantments\CosmicEnchantItemCodec::makeVoucher("elite"),\Network\Core\Enchantments\CosmicEnchantItemCodec::makeVoucher("ultimate"),\Network\Core\Enchantments\CosmicEnchantItemCodec::makeVoucher("legendary"),\Network\Core\Enchantments\CosmicEnchantItemCodec::makeWhiteScroll(),\Network\Core\Enchantments\CosmicEnchantItemCodec::makeTntCharge(),\Network\Core\Enchantments\CosmicEnchantItemCodec::makeCreeperEgg(),\Network\Core\Enchantments\CosmicEnchantItemCodec::makeEnchantmentOrb(),\Network\Core\Enchantments\CosmicEnchantItemCodec::makeMagicDust(10),\Network\Core\Enchantments\CosmicEnchantItemCodec::makeRandomizationScroll(),\Network\Core\Enchantments\CosmicEnchantItemCodec::makeBlackScroll(),\Network\Core\Enchantments\CosmicEnchantItemCodec::makeTransmogScroll());
         }
-        $this->buildDerp($world,$f);
-        $this->buildVault($world,$f);
+        $this->buildDerp($world,$f,$index);
+        $this->buildVault($world,$f,$index);
         $this->builtBases[$f["id"]]=true;
     }
     /** Build an actual cannon-resistant Factions vault, elevated above the Warzone. */
-    private function buildVault(World $world,array $f):void{
+    private function buildVault(World $world,array $f,int $index=0):void{
         $cx=(int)$f["base_x"];
         $cz=(int)$f["base_z"];
         $vy=max(70,$this->floorY+72);
@@ -691,7 +1215,7 @@ final class FactionCampaignService extends Task{
                 $tile=new Chest($world,new Vector3($bx,$vy+8,$bz));
                 $world->addTile($tile);
             }
-            $tile->setName("Ã‚Â§6".$f["name"]." Storage");
+            $tile->setName("§6".$f["name"]." Storage");
         }
         $world->setBlockAt($cx-2,$vy+8,$cz,VanillaBlocks::ENCHANTING_TABLE());
         foreach([-1,0,1] as $dx){
@@ -749,6 +1273,12 @@ final class FactionCampaignService extends Task{
             $world->setBlockAt($tunnelX,$vy+4,$tunnelZ,VanillaBlocks::WATER());
             $world->setBlockAt($tunnelX,$vy+5,$tunnelZ,VanillaBlocks::WATER());
         }
+        // Faction-coloured roof marker on the vault cap (above the validated roof armour, so the
+        // smoke test's obsidian/water roof checks are untouched): identifies the vault from the air.
+        $vaultGlass=self::dyedGlass(self::factionColor($index));
+        $world->setBlockAt($cx+7,$vy+16,$cz+7,$vaultGlass);
+        $world->setBlockAt($cx+7,$vy+17,$cz+7,$vaultGlass);
+        $world->setBlockAt($cx+7,$vy+18,$cz+7,VanillaBlocks::GLOWSTONE());
         $this->plugin->getLogger()->info("Generated sky vault for ".$f["name"].": 16x16 triple-obsidian core, water jacket, six layered buffers, regen channels, spawner and utility floors.");
     }
 
@@ -789,21 +1319,104 @@ final class FactionCampaignService extends Task{
             $member=$f["members"][0];
             [$fx,$fz,$rx,$rz]=$this->getBaseFacing($f);
             $cx=(int)$f["base_x"];$cz=(int)$f["base_z"];
-            $npc=new Human(new Location($cx-$fx*2.0+0.5,$this->floorY+1,$cz-$fz*2.0+0.5,$this->world,0.0,0.0),BotMatchService::createBotSkin());
-            $npc->setNameTag("Ã‚Â§c".$member["name"]." Ã‚Â§7Ã¢â‚¬â€ ".$f["name"]." Captain");
+            $npc=new Human(new Location($cx-$fx*2.0+0.5,$this->floorY+1,$cz-$fz*2.0+0.5,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_CAPTAIN));
+            $npc->setNameTag("§c".$member["name"]." §7— ".$f["name"]." Captain");
             $npc->setNameTagVisible(true);
             $npc->setNameTagAlwaysVisible(true);
-            $this->equipCaptainProgression($npc,$member);
+            $this->equipCaptainProgression($npc,$member,(string)$f["id"]);
             $npc->spawnToAll();
-            $this->sentries[]=["npc"=>$npc,"faction"=>$f["name"],"last_shot"=>0];
+            $this->sentries[]=["npc"=>$npc,"faction"=>$f["name"],"last_shot"=>0,
+                "home_x"=>$cx-$fx*2.0+0.5,"home_z"=>$cz-$fz*2.0+0.5,
+                "patrol_x"=>$cx-$fx*2.0+0.5,"patrol_z"=>$cz-$fz*2.0+0.5,"next_patrol"=>0];
         }
     }
     private function updateFactionSentries():void{
         if($this->sentries===[]||$this->world===null){return;}
         foreach($this->sentries as &$sentry){
             $npc=$sentry["npc"];
-            if($npc->isClosed()||!$npc->isAlive()){continue;}
-            if($this->tick-(int)$sentry["last_shot"]<60){continue;}
+            // A dead/closed sentry respawns at its base so the warzone never
+            // silently empties out.
+            if($npc->isClosed()||!$npc->isAlive()){
+                $faction=null;
+                foreach($this->factions as $f){if($f["name"]===$sentry["faction"]){$faction=$f;break;}}
+                if($faction===null){continue;}
+                $member=$faction["members"][0];
+                $npc=new Human(new Location((float)$sentry["home_x"],$this->floorY+1,(float)$sentry["home_z"],$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_CAPTAIN));
+                $npc->setNameTag("§c".$member["name"]." §7— ".$faction["name"]." Captain");
+                $npc->setNameTagVisible(true);
+                $npc->setNameTagAlwaysVisible(true);
+                $this->equipCaptainProgression($npc,$member,(string)$faction["id"]);
+                $npc->spawnToAll();
+                $sentry["npc"]=$npc;
+                $sentry["last_shot"]=0;
+                continue;
+            }
+            // Awareness: a health drop means a player is hitting this captain.
+            // Remember who, raise the grudge, and shoot back at them first.
+            $sentryId=$npc->getId();
+            $lastSentryHealth=(float)($this->sentryLastHealth[$sentryId]??$npc->getMaxHealth());
+            $this->sentryLastHealth[$sentryId]=$npc->getHealth();
+            $factionId=$this->factionIdForName((string)$sentry["faction"]);
+            if($npc->getHealth()<$npc->getMaxHealth()*0.55){
+                $this->npcUseHeal($npc,$this->tick);
+            }
+            if($npc->getHealth()<$lastSentryHealth-0.5 && $factionId!==""){
+                $attacker=$this->nearestPlayerTo($npc,15.0);
+                if($attacker instanceof Player){
+                    $this->sentryAttacker[(string)$sentry["faction"]]=[$attacker->getUniqueId()->toString(),$this->tick+1200];
+                    $this->plugin->getAiFactionDirector()->addGrudge($factionId,$this->playerFactionId($attacker),10);
+                    $this->aiSupportCall[$factionId]=$this->tick+600;
+                    $this->plugin->getHistory()->record("ai_captain_attacked",$factionId,$this->playerFactionId($attacker),$factionId,
+                        $sentry["faction"]." captain was attacked by ".$attacker->getName()." and is calling for help",6);
+                    $this->announceAiChat($factionId,(string)$sentry["faction"],"revenge",$attacker->getName());
+                }
+            }
+            // A player loitering within 12 blocks of the base is a raid in
+            // progress until proven otherwise: small grudge, throttled.
+            if($factionId!==""){
+                $loiterer=$this->nearestPlayerTo($npc,12.0);
+                if($loiterer instanceof Player && $this->tick>=(int)($this->sentryGrudgeTick[$factionId]??0)){
+                    $this->sentryGrudgeTick[$factionId]=$this->tick+1200;
+                    $this->plugin->getAiFactionDirector()->addGrudge($factionId,$this->playerFactionId($loiterer),1);
+                    $this->announceAiChat($factionId,(string)$sentry["faction"],"raided",$loiterer->getName());
+                }
+            }
+            // Patrol the base perimeter instead of standing idle: pick a new
+            // waypoint around home every ~10s, walk to it, face the nearest
+            // player in the warzone so the captain looks alive.
+            $pos=$npc->getPosition();
+            $nearest=null;$nearestDist=INF;
+            foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
+                if($player->getWorld()!==$this->world){continue;}
+                $d=$pos->distanceSquared($player->getPosition());
+                if($d<$nearestDist){$nearestDist=$d;$nearest=$player;}
+            }
+            if($nearest!==null){
+                $dx=$nearest->getPosition()->x-$pos->x;$dz=$nearest->getPosition()->z-$pos->z;
+                if(abs($dx)+abs($dz)>0.01){$npc->setRotation(rad2deg(atan2(-$dx,$dz)),0.0);}
+            }
+            if($this->tick>=(int)($sentry["next_patrol"]??0)){
+                $angle=deg2rad(random_int(0,359));
+                $sentry["patrol_x"]=(float)$sentry["home_x"]+cos($angle)*6.0;
+                $sentry["patrol_z"]=(float)$sentry["home_z"]+sin($angle)*6.0;
+                $sentry["next_patrol"]=$this->tick+200;
+            }
+            $wx=(float)$sentry["patrol_x"]-$pos->x;$wz=(float)$sentry["patrol_z"]-$pos->z;
+            $wd=sqrt($wx*$wx+$wz*$wz);
+            if($wd>0.6){
+                $speed=0.22;
+                $npc->setMotion(new Vector3(($wx/$wd)*$speed,$npc->getMotion()->y,($wz/$wd)*$speed));
+                if($nearest===null){$npc->setRotation(rad2deg(atan2(-$wx,$wz)),0.0);}
+            }else{
+                $npc->setMotion(new Vector3(0.0,$npc->getMotion()->y,0.0));
+            }
+            // Enraged captains (attacked, or answering a support call) shoot
+            // three times as fast and prioritise their attacker over bystanders.
+            $attackerUuid=(string)($this->sentryAttacker[(string)$sentry["faction"]][0]??"");
+            $attackerUntil=(int)($this->sentryAttacker[(string)$sentry["faction"]][1]??0);
+            $enraged=$attackerUuid!=="" && $this->tick<$attackerUntil;
+            $cooldown=$enraged?20:60;
+            if($this->tick-(int)$sentry["last_shot"]<$cooldown){continue;}
             $grudges=$this->plugin->getHistory()->getBounties();
             $target=null;
             $targetScore=INF;
@@ -813,6 +1426,10 @@ final class FactionCampaignService extends Task{
                 if($distance>28*28){continue;}
                 $marked=isset($grudges[$player->getUniqueId()->toString()]);
                 $score=$marked?(-1000.0+$distance):$distance;
+                // The captain's attacker and anyone the faction is avenging
+                // outrank every other target.
+                if($enraged && $player->getUniqueId()->toString()===$attackerUuid){$score=-2000.0+$distance;}
+                if(($this->aiSupportCall[$factionId]??0)>$this->tick && $this->plugin->getAiFactionDirector()->getGrudge($factionId,$this->playerFactionId($player))>=10){$score=-1500.0+$distance;}
                 if($score<$targetScore){$targetScore=$score;$target=$player;}
             }
             if($target instanceof Player){
@@ -835,8 +1452,8 @@ final class FactionCampaignService extends Task{
             $angle=deg2rad($i*90.0);
             $x=$player->getPosition()->x+cos($angle)*2.2;
             $z=$player->getPosition()->z+sin($angle)*2.2;
-            $npc=new Human(new Location($x,$player->getPosition()->y,$z,$this->world,0.0,0.0),BotMatchService::createBotSkin());
-            $npc->setNameTag("Ã‚Â§a".$member["name"]." Ã‚Â§7[VoidLegion ".$role."]");
+            $npc=new Human(new Location($x,$player->getPosition()->y,$z,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_COMPANION));
+            $npc->setNameTag("§a".$member["name"]." §7[VoidLegion ".$role."]");
             $npc->setNameTagVisible(true);
             $npc->setNameTagAlwaysVisible(true);
             $npc->getInventory()->setItem(0,$role==="Archer"?VanillaItems::BOW():VanillaItems::DIAMOND_SWORD());
@@ -857,12 +1474,12 @@ final class FactionCampaignService extends Task{
             $units[]=["npc"=>$npc,"role"=>$role,"next_path_tick"=>0,"path_waypoint"=>null];
         }
         $this->companions[$uuid]=["player"=>$player,"units"=>$units,"order"=>"follow","guard_x"=>$player->getPosition()->x,"guard_y"=>$player->getPosition()->y,"guard_z"=>$player->getPosition()->z,"last_heal"=>0,"last_rescue"=>0,"last_shot"=>0,"last_guardian_attack"=>0];
-        $player->sendMessage("Ã‚Â§aVoidLegion squad deployed: Ã‚Â§fGuardian, Archer, Medic and Demolition.");
+        $player->sendMessage("§aVoidLegion squad deployed: §fGuardian, Archer, Medic and Demolition.");
     }
     public function setCompanionOrder(Player $player,string $order):void{
         $uuid=$player->getUniqueId()->toString();
-        if(!isset($this->companions[$uuid])){$player->sendMessage("Ã‚Â§cYour VoidLegion squad is not deployed. Enter the Warzone using /spawn or /wild first.");return;}
-        if(!in_array($order,["follow","hold","guard"],true)){$player->sendMessage("Ã‚Â§cOrders: /f order <follow|hold|guard>");return;}
+        if(!isset($this->companions[$uuid])){$player->sendMessage("§cYour VoidLegion squad is not deployed. Enter the Warzone using /spawn or /wild first.");return;}
+        if(!in_array($order,["follow","hold","guard"],true)){$player->sendMessage("§cOrders: /f order <follow|hold|guard>");return;}
         $this->companions[$uuid]["order"]=$order;
         if($order==="guard"){
             $this->companions[$uuid]["guard_x"]=$player->getPosition()->x;
@@ -870,8 +1487,8 @@ final class FactionCampaignService extends Task{
             $this->companions[$uuid]["guard_z"]=$player->getPosition()->z;
         }
         foreach($this->companions[$uuid]["units"] as $unit){$unit["npc"]->setMotion(new Vector3(0.0,0.0,0.0));}
-        $message=match($order){"follow"=>"Ã‚Â§aYour squad is following you.","hold"=>"Ã‚Â§eYour squad has been ordered to hold position.","guard"=>"Ã‚Â§aYour squad is guarding this location."};
-        $player->sendMessage("Ã‚Â§6SQUAD ORDER Ã‚Â§8Ã‚Â» ".$message);
+        $message=match($order){"follow"=>"§aYour squad is following you.","hold"=>"§eYour squad has been ordered to hold position.","guard"=>"§aYour squad is guarding this location."};
+        $player->sendMessage("§6SQUAD ORDER §8>> ".$message);
     }
     private function despawnCompanions(string $uuid):void{
         $squad=$this->companions[$uuid]??null;
@@ -1002,7 +1619,7 @@ final class FactionCampaignService extends Task{
                         $potion->setMotion(new Vector3($dx/$distance*0.75,$dy/$distance*0.75+0.10,$dz/$distance*0.75));
                         $potion->spawnToAll();
                         $this->companions[$uuid]["last_heal"]=$this->tick;
-                        $player->sendMessage("Ã‚Â§aMedic threw a splash healing potion.");
+                        $player->sendMessage("§aMedic threw a splash healing potion.");
                     }
                 }
             }
@@ -1014,7 +1631,7 @@ final class FactionCampaignService extends Task{
                 $this->world->setBlockAt($gateX,$this->floorY-2,$gateZ,VanillaBlocks::AIR());
                 $this->world->setBlockAt($gateX,$this->floorY-1,$gateZ,VanillaBlocks::AIR());
                 $this->companions[$uuid]["last_rescue"]=$this->tick;
-                $player->sendMessage("Ã‚Â§aDemolition ally breached the rescue gate. Ã‚Â§7Get out!");
+                $player->sendMessage("§aDemolition ally breached the rescue gate. §7Get out!");
             }
             if($this->tick-(int)$squad["last_guardian_attack"]>=20){
                 $guardian=null;
@@ -1071,9 +1688,45 @@ final class FactionCampaignService extends Task{
             $dx=(int)$home["base_x"]-$player->getPosition()->x;
             $dz=(int)$home["base_z"]-$player->getPosition()->z;
             $distance=(int)round(sqrt($dx*$dx+$dz*$dz));
-            if($distance<=8){$player->sendTip("Ã‚Â§aÃ¢Å’â€“ HOME BASE: Ã‚Â§f".$home["name"]);continue;}
+            if($distance<=8){$player->sendTip("§a> HOME BASE: §f".$home["name"]);continue;}
             $direction=abs($dx)>abs($dz)?($dx>0?"E":"W"):($dz>0?"S":"N");
-            $player->sendTip("Ã‚Â§aÃ¢Å’â€“ HOME: Ã‚Â§f".$home["name"]." Ã‚Â§7".$distance."m Ã‚Â§f".$direction);
+            $player->sendTip("§a> HOME: §f".$home["name"]." §7".$distance."m §f".$direction);
+        }
+    }
+    /** Per-faction identity colour. All twenty factions get a distinct accent; the last four reuse a colour with a different pillar cap. */
+    private static function factionColor(int $index):DyeColor{
+        $colors=[DyeColor::RED(),DyeColor::YELLOW(),DyeColor::PURPLE(),DyeColor::LIGHT_BLUE(),DyeColor::LIME(),DyeColor::ORANGE(),DyeColor::MAGENTA(),DyeColor::CYAN(),DyeColor::BLUE(),DyeColor::GREEN(),DyeColor::PINK(),DyeColor::WHITE(),DyeColor::GRAY(),DyeColor::LIGHT_GRAY(),DyeColor::BROWN(),DyeColor::BLACK(),DyeColor::RED(),DyeColor::YELLOW(),DyeColor::PURPLE(),DyeColor::LIGHT_BLUE()];
+        return $colors[$index%count($colors)];
+    }
+    /** Coloured wool when the runtime exposes it; gold is the safe fallback (same guard pattern as MONSTER_SPAWNER / OBSIDIAN_SLAB elsewhere). */
+    private static function dyedWool(DyeColor $color):Block{
+        if(method_exists(VanillaBlocks::class,"WOOL")){
+            $block=VanillaBlocks::WOOL();
+            if(method_exists($block,"setColor")){$block->setColor($color);}
+            return $block;
+        }
+        return VanillaBlocks::GOLD();
+    }
+    /** Coloured glass when the runtime exposes it; plain glass is the safe fallback. */
+    private static function dyedGlass(DyeColor $color):Block{
+        if(method_exists(VanillaBlocks::class,"STAINED_GLASS")){
+            $block=VanillaBlocks::STAINED_GLASS();
+            if(method_exists($block,"setColor")){$block->setColor($color);}
+            return $block;
+        }
+        return VanillaBlocks::GLASS();
+    }
+    /** Freestanding named sign. The text is best-effort: if the runtime sign-tile API differs, the sign stays blank and the build continues. */
+    private function placeNamedSign(World $world,int $x,int $y,int $z,string $line1,string $line2):void{
+        if(!method_exists(VanillaBlocks::class,"OAK_SIGN")){return;}
+        $world->setBlockAt($x,$y,$z,VanillaBlocks::OAK_SIGN());
+        try{
+            $tile=$world->getTileAt($x,$y,$z);
+            if($tile instanceof Sign){
+                $tile->setText(new SignText($line1,$line2,"",""));
+            }
+        }catch(\Throwable){
+            // Blank sign: the marker still shows where the entrance is.
         }
     }
     private function getBaseFacing(array $f):array{
@@ -1091,7 +1744,7 @@ final class FactionCampaignService extends Task{
         }
         return [$fx,$fz,-$fz,$fx];
     }
-    private function buildDerp(World $world,array $f):void{
+    private function buildDerp(World $world,array $f,int $index=0):void{
         $cx=(int)$f["base_x"];
         $cz=(int)$f["base_z"];
         $y=$this->floorY;
@@ -1155,6 +1808,21 @@ final class FactionCampaignService extends Task{
                 $world->setBlockAt($ledgeX,$y-1,$ledgeZ,VanillaBlocks::STONE_BRICKS());
             }
         }
+
+        // Per-faction dressing (visual only; every validated cell/gate/channel block above is untouched).
+        // Coloured glass caps on top of the water-channel walls, and a wool doormat at the channel mouth.
+        $derpGlass=self::dyedGlass(self::factionColor($index));
+        $derpWool=self::dyedWool(self::factionColor($index));
+        for($forward=7;$forward<=14;++$forward){
+            foreach([-1,1] as $side){
+                [$wallX,$wallZ]=$point($side,$forward);
+                $world->setBlockAt($wallX,$y+4,$wallZ,$derpGlass);
+            }
+        }
+        foreach([-1,0,1] as $side){
+            [$matX,$matZ]=$point($side,15);
+            $world->setBlockAt($matX,$y,$matZ,$derpWool);
+        }
     }
     public function isNearDerp(Player $player):bool{
         if($this->world===null||$player->getWorld()!==$this->world){return false;}
@@ -1173,60 +1841,60 @@ final class FactionCampaignService extends Task{
     public function setHomeWaypoint(Player $player):void{
         $this->ensureWorld();
         if(!$this->mapReady||$this->world===null){
-            $player->sendMessage("Ã‚Â§eThe Warzone is still preparing. Try setting your faction waypoint again shortly.");
+            $player->sendMessage("§eThe Warzone is still preparing. Try setting your faction waypoint again shortly.");
             return;
         }
         $home=$this->factions[0];
         $target=new Position((int)$home["base_x"]+0.5,$this->floorY+1,(int)$home["base_z"]+0.5,$this->world);
         $player->setSpawn($target);
-        $player->sendMessage("Ã‚Â§aHome waypoint set: Ã‚Â§f".$home["name"]." Ã‚Â§7Ã¢â‚¬â€ your HUD direction marker and respawn point now lead to your faction base.");
-        $player->sendMessage("Ã‚Â§7Base coordinates: Ã‚Â§fX ".(int)$home["base_x"]." Ã‚Â§7| Ã‚Â§fZ ".(int)$home["base_z"]);
+        $player->sendMessage("§aHome waypoint set: §f".$home["name"]." §7— your HUD direction marker and respawn point now lead to your faction base.");
+        $player->sendMessage("§7Base coordinates: §fX ".(int)$home["base_x"]." §7| §fZ ".(int)$home["base_z"]);
         if($player->getWorld()!==$this->world){
-            $player->sendMessage("Ã‚Â§eEnter the Faction Warzone for the compass to guide you toward the base.");
+            $player->sendMessage("§eEnter the Faction Warzone for the compass to guide you toward the base.");
         }
     }
     public function sendToSpawn(Player $player):void{
         $this->ensureWorld();
-        if(!$this->mapReady){$player->sendMessage("Ã‚Â§eFaction Warzone is generating its terrain and bases. Open the menu again in a moment.");return;}
-        if($this->isRaiding($player)){$player->sendMessage("Ã‚Â§cUse /faction raidstop before returning to spawn.");return;}
+        if(!$this->mapReady){$player->sendMessage("§eFaction Warzone is generating its terrain and bases. Open the menu again in a moment.");return;}
+        if($this->isRaiding($player)){$player->sendMessage("§cUse /faction raidstop before returning to spawn.");return;}
         $player->teleport($this->world->getSafeSpawn());
         $this->spawnCompanions($player);
-        $player->sendMessage("Ã‚Â§6Faction Warzone Ã‚Â§7Ã¢â‚¬â€ jump from the spaceship into the water landing, then fight across the Warzone toward 20 faction bases.");
+        $player->sendMessage("§6Faction Warzone §7— jump from the spaceship into the water landing, then fight across the Warzone toward 20 faction bases.");
     }
     public function sendToWild(Player $player):void{
         $this->ensureWorld();
         if(!$this->mapReady||$this->world===null){
-            $player->sendMessage("Ã‚Â§eThe Warzone is still preparing. Try /wild again shortly.");
+            $player->sendMessage("§eThe Warzone is still preparing. Try /wild again shortly.");
             return;
         }
-        if($this->isRaiding($player)){$player->sendMessage("Ã‚Â§cUse /faction raidstop before entering the wilderness.");return;}
+        if($this->isRaiding($player)){$player->sendMessage("§cUse /faction raidstop before entering the wilderness.");return;}
         $angle=deg2rad(random_int(0,359));
         $radius=random_int(30,108);
         $x=(int)round(cos($angle)*$radius);
         $z=(int)round(sin($angle)*$radius);
         $player->teleport(new Position($x+0.5,$this->floorY+1,$z+0.5,$this->world));
         $this->spawnCompanions($player);
-        $player->sendMessage("Ã‚Â§cWILDERNESS Ã‚Â§7Ã¢â‚¬â€ fight across the Warzone, watch the faction lanes and avoid enemy derps.");
+        $player->sendMessage("§cWILDERNESS §7— fight across the Warzone, watch the faction lanes and avoid enemy derps.");
     }
     public function startRaid(Player $player,string $factionId):void{
         $this->ensureWorld();
-        if(!$this->mapReady){$player->sendMessage("Ã‚Â§eThe faction map is still generating. Try again in a moment.");return;}
+        if(!$this->mapReady){$player->sendMessage("§eThe faction map is still generating. Try again in a moment.");return;}
         $uuid=$player->getUniqueId()->toString();
-        if(isset($this->raidSessions[$uuid])){$player->sendMessage("Ã‚Â§cYou are already raiding a base.");return;}
-        if($this->plugin->getBotMatches()->isBusy($player)||$this->plugin->getBotTeamMatches()->isBusy($player)||$this->plugin->getPracticeMatches()->isInMatch($player)){$player->sendMessage("Ã‚Â§cLeave your current Practice match before raiding.");return;}
+        if(isset($this->raidSessions[$uuid])){$player->sendMessage("§cYou are already raiding a base.");return;}
+        if($this->plugin->getBotMatches()->isBusy($player)||$this->plugin->getBotTeamMatches()->isBusy($player)||$this->plugin->getPracticeMatches()->isInMatch($player)){$player->sendMessage("§cLeave your current Practice match before raiding.");return;}
         $index=null;foreach($this->factions as $i=>$f){if($f["id"]===$factionId){$index=$i;break;}}
-        if($index===null){$player->sendMessage("Ã‚Â§cFaction not found.");return;}
+        if($index===null){$player->sendMessage("§cFaction not found.");return;}
         $f=$this->factions[$index];
         if((bool)($f["base_breached"]??false)){
-            $player->sendMessage("Ãƒâ€šÃ‚Â§cThat base has already been breached this season. It cannot be farmed again.");
+            $player->sendMessage("§cThat base has already been breached this season. It cannot be farmed again.");
             return;
         }
         $cx=(int)$f["base_x"];$cz=(int)$f["base_z"];$y=$this->floorY;
         [$fx,$fz,$rx,$rz]=$this->getBaseFacing($f);
         $snapshot=PlayerStateSnapshot::capture($player);
         $player->getInventory()->clearAll();$player->getArmorInventory()->clearAll();
-        $player->getInventory()->setItem(0,VanillaItems::DIAMOND_SWORD()->setCustomName("Ã‚Â§bRaidbreaker"));
-        $player->getInventory()->setItem(1,VanillaItems::BOW()->setCustomName("Ã‚Â§6Void Recurve"));
+        $player->getInventory()->setItem(0,VanillaItems::DIAMOND_SWORD()->setCustomName("§bRaidbreaker"));
+        $player->getInventory()->setItem(1,VanillaItems::BOW()->setCustomName("§6Void Recurve"));
         $player->getInventory()->setItem(2,VanillaItems::ARROW()->setCount(64));
         $player->getInventory()->setItem(3,VanillaItems::GOLDEN_APPLE()->setCount(8));
         $player->getInventory()->setItem(4,VanillaItems::SPLASH_POTION()->setType(PotionType::HEALING()));
@@ -1246,15 +1914,22 @@ final class FactionCampaignService extends Task{
             $lateral=(($i%3)-1)*2.0;
             $back=2.0+intdiv($i,3)*2.0;
             $npc=new Human(new Location($cx+$rx*$lateral-$fx*$back,$y+1,$cz+$rz*$lateral-$fz*$back,$this->world,0.0,0.0),BotMatchService::createBotSkin());
-            $npc->setNameTag("Ã‚Â§c".$member["name"]." Ã‚Â§7[".$f["name"]."]");$npc->setNameTagVisible(true);$npc->setNameTagAlwaysVisible(true);
+            $npc->setNameTag("§c".$member["name"]." §7[".$f["name"]."]");$npc->setNameTagVisible(true);$npc->setNameTagAlwaysVisible(true);
             $npc->getInventory()->setItem(0,$member["weapon"]==="bow"?VanillaItems::BOW():VanillaItems::DIAMOND_SWORD());
             $npc->getInventory()->setItem(1,VanillaItems::ARROW()->setCount(64));
             $npc->getInventory()->setItem(2,VanillaItems::GOLDEN_APPLE()->setCount(4));
             $npc->getArmorInventory()->setHelmet(VanillaItems::DIAMOND_HELMET());$npc->getArmorInventory()->setChestplate(VanillaItems::DIAMOND_CHESTPLATE());$npc->getArmorInventory()->setLeggings(VanillaItems::DIAMOND_LEGGINGS());$npc->getArmorInventory()->setBoots(VanillaItems::DIAMOND_BOOTS());
+            // Raid defenders fight in their member's gear tier, like the
+            // rest of the faction — a tier-4 defender is a God Set defender.
+            $defenderStats=self::gearTierStats((int)($member["gear_tier"]??0),AiFactionPersonality::gearFocus(AiFactionPersonality::archetype((string)$f["id"])));
+            $npc->setMaxHealth((float)$defenderStats["health"]);
+            $npc->setHealth((float)$defenderStats["health"]);
             $npc->spawnToAll();$defenders[]=$npc;$defenderMembers[$npc->getId()]=$member;
         }
         $this->raidSessions[$uuid]=["player"=>$player,"faction_index"=>$index,"snapshot"=>$snapshot,"defenders"=>$defenders,"defender_members"=>$defenderMembers,"last_shot"=>0,"next_attack"=>[],"next_heal"=>[],"defenders_cleared"=>false,"vault_loot"=>[]];
-        $player->sendMessage("Ã‚Â§cRAID STARTED: Ã‚Â§f".$f["name"]." Ã‚Â§7Ã¢â‚¬â€ defeat ".$count." AI defenders to breach the vault.");
+        $player->sendMessage("§cRAID STARTED: §f".$f["name"]." §7— defeat ".$count." AI defenders to breach the vault.");
+        // Starting a raid is the final onboarding step.
+        $this->plugin->getOnboarding()->recordRaid($uuid);
     }
     private function runOrganicDrama():void{
         if(!$this->plugin->getAdminControls()->isDramaEnabled()){return;}
@@ -1266,7 +1941,7 @@ final class FactionCampaignService extends Task{
                 $member=$f["members"][$memberIndex];
                 array_splice($this->factions[$index]["members"],$memberIndex,1);
                 $this->save();
-                $line="Ã‚Â§7[LFF] Ã‚Â§f".$member["name"]." Ã‚Â§7got kicked from Ã‚Â§c".$f["name"]." Ã‚Â§7after a loot/leadership dispute. Looking for a new faction.";
+                $line="§7[LFF] §f".$member["name"]." §7got kicked from §c".$f["name"]." §7after a loot/leadership dispute. Looking for a new faction.";
                 $this->plugin->getServer()->broadcastMessage($line);
                 $this->plugin->getHistory()->record("faction_leave",$member["id"],$f["id"],$f["id"],$member["name"]." left ".$f["name"]." after a faction dispute",5);
             }
@@ -1274,7 +1949,7 @@ final class FactionCampaignService extends Task{
         if(random_int(1,3)===1){
             $celebrities=$this->plugin->getHistory()->getCelebrities();
             $celebrity=$celebrities[array_rand($celebrities)];
-            $lines=["Ã‚Â§8[Global] Ã‚Â§c".$celebrity["name"]."Ã‚Â§7: Warzone is free loot if you can hold your ground.","Ã‚Â§8[Global] Ã‚Â§6".$celebrity["name"]."Ã‚Â§7: Buying rare books. Bring something worth my time.","Ã‚Â§8[Global] Ã‚Â§d".$celebrity["name"]."Ã‚Â§7: Your faction's recent record is being noticed."];
+            $lines=["§8[Global] §c".$celebrity["name"]."§7: Warzone is free loot if you can hold your ground.","§8[Global] §6".$celebrity["name"]."§7: Buying rare books. Bring something worth my time.","§8[Global] §d".$celebrity["name"]."§7: Your faction's recent record is being noticed."];
             $this->plugin->getServer()->broadcastMessage($lines[array_rand($lines)]);
         }
     }
@@ -1294,6 +1969,10 @@ final class FactionCampaignService extends Task{
         if($this->tick%5===0){$this->applyDerpCurrents();$this->updateCompanionMovement();$this->updateLandRush();$this->updateAiFactionAgents();}
         if($this->tick%20===0){$this->updateVaultRegen();}
         if($this->tick%1200===0){$this->updateAiGearProgression();$this->expandAiTerritories();}
+        // KOTH capture runs every tick (+1 progress/tick, 6000 ticks = 5 min). It must NOT
+        // live in updateWorldEvents(): that only runs once per second (tick%20), so a
+        // per-call increment there is per-second, not per-tick.
+        if($this->activeKoth!==[]){$this->updateKoth();}
         if($this->tick%20!==0){return;}
         foreach(array_keys($this->raidSessions) as $uuid){
             $session=$this->raidSessions[$uuid];$player=$session["player"];
@@ -1304,6 +1983,12 @@ final class FactionCampaignService extends Task{
                 if(!($this->raidSessions[$uuid]["defenders_cleared"]??false)){
                     $this->raidSessions[$uuid]["defenders_cleared"]=true;
                     $player->sendMessage("DEFENDERS CLEARED - open the faction vault chest to extract the loot.");
+                    $thiefFaction=$this->plugin->getDatabase()->getFactionForPlayer($player->getUniqueId()->toString());
+                    $victimId=(string)($this->factions[(int)$session["faction_index"]]["id"]??"");
+                    if($thiefFaction!==null && $victimId!==""){
+                        $stolen=$this->plugin->getFactionTerritory()->stealPoints("ai:".$victimId,(string)$thiefFaction["faction_id"]);
+                        if($stolen>0){$player->sendMessage("§6RAID BREACH §7— your faction stole §e".$stolen." §7faction points from §f".$this->factions[(int)$session["faction_index"]]["name"]."§7!");}
+                    }
                 }
                 continue;
             }
@@ -1339,7 +2024,8 @@ final class FactionCampaignService extends Task{
                         $this->shoot($npc,$player);
                         $this->raidSessions[$uuid]["next_attack"][$npc->getId()]=$this->tick+40;
                     }elseif(!$bow && $distance<=3.2 && $this->tick>=$nextAttack){
-                        $player->attack(new EntityDamageByEntityEvent($npc,$player,EntityDamageEvent::CAUSE_ENTITY_ATTACK,4.0));
+                        $defenderStats=self::gearTierStats((int)($member["gear_tier"]??0));
+                        $player->attack(new EntityDamageByEntityEvent($npc,$player,EntityDamageEvent::CAUSE_ENTITY_ATTACK,(float)$defenderStats["damage"]));
                         $this->raidSessions[$uuid]["next_attack"][$npc->getId()]=$this->tick+20;
                     }
                 }
@@ -1350,17 +2036,34 @@ final class FactionCampaignService extends Task{
         $this->updateFactionSentries();
         $this->updateCompanions();
         $this->updateAutonomousSkirmish();
+        $this->updateAiRaidParties();
         $this->updateWorldEvents();
-        if($this->tick%1200===0&&$this->activeSkirmish===[]){$this->startAutonomousSkirmish();}
+        if($this->tick%1200===0&&$this->activeSkirmish===[]){$this->startAutonomousSkirmish();$this->maybeStageAiPlayerRaids();}
     }
     /** Spawn and steer visible AI faction workers, builders and scouts. */
     private function updateAiFactionAgents() : void{
         if(!$this->mapReady || $this->world===null || !$this->plugin->getAdminControls()->isCampaignsEnabled()){return;}
         if($this->tick%200===0){$this->reconcileAiFactionAgents();}
+        // Expired event assignments release their scouts back to normal duty.
+        foreach($this->aiEventAssignments as $fid=>$assignment){
+            if($this->tick>=(int)($assignment["until"]??0)){$this->clearAiEventAssignment((string)$fid,(string)($assignment["event"]??""));}
+        }
         foreach($this->aiAgents as $factionId=>&$roles){
             foreach($roles as $role=>&$agent){
                 $npc=$agent["npc"];
                 if(!$npc instanceof Human || $npc->isClosed() || !$npc->isAlive()){unset($roles[$role]);continue;}
+                // Awareness: a health drop means someone is hitting this agent.
+                // Notice it, remember who, and react instead of standing there.
+                $npcId=$npc->getId();
+                $lastHealth=(float)($this->agentLastHealth[$npcId]??$npc->getMaxHealth());
+                $this->agentLastHealth[$npcId]=$npc->getHealth();
+                if($npc->getHealth()<$lastHealth-0.5){
+                    $this->onAiAgentAttacked((string)$factionId,(string)$role,$agent);
+                }
+                // Pot when hurt, like a player would — before the next decision.
+                if($npc->getHealth()<$npc->getMaxHealth()*0.55){
+                    $this->npcUseHeal($npc,$this->tick);
+                }
                 if($role==="scout"){
                     $this->updateAiScout($factionId,$agent);
                 }elseif($role==="worker"){
@@ -1374,14 +2077,43 @@ final class FactionCampaignService extends Task{
         unset($roles);
     }
 
+    /**
+     * A visible AI agent was just damaged. Find who did it (nearest player),
+     * raise the faction's grudge, flee non-fighters to base, and call for help
+     * so the captain and nearby agents converge on the attacker.
+     */
+    private function onAiAgentAttacked(string $factionId,string $role,array &$agent) : void{
+        $npc=$agent["npc"]??null;
+        if(!$npc instanceof Human || $this->world===null){return;}
+        $attacker=null;$nearest=144.0;
+        foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
+            if($player->getWorld()!==$this->world){continue;}
+            $d=$npc->getPosition()->distanceSquared($player->getPosition());
+            if($d<$nearest){$nearest=$d;$attacker=$player;}
+        }
+        if(!$attacker instanceof Player){return;}
+        $factionName=$factionId;
+        foreach($this->factions as $f){if((string)$f["id"]===$factionId){$factionName=(string)$f["name"];break;}}
+        $opponentKey=$this->playerFactionId($attacker);
+        $this->plugin->getAiFactionDirector()->addGrudge($factionId,$opponentKey,$role==="scout"?6:5);
+        $this->aiSupportCall[$factionId]=$this->tick+600;
+        $agent["fleeing_until"]=$this->tick+400;
+        if($role==="scout"){$agent["phase"]=2;}
+        $this->plugin->getHistory()->record("ai_agent_attacked",$factionId,$opponentKey,$factionId,
+            $factionName." ".$role." was attacked by ".$attacker->getName()." and fell back to base; grudge raised",5);
+        $this->announceAiChat($factionId,$factionName,"retreat",$attacker->getName());
+    }
+
     private function reconcileAiFactionAgents() : void{
         foreach($this->factions as $faction){
             $id=(string)$faction["id"];
             if(!isset($this->aiAgents[$id]["scout"]) || $this->aiAgents[$id]["scout"]["npc"]->isClosed()){
                 [$fx,$fz]=$this->getBaseFacing($faction);
                 $x=(int)$faction["base_x"]+$fx*7+0.5;$z=(int)$faction["base_z"]+$fz*7+0.5;
-                $npc=$this->createAiAgent($faction["members"][3]["name"]??"Scout",$faction["name"],"SCOUT",new Location($x,$this->floorY+1,$z,$this->world,0.0,0.0),VanillaItems::IRON_SWORD());
-                $this->aiAgents[$id]["scout"]=["npc"=>$npc,"phase"=>1,"dir_x"=>(float)$fx,"dir_z"=>(float)$fz,"base_x"=>(float)$faction["base_x"],"base_z"=>(float)$faction["base_z"],"last_target_refresh"=>0,"last_report_tick"=>0,"target_id"=>""];
+                $personality=AiFactionPersonality::forFaction($id);
+                $scoutMember=$faction["members"][3]??$faction["members"][0];
+                $npc=$this->createAiAgent($scoutMember["name"]??"Scout",$faction["name"],"SCOUT",new Location($x,$this->floorY+1,$z,$this->world,0.0,0.0),VanillaItems::IRON_SWORD(),(int)($scoutMember["gear_tier"]??0),(string)$personality["gear_focus"],(string)($scoutMember["archetype"]??"runner"));
+                $this->aiAgents[$id]["scout"]=["npc"=>$npc,"phase"=>1,"dir_x"=>(float)$fx,"dir_z"=>(float)$fz,"base_x"=>(float)$faction["base_x"],"base_z"=>(float)$faction["base_z"],"last_target_refresh"=>0,"last_report_tick"=>0,"target_id"=>"","fleeing_until"=>0,"next_heal"=>0,"next_pearl"=>0,"next_attack"=>0,"last_x"=>0.0,"last_z"=>0.0,"last_move_tick"=>0,"stuck_offset"=>0];
             }
             $state=$this->plugin->getAiFactionDirector()->getFactionState($id);
             $expansionStep=(int)($state["expansion"]??0);
@@ -1391,21 +2123,25 @@ final class FactionCampaignService extends Task{
                 $claimX=(int)$faction["base_x"]+$odx;$claimZ=(int)$faction["base_z"]+$odz;
                 $cx=(($claimX>>4)<<4)+8;$cz=(($claimZ>>4)<<4)+8;
                 if(!isset($this->aiAgents[$id]["worker"]) || $this->aiAgents[$id]["worker"]["npc"]->isClosed()){
-                    $npc=$this->createAiAgent($faction["members"][4]["name"]??"Miner",$faction["name"],"MINER",new Location($cx+2.5,8.0,$cz+3.5,$this->world,0.0,0.0),VanillaItems::IRON_PICKAXE());
-                    $this->aiAgents[$id]["worker"]=["npc"=>$npc,"node"=>0,"next_mine_tick"=>$this->tick+40,"centre_x"=>(float)$cx,"centre_z"=>(float)$cz,"expansion_step"=>$expansionStep];
+                    $personality=AiFactionPersonality::forFaction($id);
+                    $workerMember=$faction["members"][4]??$faction["members"][0];
+                    $npc=$this->createAiAgent($workerMember["name"]??"Miner",$faction["name"],"MINER",new Location($cx+2.5,$this->floorY+1.0,$cz+3.5,$this->world,0.0,0.0),VanillaItems::IRON_PICKAXE(),(int)($workerMember["gear_tier"]??0),(string)$personality["gear_focus"],(string)($workerMember["archetype"]??"attack"));
+                    $this->aiAgents[$id]["worker"]=["npc"=>$npc,"node"=>0,"next_mine_tick"=>$this->tick+40,"centre_x"=>(float)$cx,"centre_z"=>(float)$cz,"expansion_step"=>$expansionStep,"fleeing_until"=>0,"next_heal"=>0];
                 }elseif((int)$this->aiAgents[$id]["worker"]["expansion_step"]!==$expansionStep){
                     $worker=$this->aiAgents[$id]["worker"];
-                    $worker["npc"]->teleport(new Location($cx+2.5,8.0,$cz+3.5,$this->world,0.0,0.0));
+                    $worker["npc"]->teleport(new Location($cx+2.5,$this->floorY+1.0,$cz+3.5,$this->world,0.0,0.0));
                     $worker["npc"]->setMotion(new Vector3(0.0,0.0,0.0));
                     $worker["centre_x"]=(float)$cx;$worker["centre_z"]=(float)$cz;$worker["node"]=0;$worker["next_mine_tick"]=$this->tick+40;$worker["expansion_step"]=$expansionStep;
                     $this->aiAgents[$id]["worker"]=$worker;
                 }
                 if(!isset($this->aiAgents[$id]["builder"]) || $this->aiAgents[$id]["builder"]["npc"]->isClosed()){
-                    $npc=$this->createAiAgent($faction["members"][1]["name"]??"Builder",$faction["name"],"BUILDER",new Location($cx+1.5,9.0,$cz+0.5,$this->world,0.0,0.0),VanillaBlocks::STONE_BRICKS()->asItem());
-                    $this->aiAgents[$id]["builder"]=["npc"=>$npc,"step"=>0,"last_build_tick"=>$this->tick+20,"centre_x"=>(float)$cx,"centre_z"=>(float)$cz,"expansion_step"=>$expansionStep];
+                    $personality=AiFactionPersonality::forFaction($id);
+                    $builderMember=$faction["members"][1]??$faction["members"][0];
+                    $npc=$this->createAiAgent($builderMember["name"]??"Builder",$faction["name"],"BUILDER",new Location($cx+1.5,$this->floorY+1.0,$cz+0.5,$this->world,0.0,0.0),VanillaBlocks::STONE_BRICKS()->asItem(),(int)($builderMember["gear_tier"]??0),(string)$personality["gear_focus"],(string)($builderMember["archetype"]??"tank"));
+                    $this->aiAgents[$id]["builder"]=["npc"=>$npc,"step"=>0,"last_build_tick"=>$this->tick+20,"centre_x"=>(float)$cx,"centre_z"=>(float)$cz,"expansion_step"=>$expansionStep,"fleeing_until"=>0,"next_heal"=>0];
                 }elseif((int)$this->aiAgents[$id]["builder"]["expansion_step"]!==$expansionStep){
                     $builder=$this->aiAgents[$id]["builder"];
-                    $builder["npc"]->teleport(new Location($cx+1.5,9.0,$cz+0.5,$this->world,0.0,0.0));
+                    $builder["npc"]->teleport(new Location($cx+1.5,$this->floorY+1.0,$cz+0.5,$this->world,0.0,0.0));
                     $builder["npc"]->setMotion(new Vector3(0.0,0.0,0.0));
                     $builder["centre_x"]=(float)$cx;$builder["centre_z"]=(float)$cz;$builder["step"]=0;$builder["last_build_tick"]=$this->tick+20;$builder["expansion_step"]=$expansionStep;
                     $this->aiAgents[$id]["builder"]=$builder;
@@ -1414,15 +2150,16 @@ final class FactionCampaignService extends Task{
         }
     }
 
-    private function createAiAgent(string $name,string $factionName,string $role,Location $location,\pocketmine\item\Item $tool) : Human{
+    private function createAiAgent(string $name,string $factionName,string $role,Location $location,\pocketmine\item\Item $tool,int $tier=0,string $focus="balanced",string $archetype="attack") : Human{
         $npc=new Human($location,BotMatchService::createBotSkin());
-        $npc->setNameTag("\xC2\xA7b".$name." \xC2\xA77[\xC2\xA7f".$factionName." \xC2\xA78| \xC2\xA7e".$role."\xC2\xA77]");
+        $stats=self::gearTierStats($tier,$focus);
+        $npc->setNameTag("\xC2\xA7b".$name." \xC2\xA77[\xC2\xA7f".$factionName." \xC2\xA78| \xC2\xA7e".$role." \xC2\xA78| \xC2\xA76".$stats["set_name"]."\xC2\xA77]");
         $npc->setNameTagVisible(true);$npc->setNameTagAlwaysVisible(true);
-        $npc->getInventory()->setItem(0,$tool);
-        $npc->getArmorInventory()->setHelmet(VanillaItems::IRON_HELMET());
-        $npc->getArmorInventory()->setChestplate(VanillaItems::IRON_CHESTPLATE());
-        $npc->getArmorInventory()->setLeggings(VanillaItems::IRON_LEGGINGS());
-        $npc->getArmorInventory()->setBoots(VanillaItems::IRON_BOOTS());
+        $this->equipAgentGear($npc,$tier,$archetype,$focus);
+        // Keep the requested tool in hand when it is not the gear weapon.
+        if($tool->getTypeId()!==VanillaItems::IRON_SWORD()->getTypeId() && $tool->getTypeId()!==VanillaItems::BOW()->getTypeId()){
+            $npc->getInventory()->setItem(0,$tool);
+        }
         $npc->spawnToAll();
         return $npc;
     }
@@ -1430,6 +2167,15 @@ final class FactionCampaignService extends Task{
     private function steerAiAgent(Human $npc,float $targetX,float $targetZ,float $speed) : float{
         $position=$npc->getPosition();$dx=$targetX-$position->x;$dz=$targetZ-$position->z;
         $distance=sqrt($dx*$dx+$dz*$dz);
+        // No walking into lava or off the world: refuse a destination whose
+        // floor block is lava, and never steer below the warzone floor.
+        if($this->world!==null){
+            $floorBlock=$this->world->getBlockAt((int)floor($targetX),$this->floorY,(int)floor($targetZ));
+            if($floorBlock->getTypeId()===VanillaBlocks::LAVA()->getTypeId()){
+                $npc->setMotion(new Vector3(0.0,$npc->getMotion()->y,0.0));
+                return $distance;
+            }
+        }
         if($distance>0.75){
             $npc->setMotion(new Vector3($dx/$distance*$speed,$npc->getMotion()->y,$dz/$distance*$speed));
             $npc->setRotation(rad2deg(atan2(-$dx,$dz)),0.0);
@@ -1439,13 +2185,216 @@ final class FactionCampaignService extends Task{
         return $distance;
     }
 
+    /** Nearest player to $npc within $range blocks, or null. */
+    private function nearestPlayerTo(Human $npc,float $range) : ?Player{
+        $best=null;$bestDist=$range*$range;
+        foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
+            if($player->getWorld()!==$npc->getWorld() || !$player->isAlive()){continue;}
+            $d=$npc->getPosition()->distanceSquared($player->getPosition());
+            if($d<$bestDist){$bestDist=$d;$best=$player;}
+        }
+        return $best;
+    }
+
+    /**
+     * Smart PvP hunt target for a scout: the nearest player in the warzone,
+     * but only when the brain says the fight is winnable and not bait.
+     * Weighs numbers, gear (worn armour), health, and fight memory.
+     */
+    private function findHuntTarget(string $factionId,array $faction,Human $scout) : ?Player{
+        $personality=AiFactionPersonality::forFaction($factionId);
+        $archetype=(string)$personality["archetype"];
+        $target=$this->nearestPlayerTo($scout,48.0);
+        if(!$target instanceof Player){return null;}
+        $opponentKey=$this->playerFactionId($target);
+        $grudge=$this->plugin->getAiFactionDirector()->getGrudge($factionId,$opponentKey);
+        // Only hunters and the aggrieved go looking for a fight; grinders
+        // and traders only fight when the grudge is already burning.
+        if(!in_array($archetype,["aggressive","raider","opportunistic"],true) && $grudge<30){return null;}
+        $ourStrength=count($faction["members"])*10+(int)($faction["power"]??0);
+        $leaderTier=0;
+        foreach($faction["members"] as $member){$leaderTier=max($leaderTier,(int)($member["gear_tier"]??0));}
+        $nearbyAllies=1;
+        foreach(($this->aiAgents[$factionId]??[]) as $agent){
+            $other=$agent["npc"]??null;
+            if($other instanceof Human && !$other->isClosed() && $other->isAlive()
+                && $other->getPosition()->distanceSquared($scout->getPosition())<=900.0){++$nearbyAllies;}
+        }
+        $nearbyEnemies=0;
+        foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
+            if($player->getWorld()===$this->world && $player->isAlive()
+                && $player->getPosition()->distanceSquared($target->getPosition())<=400.0){++$nearbyEnemies;}
+        }
+        $assessment=AiFactionBrain::assessFight(
+            (float)$ourStrength,100.0+$this->estimatePlayerGearScore($target)*40.0,
+            $nearbyAllies,$nearbyEnemies,
+            $scout->getHealth()/max(1.0,$scout->getMaxHealth()),
+            $target->getHealth()/max(1.0,$target->getMaxHealth()),
+            (float)$leaderTier,$this->estimatePlayerGearScore($target)
+        );
+        if(!in_array($assessment["action"],["engage","skirmish"],true)){return null;}
+        $memory=$this->plugin->getAiFactionDirector()->getFactionMemory($factionId);
+        if(!AiFactionBrain::shouldChase($memory,$opponentKey,time(),$nearbyAllies,$nearbyEnemies,$target->getHealth()/max(1.0,$target->getMaxHealth()))){return null;}
+        return $target;
+    }
+
+    /**
+     * Chase and fight a player like a player would: cut them off at their
+     * predicted position, pearl (teleport) to close a long gap, hit when in
+     * range, and break off at the personality retreat threshold to regroup.
+     */
+    private function huntPlayer(string $factionId,array &$agent,Player $target,float $damage) : void{
+        $npc=$agent["npc"];
+        $pos=$npc->getPosition();$tpos=$target->getPosition();
+        $distance=sqrt(($tpos->x-$pos->x)**2+($tpos->z-$pos->z)**2);
+        $healthRatio=$npc->getHealth()/max(1.0,$npc->getMaxHealth());
+        $retreatAt=AiFactionPersonality::retreatHealthRatio(AiFactionPersonality::archetype($factionId));
+        if($healthRatio<$retreatAt){
+            $agent["fleeing_until"]=$this->tick+400;
+            $agent["phase"]=2;
+            return;
+        }
+        // Ender pearl: a gap over 30 blocks is closed by teleport, not a walk.
+        if($distance>30.0 && $this->tick>=(int)($agent["next_pearl"]??0)){
+            $angle=atan2($pos->x-$tpos->x,$pos->z-$tpos->z);
+            $npc->teleport(new Location($tpos->x+sin($angle)*8.0,$tpos->y,$tpos->z+cos($angle)*8.0,$this->world,0.0,0.0));
+            $npc->setMotion(new Vector3(0.0,0.0,0.0));
+            $agent["next_pearl"]=$this->tick+600;
+            return;
+        }
+        // Predict where they are going and cut them off.
+        $velocity=$target->getMotion();
+        $predicted=AiFactionBrain::predictPosition(
+            [$tpos->x,$tpos->y,$tpos->z],[$velocity->x*20.0,$velocity->y*20.0,$velocity->z*20.0],
+            min(3.0,$distance/5.0)
+        );
+        $this->steerAiAgent($npc,(float)$predicted[0],(float)$predicted[2],0.25);
+        if($distance<=3.2 && $this->tick>=(int)($agent["next_attack"]??0)){
+            $target->attack(new EntityDamageByEntityEvent($npc,$target,EntityDamageEvent::CAUSE_ENTITY_ATTACK,$damage));
+            $agent["next_attack"]=$this->tick+20;
+        }
+    }
+
     private function updateAiScout(string $factionId,array &$agent) : void{
         $faction=null;$target=null;
         foreach($this->factions as $candidate){
             if((string)$candidate["id"]===$factionId){$faction=$candidate;break;}
         }
         if($faction===null){return;}
+        $npc=$agent["npc"];
         $state=$this->plugin->getAiFactionDirector()->getFactionState($factionId);
+        $personality=AiFactionPersonality::forFaction($factionId);
+        $leaderTier=0;
+        foreach($faction["members"] as $member){$leaderTier=max($leaderTier,(int)($member["gear_tier"]??0));}
+        $stats=self::gearTierStats($leaderTier,(string)$personality["gear_focus"]);
+        // Stuck detection: an agent that has not moved in 5 seconds sidesteps
+        // perpendicular to its heading instead of grinding against a wall.
+        $pos=$npc->getPosition();
+        if($this->tick-(int)($agent["last_move_tick"]??0)>=100){
+            $moved=hypot($pos->x-(float)($agent["last_x"]??$pos->x),$pos->z-(float)($agent["last_z"]??$pos->z));
+            if($moved<0.5){$agent["stuck_offset"]=(($agent["stuck_offset"]??0)===0)?8.0:0.0;}
+            $agent["last_x"]=$pos->x;$agent["last_z"]=$pos->z;$agent["last_move_tick"]=$this->tick;
+        }
+        $sideX=0.0;$sideZ=0.0;
+        if((float)($agent["stuck_offset"]??0.0)!==0.0){
+            $sideX=(float)$agent["dir_z"]*(float)$agent["stuck_offset"];
+            $sideZ=-(float)$agent["dir_x"]*(float)$agent["stuck_offset"];
+        }
+        // 1) Fleeing: run home, heal up, then resume. Never fight while fleeing.
+        if($this->tick<(int)($agent["fleeing_until"]??0)){
+            $distance=$this->steerAiAgent($npc,(float)$agent["base_x"]+0.5+$sideX,(float)$agent["base_z"]+0.5+$sideZ,0.25);
+            if($distance<=1.5 && $npc->getHealth()<$npc->getMaxHealth()){
+                $npc->setHealth($npc->getMaxHealth());
+                $agent["fleeing_until"]=0;
+            }
+            return;
+        }
+        // 2) KOTH: hold the hill (existing behaviour, kept).
+        if($this->activeKoth!==[] && ($agent["koth"]??false)){
+            $bx=(int)$this->activeKoth["x"]+0.5;$bz=(int)$this->activeKoth["z"]+0.5;
+            $distance=$this->steerAiAgent($agent["npc"],$bx,$bz,0.17);
+            $agent["phase"]=$distance<=1.2?2:1;
+            return;
+        }
+        // 3) Envoy: loot the assigned chest (guarded tiers need gear to match).
+        if(isset($agent["envoy"]) && is_array($agent["envoy"])){
+            $envoy=$agent["envoy"];
+            $distance=$this->steerAiAgent($npc,(float)$envoy["x"]+0.5+$sideX,(float)$envoy["z"]+0.5+$sideZ,0.22);
+            if($distance<=1.5){$this->claimEnvoyChest($factionId,$agent);}
+            return;
+        }
+        // 4) LMS: get in the arena and fight whoever holds it.
+        if(($agent["lms"]??false) && $this->world!==null){
+            $spawn=$this->world->getSpawnLocation();
+            $cx=(float)$spawn->x+60.0;$cz=(float)$spawn->z;
+            $inArena=hypot($pos->x-$cx,$pos->z-$cz)<=25.0;
+            if(!$inArena){
+                $this->steerAiAgent($npc,$cx+$sideX,$cz+$sideZ,0.22);
+                return;
+            }
+            $holder=$this->nearestPlayerTo($npc,25.0);
+            if($holder instanceof Player){
+                $this->huntPlayer($factionId,$agent,$holder,(float)$stats["damage"]);
+            }else{
+                $this->steerAiAgent($npc,$cx,$cz,0.12);
+            }
+            return;
+        }
+        // 5) Outpost: stand on the point and capture it (the outpost service
+        // counts any AI scout within 12 blocks as a capturer).
+        if(isset($agent["outpost"]) && is_array($agent["outpost"])){
+            $outpost=$agent["outpost"];
+            $distance=$this->steerAiAgent($npc,(float)$outpost["x"]+0.5+$sideX,(float)$outpost["z"]+0.5+$sideZ,0.20);
+            if($distance<=1.5 && !($agent["outpost_arrived"]??false)){
+                $agent["outpost_arrived"]=true;
+                $this->plugin->getAiFactionDirector()->addFactionXp($factionId,10,"outpost contest: ".(string)$outpost["name"]);
+                $this->plugin->getHistory()->record("ai_outpost_contest",$factionId,$factionId,$factionId,
+                    $faction["name"]." scout reached the ".(string)$outpost["name"]." outpost and is capturing it",4);
+            }
+            return;
+        }
+        // 6) Boss: aggressive factions (and any faction whose base the boss is
+        // near) send their scout to fight it — not just stand and watch.
+        if(($agent["boss"]??false) && $this->activeBoss!==null){
+            $bossNpc=$this->activeBoss["npc"]??null;
+            if($bossNpc instanceof Human && !$bossNpc->isClosed() && $bossNpc->isAlive()){
+                $bpos=$bossNpc->getPosition();
+                $distance=$this->steerAiAgent($npc,$bpos->x+$sideX,$bpos->z+$sideZ,0.25);
+                if($distance<=3.2 && $this->tick>=(int)($agent["boss_attack_tick"]??0)){
+                    $bossNpc->attack(new EntityDamageByEntityEvent($npc,$bossNpc,EntityDamageEvent::CAUSE_ENTITY_ATTACK,(float)$stats["damage"]));
+                    $agent["boss_attack_tick"]=$this->tick+20;
+                }
+                return;
+            }
+            unset($agent["boss"]);
+        }
+        // 7) PvP hunt: a smart scout that can see a winnable fight takes it.
+        $huntTarget=$this->findHuntTarget($factionId,$faction,$npc);
+        if($huntTarget instanceof Player){
+            $this->huntPlayer($factionId,$agent,$huntTarget,(float)$stats["damage"]);
+            return;
+        }
+        // 8) Mob grind: patrolling scouts farm the KOTH Space Demons when
+        // they are close — mobs are loot and XP, not scenery.
+        if($this->activeKoth!==[]){
+            $demon=null;$demonDist=400.0;
+            foreach(($this->activeKoth["demons"]??[]) as $d){
+                $demonNpc=$d["npc"]??null;
+                if(!$demonNpc instanceof Human || $demonNpc->isClosed() || !$demonNpc->isAlive()){continue;}
+                $dd=$npc->getPosition()->distanceSquared($demonNpc->getPosition());
+                if($dd<$demonDist){$demonDist=$dd;$demon=$demonNpc;}
+            }
+            if($demon instanceof Human){
+                $dpos=$demon->getPosition();
+                $distance=$this->steerAiAgent($npc,$dpos->x,$dpos->z,0.22);
+                if($distance<=3.2 && $this->tick>=(int)($agent["next_attack"]??0)){
+                    $demon->attack(new EntityDamageByEntityEvent($npc,$demon,EntityDamageEvent::CAUSE_ENTITY_ATTACK,(float)$stats["damage"]));
+                    $agent["next_attack"]=$this->tick+20;
+                }
+                return;
+            }
+        }
+        // 9) Patrol: the original forward-observation behaviour.
         $targetId=(string)($state["scout_target"]??"");
         foreach($this->factions as $candidate){
             if((string)$candidate["id"]===$targetId){$target=$candidate;break;}
@@ -1470,7 +2419,7 @@ final class FactionCampaignService extends Task{
         }else{
             $tx=(float)$agent["base_x"];$tz=(float)$agent["base_z"];
         }
-        $distance=$this->steerAiAgent($agent["npc"],$tx+0.5,$tz+0.5,0.17);
+        $distance=$this->steerAiAgent($agent["npc"],$tx+0.5+$sideX,$tz+0.5+$sideZ,0.17);
         if($distance<=1.2){
             if((int)$agent["phase"]===1 && $target!==null){
                 if($this->tick-(int)($agent["last_report_tick"]??0)>=200){
@@ -1487,6 +2436,19 @@ final class FactionCampaignService extends Task{
     }
 
     private function updateAiWorker(string $factionId,array &$agent) : void{
+        // Fleeing: drop the pickaxe run and get back inside the base walls.
+        if($this->tick<(int)($agent["fleeing_until"]??0)){
+            $faction=null;
+            foreach($this->factions as $candidate){if((string)$candidate["id"]===$factionId){$faction=$candidate;break;}}
+            if($faction!==null){
+                $distance=$this->steerAiAgent($agent["npc"],(float)$faction["base_x"]+0.5,(float)$faction["base_z"]+0.5,0.25);
+                if($distance<=1.5 && $agent["npc"]->getHealth()<$agent["npc"]->getMaxHealth()){
+                    $agent["npc"]->setHealth($agent["npc"]->getMaxHealth());
+                    $agent["fleeing_until"]=0;
+                }
+            }
+            return;
+        }
         $nodes=[[2.5,3.5],[4.5,2.5],[2.5,4.5],[4.5,5.5],[5.5,2.5],[6.5,2.5],[5.5,5.5],[6.5,5.5]];
         $node=(int)$agent["node"]%8;[$ox,$oz]=$nodes[$node];
         $distance=$this->steerAiAgent($agent["npc"],(float)$agent["centre_x"]+$ox,(float)$agent["centre_z"]+$oz,0.11);
@@ -1494,20 +2456,29 @@ final class FactionCampaignService extends Task{
             $mined=$this->plugin->getAiFactionDirector()->minePhysicalNode($factionId,(int)$agent["expansion_step"],$node);
             if($mined){$agent["npc"]->broadcastAnimation(new ArmSwingAnimation($agent["npc"]));}
             $agent["next_mine_tick"]=$this->tick+($mined?80:20);
-            $agent["node"]=($node+1)%4;
+            $agent["node"]=($node+1)%8;
         }
     }
 
     /** A builder physically assembles the watchtower columns, cap and central beacon block by block. */
     private function updateAiBuilder(array &$agent) : void{
+        // Fleeing: stop building and shelter at the outpost centre until safe.
+        if($this->tick<(int)($agent["fleeing_until"]??0)){
+            $distance=$this->steerAiAgent($agent["npc"],(float)$agent["centre_x"]+0.5,(float)$agent["centre_z"]+0.5,0.25);
+            if($distance<=1.5 && $agent["npc"]->getHealth()<$agent["npc"]->getMaxHealth()){
+                $agent["npc"]->setHealth($agent["npc"]->getMaxHealth());
+                $agent["fleeing_until"]=0;
+            }
+            return;
+        }
         $step=(int)$agent["step"];
         if($step>=21){$agent["npc"]->setMotion(new Vector3(0.0,$agent["npc"]->getMotion()->y,0.0));return;}
         if($step===20){
             $tx=(float)$agent["centre_x"]+2.5;$tz=(float)$agent["centre_z"]+0.5;
             $distance=$this->steerAiAgent($agent["npc"],$tx,$tz,0.10);
             if($distance<=1.2 && $this->tick>=(int)$agent["last_build_tick"]){
-                if($this->world!==null && $this->world->getBlockAt((int)$agent["centre_x"],9,(int)$agent["centre_z"])->getTypeId()===VanillaBlocks::AIR()->getTypeId()){
-                    $this->world->setBlockAt((int)$agent["centre_x"],9,(int)$agent["centre_z"],VanillaBlocks::IRON());
+                if($this->world!==null && $this->world->getBlockAt((int)$agent["centre_x"],$this->floorY+1,(int)$agent["centre_z"])->getTypeId()===VanillaBlocks::AIR()->getTypeId()){
+                    $this->world->setBlockAt((int)$agent["centre_x"],$this->floorY+1,(int)$agent["centre_z"],VanillaBlocks::IRON());
                     $agent["npc"]->broadcastAnimation(new ArmSwingAnimation($agent["npc"]));
                 }
                 $agent["step"]=21;
@@ -1520,7 +2491,7 @@ final class FactionCampaignService extends Task{
         $tz=(float)$agent["centre_z"]+($oz<0?-1.5:2.5);
         $distance=$this->steerAiAgent($agent["npc"],$tx,$tz,0.10);
         if($distance<=1.2 && $this->tick>=(int)$agent["last_build_tick"]){
-            $height=9+intdiv($step,4);
+            $height=$this->floorY+1+intdiv($step,4);
             $x=(int)$agent["centre_x"]+$ox;$z=(int)$agent["centre_z"]+$oz;
             if($this->world!==null && $this->world->getBlockAt($x,$height,$z)->getTypeId()===VanillaBlocks::AIR()->getTypeId()){
                 $this->world->setBlockAt($x,$height,$z,VanillaBlocks::STONE_BRICKS());
@@ -1530,16 +2501,165 @@ final class FactionCampaignService extends Task{
         }
     }
 
+    /**
+     * Send AI factions to actually contest a live event. Factions are picked
+     * in personality priority order (an aggressive faction wants the boss, a
+     * trader wants the Envoy), so the same factions do not take everything.
+     * - envoy: scout walks to the nearest envoy chest and loots it on arrival
+     *   (guarded Elite+ tiers need leader gear tier 2+); the chest is removed
+     *   and the faction is paid points, like a player looting it.
+     * - lms: scouts enter the LMS arena (warzone spawn +60 x) and fight the holder.
+     * - outpost: scouts stand on the nearest outpost point; the outpost
+     *   service already counts any AI scout within 12 blocks as a capturer.
+     * - boss: aggressive factions, plus any faction whose base is within 60
+     *   blocks of the boss, send their scout to fight it.
+     * KOTH is handled separately in startKoth() (scouts hold the hill).
+     * LMS timers are player-only, so AI agents contest LMS by fighting the
+     * capturer in the arena, not by accruing timer — that is an LMS service
+     * limit, not a decision this service can override.
+     */
+    private function dispatchAiEventContenders(string $event) : void{
+        if(!$this->mapReady || $this->world===null){return;}
+        $ordered=$this->factions;
+        usort($ordered,static fn(array $a,array $b):int=>
+            AiFactionPersonality::eventRank((string)$a["id"],$event)<=>AiFactionPersonality::eventRank((string)$b["id"],$event));
+        $dispatched=0;
+        $limit=$event==="envoy"?3:2;
+        foreach($ordered as $faction){
+            if($dispatched>=$limit){break;}
+            $fid=(string)$faction["id"];
+            $scout=$this->aiAgents[$fid]["scout"]??null;
+            if(!isset($scout["npc"]) || !$scout["npc"] instanceof Human || $scout["npc"]->isClosed() || !$scout["npc"]->isAlive()){continue;}
+            if($event==="boss" && !in_array(AiFactionPersonality::archetype($fid),["aggressive","raider"],true)){
+                // Non-aggressive factions only join a boss fight on their doorstep.
+                $bossNpc=$this->activeBoss["npc"]??null;
+                if(!$bossNpc instanceof Human){continue;}
+                $bpos=$bossNpc->getPosition();
+                if(hypot($bpos->x-(int)$faction["base_x"],$bpos->z-(int)$faction["base_z"])>60.0){continue;}
+            }
+            if($event==="envoy"){
+                $chest=$this->nearestEnvoyChest($faction);
+                if($chest===null){continue;}
+                $leaderTier=0;
+                foreach($faction["members"] as $member){$leaderTier=max($leaderTier,(int)($member["gear_tier"]??0));}
+                if(in_array((string)($chest["tier"]??"simple"),self::ENVOY_GUARDED_TIERS,true) && $leaderTier<2){continue;}
+                $this->aiAgents[$fid]["scout"]["envoy"]=["x"=>(int)$chest["x"],"y"=>(int)$chest["y"],"z"=>(int)$chest["z"],"tier"=>(string)$chest["tier"]];
+            }elseif($event==="lms"){
+                $this->aiAgents[$fid]["scout"]["lms"]=true;
+            }elseif($event==="outpost"){
+                $point=$this->nearestOutpostPoint($faction);
+                if($point===null){continue;}
+                $this->aiAgents[$fid]["scout"]["outpost"]=$point;
+                $this->aiAgents[$fid]["scout"]["outpost_arrived"]=false;
+            }elseif($event==="boss"){
+                $this->aiAgents[$fid]["scout"]["boss"]=true;
+            }
+            $this->aiEventAssignments[$fid]=["event"=>$event,"until"=>$this->tick+7200];
+            ++$dispatched;
+            $this->announceAiChat($fid,(string)$faction["name"],"event_contest","",ucfirst($event));
+            $this->plugin->getHistory()->record("ai_event_contest",$fid,$fid,$fid,
+                $faction["name"]." sent a scout to contest the ".ucfirst($event)." event",4);
+        }
+    }
+
+    /** Nearest live envoy chest to a faction's base, or null when none is up. */
+    private function nearestEnvoyChest(array $faction) : ?array{
+        $best=null;$bestDist=PHP_FLOAT_MAX;
+        foreach($this->envoyChests as $chest){
+            if((int)($chest["expires"]??0)<=$this->tick){continue;}
+            $d=hypot((int)$chest["x"]-(int)$faction["base_x"],(int)$chest["z"]-(int)$faction["base_z"]);
+            if($d<$bestDist){$bestDist=$d;$best=$chest;}
+        }
+        return $best;
+    }
+
+    /** Outpost points, same coordinates as FactionOutpostService::refreshPoints. */
+    private function outpostPoints() : array{
+        if($this->world===null){return [];}
+        $spawn=$this->world->getSpawnLocation();
+        $sx=(int)floor($spawn->x);$sz=(int)floor($spawn->z);
+        return [
+            ["name"=>"North","x"=>$sx,"z"=>$sz-52],
+            ["name"=>"South","x"=>$sx,"z"=>$sz+52],
+            ["name"=>"East","x"=>$sx+52,"z"=>$sz],
+            ["name"=>"Stronghold","x"=>$sx-72,"z"=>$sz-72],
+        ];
+    }
+
+    private function nearestOutpostPoint(array $faction) : ?array{
+        $best=null;$bestDist=PHP_FLOAT_MAX;
+        foreach($this->outpostPoints() as $point){
+            $d=hypot((int)$point["x"]-(int)$faction["base_x"],(int)$point["z"]-(int)$faction["base_z"]);
+            if($d<$bestDist){$bestDist=$d;$best=$point;}
+        }
+        return $best;
+    }
+
+    /** A scout reached its envoy chest: loot it like a player would. */
+    private function claimEnvoyChest(string $factionId,array &$agent) : void{
+        $envoy=$agent["envoy"]??null;
+        if(!is_array($envoy) || $this->world===null){unset($agent["envoy"]);return;}
+        $x=(int)$envoy["x"];$y=(int)$envoy["y"];$z=(int)$envoy["z"];
+        $claimed=false;
+        $tile=$this->world->getTileAt($x,$y,$z);
+        if($tile instanceof Chest && str_contains($tile->getName(),"Warzone Envoy Drop")){
+            $claimed=true;
+        }
+        foreach($this->envoyChests as $i=>$entry){
+            if((int)($entry["x"]??-1)===$x && (int)($entry["z"]??-1)===$z){unset($this->envoyChests[$i]);}
+        }
+        $this->envoyChests=array_values($this->envoyChests);
+        unset($agent["envoy"]);
+        if(!$claimed){return;}
+        $this->world->setBlockAt($x,$y,$z,VanillaBlocks::AIR());
+        $factionName=$factionId;
+        foreach($this->factions as $f){if((string)$f["id"]===$factionId){$factionName=(string)$f["name"];break;}}
+        $this->plugin->getFactionTerritory()->addPoints("ai:".$factionId,150,"Envoy contested: ".(string)($envoy["tier"]??"simple")." chest looted");
+        $this->plugin->getAiFactionDirector()->addFactionXp($factionId,30,"envoy contested");
+        $this->plugin->getHistory()->record("ai_envoy_loot",$factionId,$factionId,$factionId,
+            $factionName." looted a ".(string)($envoy["tier"]??"simple")." Envoy chest before the players got to it",5);
+        $this->announceAiChat($factionId,$factionName,"event_contest","","Envoy");
+    }
+
+    /** Clear a finished event assignment from a faction's scout. */
+    private function clearAiEventAssignment(string $factionId,string $event) : void{
+        unset($this->aiEventAssignments[$factionId]);
+        $scout=$this->aiAgents[$factionId]["scout"]??null;
+        if(!is_array($scout)){return;}
+        if($event==="envoy"){unset($this->aiAgents[$factionId]["scout"]["envoy"]);}
+        if($event==="lms"){unset($this->aiAgents[$factionId]["scout"]["lms"]);}
+        if($event==="outpost"){unset($this->aiAgents[$factionId]["scout"]["outpost"]);}
+        if($event==="boss"){unset($this->aiAgents[$factionId]["scout"]["boss"]);}
+    }
+
     private function cleanupExpiredEnvoys():void{
         if($this->world===null||$this->envoyChests===[]){return;}
         $remaining=[];
         foreach($this->envoyChests as $entry){
             if((int)($entry["expires"]??0)>$this->tick){$remaining[]=$entry;continue;}
             $x=(int)$entry["x"];$y=(int)$entry["y"];$z=(int)$entry["z"];
+            // The Undead Guardian posted at an Elite+ chest despawns with its chest.
+            $guardian=$entry["guardian"]??null;
+            if($guardian instanceof Human && !$guardian->isClosed()){$guardian->close();}
             $tile=$this->world->getTileAt($x,$y,$z);
-            if($tile instanceof Chest && str_contains($tile->getName(),"Warzone Envoy Drop")){
+            if($tile instanceof Chest && (str_contains($tile->getName(),"Warzone Envoy Drop") || str_contains($tile->getName(),"Heroic Envoy Drop"))){
                 $this->world->setBlockAt($x,$y,$z,VanillaBlocks::AIR());
             }
+            // Remove the envoy shrine too, but only blocks that still match what was placed,
+            // so player builds around an old drop site are never deleted.
+            foreach([[-1,-1],[-1,1],[1,-1],[1,1]] as [$ox,$oz]){
+                foreach([1,2] as $dy){
+                    if($this->world->getBlockAt($x+$ox,$y+$dy,$z+$oz)->getTypeId()===VanillaBlocks::OAK_LOG()->getTypeId()){
+                        $this->world->setBlockAt($x+$ox,$y+$dy,$z+$oz,VanillaBlocks::AIR());
+                    }
+                }
+            }
+            $cap=$this->world->getBlockAt($x,$y+3,$z);
+            $capIsGlass=$cap->getTypeId()===VanillaBlocks::GLASS()->getTypeId();
+            if(!$capIsGlass && method_exists(VanillaBlocks::class,"STAINED_GLASS")){
+                $capIsGlass=$cap->getTypeId()===VanillaBlocks::STAINED_GLASS()->getTypeId();
+            }
+            if($capIsGlass){$this->world->setBlockAt($x,$y+3,$z,VanillaBlocks::AIR());}
         }
         $this->envoyChests=$remaining;
     }
@@ -1549,23 +2669,44 @@ final class FactionCampaignService extends Task{
         if(!$this->mapReady||$this->world===null||!$this->plugin->getAdminControls()->isEventSchedulingEnabled()){return;}
         if($this->tick >= $this->nextEnvoyTick){
             $this->spawnEnvoyDrops();
-            $this->nextEnvoyTick += 72000;
+            $this->nextEnvoyTick += 36000;
+            $this->dispatchAiEventContenders("envoy");
         }
         if($this->activeKoth===[] && $this->tick >= $this->nextKothTick){
             $this->startKoth();
             $this->nextKothTick += 24000;
         }
-        if($this->activeKoth!==[]){$this->updateKoth();}
+        if($this->activeBoss===null && $this->tick >= $this->nextBossTick){
+            $this->spawnBoss();
+            $this->nextBossTick += 72000;
+        }
+        if($this->activeBoss!==[]){$this->updateBoss();}
+        // LMS and outposts have no spawn moment, so factions are dispatched
+        // on a slow cycle: every 3 minutes two factions go contest them.
+        if($this->tick%3600===0){
+            $this->dispatchAiEventContenders("lms");
+            $this->dispatchAiEventContenders("outpost");
+        }
     }
 
-    private function spawnEnvoyDrops():void{
-        if($this->world===null||!$this->mapReady){return;}
+    private function spawnEnvoyDrops(?string $forcedTier = null) : int{
+        if($this->world===null||!$this->mapReady){return 0;}
+        // Chest count scales with warzone population: 15 + min(15, players*3) = 15-30.
+        // No spawn at all when the warzone is empty — there is nobody to fight for the loot.
+        $warzonePlayers=[];
+        foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
+            if($player->getWorld()===$this->world){$warzonePlayers[]=$player;}
+        }
+        if($warzonePlayers===[]){
+            $this->plugin->getLogger()->info("Warzone Envoy skipped: no players in the warzone.");
+            return 0;
+        }
+        $chestCount=self::envoyChestCount(count($warzonePlayers));
         $spawn=$this->world->getSpawnLocation();
         $centreX=(int)floor($spawn->x);
         $centreZ=(int)floor($spawn->z);
-        $tiers=["simple","unique","elite","ultimate","legendary"];
         $placed=0;
-        for($i=0;$i<24;++$i){
+        for($i=0;$i<$chestCount;++$i){
             $x=0;$z=0;
             for($attempt=0;$attempt<20;++$attempt){
                 $angle=deg2rad(random_int(0,359));
@@ -1575,33 +2716,91 @@ final class FactionCampaignService extends Task{
                 if(($x-$centreX)**2+($z-$centreZ)**2<=118*118){break;}
             }
             $y=$this->floorY+1;
+            $tier=$forcedTier ?? $this->pickEnvoyTier();
             $this->world->setBlockAt($x,$y,$z,VanillaBlocks::CHEST());
             $tile=$this->world->getTileAt($x,$y,$z);
             if(!$tile instanceof Chest){
                 $tile=new Chest($this->world,new Vector3($x,$y,$z));
                 $this->world->addTile($tile);
             }
-            $tile->setName("Ã‚Â§6Warzone Envoy Drop");
-            $this->envoyChests[]=["x"=>$x,"y"=>$y,"z"=>$z,"expires"=>$this->tick+72000];
+            $tile->setName($forcedTier === "heroic" ? "§4Heroic Envoy Drop" : "§6Warzone Envoy Drop");
+            $guardian=null;
+            if(in_array($tier,self::ENVOY_GUARDED_TIERS,true)){
+                $guardian=new Human(new Location($x+0.5,$y+1,$z+0.5,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
+                $guardian->setNameTag("§7Undead Guardian");
+                $guardian->setNameTagVisible(true);
+                $guardian->setNameTagAlwaysVisible(true);
+                $guardian->getInventory()->setItem(0,VanillaItems::DIAMOND_SWORD());
+                $guardian->spawnToAll();
+            }
+            $this->envoyChests[]=["x"=>$x,"y"=>$y,"z"=>$z,"expires"=>$this->tick+36000,"tier"=>$tier,"guardian"=>$guardian];
             $inventory=$tile->getInventory();
             $inventory->clearAll();
             $inventory->addItem(
                 VanillaItems::DIAMOND()->setCount(random_int(2,8)),
                 VanillaItems::GOLDEN_APPLE()->setCount(random_int(1,3)),
-                \Network\Core\Enchantments\CosmicEnchantItemCodec::makeVoucher($tiers[array_rand($tiers)]),
+                \Network\Core\Enchantments\CosmicEnchantItemCodec::makeVoucher($tier),
                 \Network\Core\Enchantments\CosmicEnchantItemCodec::makeWhiteScroll()
             );
             if(random_int(1,4)===1){
                 $inventory->addItem(\Network\Core\Enchantments\CosmicEnchantItemCodec::makeEnchantmentOrb());
             }
+            // Envoy shrine (visual only): timber corner posts and a tier-coloured glass cap, so the
+            // drop and its tier (wiki: Simple to Godly) are visible from across the Warzone.
+            // The tier colour matches the voucher inside the chest.
+            $tierColor=["simple"=>DyeColor::WHITE(),"unique"=>DyeColor::LIME(),"elite"=>DyeColor::LIGHT_BLUE(),"ultimate"=>DyeColor::PURPLE(),"legendary"=>DyeColor::YELLOW(),"heroic"=>DyeColor::PURPLE(),"godly"=>DyeColor::RED()][$tier]??DyeColor::WHITE();
+            foreach([[-1,-1],[-1,1],[1,-1],[1,1]] as [$ox,$oz]){
+                $this->world->setBlockAt($x+$ox,$y+1,$z+$oz,VanillaBlocks::OAK_LOG());
+                $this->world->setBlockAt($x+$ox,$y+2,$z+$oz,VanillaBlocks::OAK_LOG());
+            }
+            $this->world->setBlockAt($x,$y+3,$z,self::dyedGlass($tierColor));
             ++$placed;
         }
-        $message="Ã‚Â§6Ã‚Â§lENVOY DROP! Ã‚Â§rÃ‚Â§e".$placed." supply chests have landed across the Warzone. Fight for the loot!";
+        $message=$forcedTier === "heroic"
+            ? "§4§lHEROIC ENVOY WAVE! §r§e".$placed." Heroic supply chests have landed across the Warzone. Fight for the loot!"
+            : "§6§lENVOY DROP! §r§e".$placed." supply chests have landed across the Warzone. Fight for the loot!";
         foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
             $player->sendMessage($message);
-            if($player->getWorld()===$this->world){$player->sendTitle("Ã‚Â§6ENVOY DROP","Ã‚Â§e24 supply chests across the Warzone",5,50,10);}
+            if($player->getWorld()===$this->world){$player->sendTitle($forcedTier === "heroic" ? "§4HEROIC ENVOY WAVE" : "§6ENVOY DROP","§e".$placed." supply chests across the Warzone",5,50,10);}
         }
-        $this->plugin->getLogger()->info("Warzone Envoy event spawned ".$placed." physical supply chests.");
+        $this->plugin->getLogger()->info(($forcedTier === "heroic" ? "Heroic Envoy wave spawned " : "Warzone Envoy event spawned ").$placed." physical supply chests.");
+        return $placed;
+    }
+
+    /** Envoy chest count for a warzone population (wiki 15–30, scaled by players). Pure. */
+    public static function envoyChestCount(int $playerCount) : int{
+        return 15 + min(15, max(0, $playerCount) * 3);
+    }
+
+    /**
+     * Heroic-only envoy wave (wiki Bosses: "Once killed, [the Heroic Envoy
+     * Boss] will summon a buffed envoy containing Heroic Envoys"). Every
+     * chest in the wave is Heroic tier with a Heroic voucher inside and an
+     * Undead Guardian on guard — not a weighted generic envoy. Returns the
+     * number of chests placed (0 when the warzone is empty or not ready).
+     * Called from LmsService::handleHeroicBossDeath().
+     */
+    public function spawnHeroicEnvoyWave() : int{
+        return $this->spawnEnvoyDrops("heroic");
+    }
+
+    /** Envoy tier weights (wiki) for reuse by the End Envoy, which shares the table. */
+    public static function envoyTierWeights() : array{ return self::ENVOY_TIER_WEIGHTS; }
+
+    /** Weighted envoy tier roll. Weights are ENVOY_TIER_WEIGHTS (x100, integer roll). */
+    private function pickEnvoyTier():string{
+        $total=0;
+        $scaled=[];
+        foreach(self::ENVOY_TIER_WEIGHTS as $tier=>$weight){
+            $scaled[$tier]=(int)round($weight*100);
+            $total+=$scaled[$tier];
+        }
+        $roll=random_int(1,$total);
+        foreach($scaled as $tier=>$weight){
+            $roll-=$weight;
+            if($roll<=0){return $tier;}
+        }
+        return "simple";
     }
 
     public function forceEnvoy():bool{
@@ -1616,6 +2815,32 @@ final class FactionCampaignService extends Task{
         return $this->activeKoth!==[];
     }
     public function isKothActive():bool{return $this->activeKoth!==[];}
+    /** Leading team's capture progress, 0-1 (progress / 6000 ticks). 0 when no KOTH is active. */
+    public function getKothProgress():float{
+        if($this->activeKoth===[]){return 0.0;}
+        $max=0;
+        foreach(($this->activeKoth["progress"]??[]) as $progress){$max=max($max,(int)$progress);}
+        return max(0.0,min(1.0,$max/self::KOTH_CAPTURE_TICKS));
+    }
+    /** Ticks until the active KOTH expires (10-min event expiry); 0 when no KOTH is active. */
+    public function getKothTimeLeftTicks():int{
+        if($this->activeKoth===[]){return 0;}
+        return max(0,(int)$this->activeKoth["expires"]-$this->tick);
+    }
+    /** Ticks until the next scheduled envoy drop (0 if one is due). */
+    public function getEnvoyTimeLeftTicks():int{return max(0,$this->nextEnvoyTick-$this->tick);}
+    /** Absolute campaign tick at which the next warzone boss spawns. */
+    public function getNextBossTick():int{return $this->nextBossTick;}
+    /** Absolute campaign tick at which the next KOTH starts (when none is active). */
+    public function getNextKothTick():int{return $this->nextKothTick;}
+    /** Current campaign tick (drives all event scheduling). */
+    public function getTick():int{return $this->tick;}
+    /** The faction warzone world, once ensureWorld() has loaded it; null before then. */
+    public function getWarzoneWorld():?World{return $this->world;}
+    /** Warzone boss names in the rotation. */
+    public static function bossNames():array{return array_keys(self::BOSSES);}
+    /** HP / voucher tier / faction points / extra diamonds for a warzone boss, or null if unknown. */
+    public static function bossStats(string $name):?array{return self::BOSSES[$name]??null;}
     private function startKoth():void{
         if($this->world===null||!$this->mapReady){return;}
         $spawn=$this->world->getSpawnLocation();
@@ -1626,10 +2851,26 @@ final class FactionCampaignService extends Task{
         foreach([[-5,0],[5,0],[0,-5],[0,5]] as [$dx,$dz]){
             $this->world->setBlockAt($x+$dx,$y,$z+$dz,VanillaBlocks::GOLD());
         }
-        $this->activeKoth=["x"=>$x,"z"=>$z,"started"=>$this->tick,"expires"=>$this->tick+12000,"progress"=>[]];
+        $this->activeKoth=["x"=>$x,"z"=>$z,"started"=>$this->tick,"expires"=>$this->tick+12000,"progress"=>[],"milestones"=>["50"=>false,"75"=>false],"next_demons"=>$this->tick+3600];
+        // Solo-first: KOTH must not be an empty event waiting for real
+        // players. Send two AI faction scouts to contest the beacon so the
+        // hill is fought over even with one human online. Aggressive and
+        // defensive factions want the hill most, so they go first.
+        $ordered=$this->factions;
+        usort($ordered,static fn(array $a,array $b):int=>
+            AiFactionPersonality::eventRank((string)$a["id"],"koth")<=>AiFactionPersonality::eventRank((string)$b["id"],"koth"));
+        $dispatched=0;
+        foreach($ordered as $f){
+            if($dispatched>=2){break;}
+            $fid=(string)$f["id"];
+            if(isset($this->aiAgents[$fid]["scout"])){
+                $this->aiAgents[$fid]["scout"]["koth"]=true;
+                ++$dispatched;
+            }
+        }
         foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
-            $player->sendMessage("Ã‚Â§6Ã‚Â§lKING OF THE HILL Ã‚Â§rÃ‚Â§eÃ¢â‚¬â€ capture the central beacon and hold it for 2 minutes!");
-            if($player->getWorld()===$this->world){$player->sendTitle("Ã‚Â§6KING OF THE HILL","Ã‚Â§eCapture the central beacon!",5,50,10);}
+            $player->sendMessage("§6§lKING OF THE HILL §r§e— capture the central beacon and hold it for 5 minutes!");
+            if($player->getWorld()===$this->world){$player->sendTitle("§6KING OF THE HILL","§eCapture the central beacon!",5,50,10);}
         }
         $this->plugin->getLogger()->info("KOTH event started at the central Warzone beacon.");
     }
@@ -1638,13 +2879,17 @@ final class FactionCampaignService extends Task{
         if($this->world===null||$this->activeKoth===[]){return;}
         if($this->tick >= (int)$this->activeKoth["expires"]){
             foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
-                $player->sendMessage("Ã‚Â§6KOTH event ended. Ã‚Â§7The hill was not captured.");
+                $player->sendMessage("§6KOTH event ended. §7The hill was not captured.");
             }
+            $this->clearKothAssignments();
             $this->activeKoth=[];
             return;
         }
         $processedTeams=[];
         $seenTeams=[];
+        // Wiki (current page): Space Demons spawn every 3 minutes during KOTH to contest
+        // the hill. They chase and attack anyone near the beacon.
+        $this->updateKothDemons();
         foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
             if($player->getWorld()!==$this->world){continue;}
             $dx=$player->getPosition()->x-((int)$this->activeKoth["x"]+0.5);
@@ -1672,28 +2917,69 @@ final class FactionCampaignService extends Task{
                         }
                     }
                 }
-                $progress=$contested?max(0,$progress-20):min(2400,$progress+20);
-                $player->sendActionBarMessage("Ã‚Â§6KOTH CAPTURE Ã‚Â§f".(int)floor(($progress/2400)*100)."% Ã‚Â§7Ã¢â‚¬â€ hold the beacon!");
+                // +1 progress per tick, cap 6000 ticks = 5 minutes of holding. Contested
+                // holding drains 1/tick instead of gaining.
+                $progress=$contested?max(0,$progress-1):min(self::KOTH_CAPTURE_TICKS,$progress+1);
+                $player->sendActionBarMessage("§6KOTH CAPTURE §f".(int)floor(($progress/self::KOTH_CAPTURE_TICKS)*100)."% §7— hold the beacon!");
                 if($contested){$player->sendActionBarMessage("KOTH CONTESTED - clear enemy factions from the hill!");}
             }else{
-                $progress=max(0,$progress-10);
+                $progress=max(0,$progress-1);
             }
             $this->activeKoth["progress"][$uuid]=$progress;
-            if($progress>=2400){
+            if($progress>=self::KOTH_CAPTURE_TICKS){
                 $this->awardKoth($player, $playerFaction !== null ? (string)$playerFaction["faction_id"] : "");
+                $this->clearKothAssignments();
                 $this->activeKoth=[];
                 return;
             }
         }
+        // AI faction scouts contest the hill as their faction, so a solo
+        // player has to fight bots for the beacon, not just stand on it.
+        $teamsInRadius=array_keys($seenTeams);
+        foreach($this->aiAgents as $fid=>$roles){
+            $scout=$roles["scout"]??null;
+            if($scout===null){continue;}
+            $npc=$scout["npc"]??null;
+            if(!$npc instanceof Human || $npc->isClosed() || !$npc->isAlive() || $npc->getWorld()!==$this->world){continue;}
+            $dx=$npc->getPosition()->x-((int)$this->activeKoth["x"]+0.5);
+            $dz=$npc->getPosition()->z-((int)$this->activeKoth["z"]+0.5);
+            if(($dx*$dx+$dz*$dz)>36.0 || abs($npc->getPosition()->y-($this->floorY+1))>4.0){continue;}
+            $uuid="faction:".$fid;
+            if(!in_array($uuid,$teamsInRadius,true)){$teamsInRadius[]=$uuid;}
+            $seenTeams[$uuid]=true;
+        }
+        $contested=count($teamsInRadius)>1;
+        foreach($teamsInRadius as $uuid){
+            if(isset($processedTeams[$uuid])){continue;}
+            $progress=(int)($this->activeKoth["progress"][$uuid]??0);
+            $progress=$contested?max(0,$progress-1):min(self::KOTH_CAPTURE_TICKS,$progress+1);
+            $this->activeKoth["progress"][$uuid]=$progress;
+            if($progress>=self::KOTH_CAPTURE_TICKS){
+                $this->awardKothFaction($uuid);
+                $this->clearKothAssignments();
+                $this->activeKoth=[];
+                return;
+            }
+        }
+        // Milestone broadcasts on the leading team's progress (once each per event).
+        $leading=0;
+        foreach($this->activeKoth["progress"] as $teamProgress){$leading=max($leading,(int)$teamProgress);}
+        foreach([50=>3000,75=>4500] as $percent=>$threshold){
+            if($leading>=$threshold && !($this->activeKoth["milestones"][(string)$percent]??false)){
+                $this->activeKoth["milestones"][(string)$percent]=true;
+                $this->plugin->getServer()->broadcastMessage("§6KOTH §8>> §eThe leading faction is §6".$percent."% §etowards capturing the hill!");
+            }
+        }
         foreach($this->activeKoth["progress"] as $teamKey => $teamProgress){
             if(!isset($seenTeams[$teamKey])){
-                $this->activeKoth["progress"][$teamKey]=max(0,(int)$teamProgress-10);
+                $this->activeKoth["progress"][$teamKey]=max(0,(int)$teamProgress-1);
             }
         }
     }
 
     private function awardKoth(Player $player, string $factionId = ""):void{
         if($factionId!==""){
+            $this->plugin->getFactionTerritory()->addPoints($factionId,2000,"KOTH victory");
             $this->plugin->getEconomy()->creditFactionBank($factionId,2500,"KOTH faction victory");
             $this->plugin->getFactionProgression()->addXp($factionId,750,"KOTH victory");
         }
@@ -1708,10 +2994,283 @@ final class FactionCampaignService extends Task{
                 $player->getWorld()->dropItem($player->getPosition(),$leftover);
             }
         }
-        $message="Ã‚Â§6Ã‚Â§lKOTH CAPTURED! Ã‚Â§rÃ‚Â§f".$player->getName()." Ã‚Â§eclaimed the central hill and won 500 XP, 8 diamonds, 4 golden apples and a Legendary book voucher!";
+        $message="§6§lKOTH CAPTURED! §r§f".$player->getName()." §eclaimed the central hill and won 500 XP, 8 diamonds, 4 golden apples and a Legendary book voucher!";
         $this->plugin->getServer()->broadcastMessage($message);
         $this->plugin->getLogger()->info("KOTH captured by ".$player->getName().".");
         $this->plugin->getHistory()->record("koth",$player->getUniqueId()->toString(),"","",$player->getName()." captured the central hill",8);
+    }
+
+    private function updateKothDemons():void{
+        if($this->world===null||$this->activeKoth===[]){return;}
+        $demons=&$this->activeKoth["demons"];
+        if(!is_array($demons)){$demons=[];}
+        $demons=array_values(array_filter($demons,static fn(array $d):bool=>($d["npc"]??null) instanceof Human && !$d["npc"]->isClosed() && $d["npc"]->isAlive()));
+        if($this->tick>=(int)($this->activeKoth["next_demons"]??0) && count($demons)<4){
+            // Wiki (current page): a wave every 3 minutes (3600 ticks), 2 per wave, at most 4 alive.
+            $this->activeKoth["next_demons"]=$this->tick+3600;
+            for($i=0;$i<2;++$i){
+                $angle=deg2rad(random_int(0,359));
+                $npc=new Human(new Location((int)$this->activeKoth["x"]+0.5+cos($angle)*5.0,$this->floorY+1,(int)$this->activeKoth["z"]+0.5+sin($angle)*5.0,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_DEMON));
+                $npc->setNameTag("§5Space Demon");
+                $npc->setNameTagVisible(true);
+                $npc->setNameTagAlwaysVisible(true);
+                $npc->setMaxHealth(200.0);
+                $npc->setHealth(200.0);
+                $npc->getInventory()->setItem(0,VanillaItems::DIAMOND_SWORD());
+                $npc->spawnToAll();
+                $demons[]=["npc"=>$npc,"next_attack"=>0];
+            }
+            $this->plugin->getServer()->broadcastMessage("§5Space Demons §7have spawned at the KOTH hill!");
+        }
+        foreach($demons as &$demon){
+            $npc=$demon["npc"];
+            $target=null;$best=INF;
+            foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
+                if($player->getWorld()!==$this->world||!$player->isAlive()){continue;}
+                $dist=$npc->getPosition()->distanceSquared($player->getPosition());
+                if($dist<$best){$best=$dist;$target=$player;}
+            }
+            if($target===null){continue;}
+            $dx=$target->getPosition()->x-$npc->getPosition()->x;
+            $dz=$target->getPosition()->z-$npc->getPosition()->z;
+            $distance=sqrt($dx*$dx+$dz*$dz);
+            if($distance>0.01){
+                $npc->setRotation(rad2deg(atan2(-$dx,$dz)),0.0);
+                $speed=$distance>2.8?0.30:0.0;
+                $npc->setMotion(new Vector3(($dx/$distance)*$speed,$npc->getMotion()->y,($dz/$distance)*$speed));
+            }
+            if($distance<=3.2 && $this->tick>=(int)$demon["next_attack"]){
+                // Damage scales with capture duration: 6 + 10 * (leading progress / 6000) = 6-16.
+                $leading=0;
+                foreach(($this->activeKoth["progress"]??[]) as $teamProgress){$leading=max($leading,(int)$teamProgress);}
+                $damage=6.0+10.0*($leading/self::KOTH_CAPTURE_TICKS);
+                $target->attack(new EntityDamageByEntityEvent($npc,$target,EntityDamageEvent::CAUSE_ENTITY_ATTACK,$damage));
+                $demon["next_attack"]=$this->tick+25;
+            }
+        }
+        unset($demon);
+        $this->activeKoth["demons"]=$demons;
+    }
+
+    private function clearKothAssignments():void{
+        foreach($this->aiAgents as &$roles){
+            if(isset($roles["scout"]["koth"])){unset($roles["scout"]["koth"]);}
+        }
+        unset($roles);
+        foreach(($this->activeKoth["demons"]??[]) as $demon){
+            $npc=$demon["npc"]??null;
+            if($npc instanceof Human && !$npc->isClosed()){$npc->close();}
+        }
+    }
+
+    private function awardKothFaction(string $teamKey):void{
+        $factionId=str_starts_with($teamKey,"faction:")?substr($teamKey,8):$teamKey;
+        $this->plugin->getEconomy()->creditFactionBank($factionId,2500,"KOTH faction victory");
+        $this->plugin->getFactionProgression()->addXp($factionId,750,"KOTH victory");
+        $this->plugin->getFactionTerritory()->addPoints("ai:".$factionId,2000,"KOTH victory");
+        $name=$factionId;
+        foreach($this->factions as $f){if((string)$f["id"]===$factionId){$name=(string)$f["name"];break;}}
+        $this->plugin->getServer()->broadcastMessage("§6§lKOTH CAPTURED! §r§f".$name." §eclaimed the central hill — the AI factions took it while you were away!");
+        $this->plugin->getLogger()->info("KOTH captured by AI faction ".$name.".");
+        $this->plugin->getHistory()->record("koth",$factionId,"","",$name." captured the central hill",8);
+    }
+
+    /**
+     * Spawn a warzone boss at $pos in the faction warzone world. $name picks one of
+     * bossNames(); null picks one at random with EQUAL odds (the wiki LMS chances are
+     * for the LMS arena boss only — see LmsService::spawnLmsBoss() — not the warzone boss).
+     * Returns false (spawning nothing) when the map is not ready or a boss is already active.
+     * $pos is read as warzone coordinates; the NPC is always created in the warzone world.
+     */
+    public function spawnBossAt(Vector3 $pos, ?string $name = null):bool{
+        if($this->world===null||!$this->mapReady||$this->activeBoss!==null){return false;}
+        if($name===null){
+            $names=array_keys(self::BOSSES);
+            $name=$names[array_rand($names)];
+        }
+        $stats=self::BOSSES[$name]??null;
+        if($stats===null){return false;}
+        $npc=new Human(new Location($pos->x,$pos->y,$pos->z,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
+        $npc->setNameTag("§4§l".$name." §7[§cBOSS§7]");
+        $npc->setNameTagVisible(true);
+        $npc->setNameTagAlwaysVisible(true);
+        $npc->setMaxHealth((float)$stats["hp"]);
+        $npc->setHealth($npc->getMaxHealth());
+        $npc->getInventory()->setItem(0,VanillaItems::DIAMOND_SWORD());
+        $npc->getArmorInventory()->setHelmet(VanillaItems::DIAMOND_HELMET());
+        $npc->getArmorInventory()->setChestplate(VanillaItems::DIAMOND_CHESTPLATE());
+        $npc->getArmorInventory()->setLeggings(VanillaItems::DIAMOND_LEGGINGS());
+        $npc->getArmorInventory()->setBoots(VanillaItems::DIAMOND_BOOTS());
+        $npc->spawnToAll();
+        $this->activeBoss=["npc"=>$npc,"name"=>$name,"next_attack"=>0,"voucher"=>(string)$stats["voucher"],"points"=>(int)$stats["points"],"extra_diamonds"=>(int)$stats["extra_diamonds"]];
+        $this->plugin->getServer()->broadcastMessage("§4§lBOSS SPAWNED §r§e".$name." §7has appeared in the Warzone! Slay it for a ".ucfirst((string)$stats["voucher"])." voucher and ".(int)$stats["points"]." faction points.");
+        $this->plugin->getLogger()->info("Warzone boss spawned: ".$name.".");
+        $this->dispatchAiEventContenders("boss");
+        return true;
+    }
+
+    /** Scheduled warzone boss: equal-random pick, 20 blocks out from warzone spawn. */
+    private function spawnBoss():void{
+        if($this->world===null||!$this->mapReady){return;}
+        $spawn=$this->world->getSpawnLocation();
+        $angle=deg2rad(random_int(0,359));
+        $this->spawnBossAt(new Vector3($spawn->x+cos($angle)*20.0,$this->floorY+1,$spawn->z+sin($angle)*20.0));
+    }
+
+    /**
+     * Make a Boss Egg item for $bossName (one of bossNames()). The egg's custom name
+     * contains "Boss Egg" and its lore names the boss, so tryUseBossEgg() can read it back.
+     */
+    public static function makeBossEgg(string $bossName):Item{
+        if(!isset(self::BOSSES[$bossName])){throw new \InvalidArgumentException("Unknown warzone boss: ".$bossName);}
+        $item=VanillaItems::EGG()->setCustomName("§5Boss Egg §7— §f".$bossName);
+        $item->setLore(["§7Use to spawn §f".$bossName." §7in the Warzone.","§7Boss: ".$bossName,"§0[BOSSEGG:".$bossName."]"]);
+        return $item;
+    }
+
+    /**
+     * Use the Boss Egg held in the player's hand, if they are holding one. Consumes one
+     * egg and spawns that boss at the player (warzone only). Returns false when the held
+     * item is not a Boss Egg, or when the spawn could not happen (egg is NOT consumed then).
+     */
+    public function tryUseBossEgg(Player $player):bool{
+        $held=$player->getInventory()->getItemInHand();
+        if(!str_contains($held->getCustomName(),"Boss Egg")){return false;}
+        $bossName=null;
+        foreach($held->getLore() as $line){
+            if(preg_match('/^\§0\[BOSSEGG:(.+)\]$/',$line,$matches)===1){$bossName=$matches[1];break;}
+        }
+        if($bossName===null){
+            foreach(array_keys(self::BOSSES) as $known){
+                foreach($held->getLore() as $line){
+                    if(str_contains($line,$known)){$bossName=$known;break 2;}
+                }
+            }
+        }
+        if($bossName===null||!isset(self::BOSSES[$bossName])){
+            $player->sendMessage("§cThis Boss Egg names no known warzone boss.");
+            return false;
+        }
+        if(!$this->mapReady||$this->world===null||$player->getWorld()!==$this->world){
+            $player->sendMessage("§cBoss Eggs can only be used in the Faction Warzone.");
+            return false;
+        }
+        $pos=$player->getPosition();
+        if(!$this->spawnBossAt(new Vector3($pos->x,$pos->y,$pos->z),$bossName)){
+            $player->sendMessage("§cA warzone boss is already active — the egg fizzles.");
+            return false;
+        }
+        $count=$held->getCount();
+        $player->getInventory()->setItemInHand($count<=1?VanillaItems::AIR():$held->setCount($count-1));
+        $player->sendMessage("§5Boss Egg §7— §f".$bossName." §7has been unleashed!");
+        return true;
+    }
+
+    private function updateBoss():void{
+        $boss=$this->activeBoss;
+        if($boss===null||$this->world===null){return;}
+        $npc=$boss["npc"];
+        if(!$npc instanceof Human || $npc->isClosed() || !$npc->isAlive()){$this->activeBoss=null;return;}
+        if($npc->getHealth()<$npc->getMaxHealth()){$npc->setHealth(min($npc->getMaxHealth(),$npc->getHealth()+0.5));}
+        $target=null;$best=INF;
+        foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
+            if($player->getWorld()!==$this->world||!$player->isAlive()){continue;}
+            $dist=$npc->getPosition()->distanceSquared($player->getPosition());
+            if($dist<$best){$best=$dist;$target=$player;}
+        }
+        // AI scouts fight the boss too when no player is near.
+        if($target===null){
+            foreach($this->aiAgents as $roles){
+                $scout=$roles["scout"]??null;
+                $s=$scout["npc"]??null;
+                if(!$s instanceof Human || $s->isClosed() || !$s->isAlive() || $s->getWorld()!==$this->world){continue;}
+                $dist=$npc->getPosition()->distanceSquared($s->getPosition());
+                if($dist<$best){$best=$dist;$target=$s;}
+            }
+        }
+        if($target===null){$npc->setMotion(new Vector3(0.0,$npc->getMotion()->y,0.0));return;}
+        $dx=$target->getPosition()->x-$npc->getPosition()->x;
+        $dz=$target->getPosition()->z-$npc->getPosition()->z;
+        $distance=sqrt($dx*$dx+$dz*$dz);
+        if($distance>0.01){
+            $npc->setRotation(rad2deg(atan2(-$dx,$dz)),0.0);
+            $speed=$distance>3.2?0.32:0.0;
+            $npc->setMotion(new Vector3(($dx/$distance)*$speed,$npc->getMotion()->y,($dz/$distance)*$speed));
+        }
+        if($distance<=3.2 && $this->tick>=(int)$boss["next_attack"]){
+            $target->attack(new EntityDamageByEntityEvent($npc,$target,EntityDamageEvent::CAUSE_ENTITY_ATTACK,6.0));
+            $boss["next_attack"]=$this->tick+25;
+            $this->activeBoss=$boss;
+        }
+    }
+
+    public function isBoss(Human $npc):bool{
+        return $this->activeBoss!==null && ($this->activeBoss["npc"]??null)===$npc;
+    }
+
+    /** Name of the currently active warzone boss, or null. */
+    public function getActiveBossName():?string{
+        return $this->activeBoss!==null ? (string)($this->activeBoss["name"]??"Warzone Boss") : null;
+    }
+
+    public function handleBossDeath(Human $boss, ?Player $killer):void{
+        if(!$this->isBoss($boss)){return;}
+        $name=(string)($this->activeBoss["name"]??"Warzone Boss");
+        $voucher=(string)($this->activeBoss["voucher"]??"legendary");
+        $points=(int)($this->activeBoss["points"]??750);
+        $extraDiamonds=(int)($this->activeBoss["extra_diamonds"]??0);
+        $this->activeBoss=null;
+        $world=$boss->getWorld();
+        $pos=$boss->getPosition();
+        $world->dropItem($pos,\Network\Core\Enchantments\CosmicEnchantItemCodec::makeVoucher($voucher));
+        $world->dropItem($pos,VanillaItems::DIAMOND()->setCount(16+$extraDiamonds));
+        $world->dropItem($pos,VanillaItems::GOLDEN_APPLE()->setCount(8));
+        if($killer!==null){
+            $faction=$this->plugin->getDatabase()->getFactionForPlayer($killer->getUniqueId()->toString());
+            if($faction!==null){$this->plugin->getFactionTerritory()->addPoints((string)$faction["faction_id"],$points,"Boss kill: ".$name);}
+            $killer->getXpManager()->addXp(1000);
+            $this->plugin->getServer()->broadcastMessage("§4§lBOSS SLAIN! §r§f".$killer->getName()." §edefeated §4".$name."§e!");
+            // Daily Challenges + boss top-damage quests: the killer counts
+            // as a boss kill, and the top damager (tracked live by
+            // ChallengeListener) earns Saver of Worlds / Spider Slayer.
+            $this->plugin->getDailyChallenges()->record($killer->getUniqueId()->toString(),$killer->getName(),\Network\Core\Player\DailyChallengeRules::BOSSES_KILLED,1);
+            $topUuid=$this->plugin->getQuests()->topBossDamager($name);
+            if($topUuid!==null){
+                $topEvent=match($name){"Yijki World Destroyer"=>\Network\Core\Player\QuestService::EVENT_BOSS_TOP_YIJKI,"Brood Mother"=>\Network\Core\Player\QuestService::EVENT_BOSS_TOP_BROOD,default=>null};
+                if($topEvent!==null){$this->plugin->getQuests()->recordEvent($topUuid,$topEvent,1);}
+            }
+        }else{
+            // No player landed the kill: credit the nearest AI agent's faction
+            // when one was fighting the boss — AI factions can win bosses too.
+            $bestFaction=null;$bestDist=144.0;
+            foreach($this->aiAgents as $fid=>$roles){
+                foreach($roles as $agent){
+                    $agentNpc=$agent["npc"]??null;
+                    if(!$agentNpc instanceof Human || $agentNpc->isClosed() || !$agentNpc->isAlive()){continue;}
+                    $d=$agentNpc->getPosition()->distanceSquared($pos);
+                    if($d<$bestDist){$bestDist=$d;$bestFaction=(string)$fid;}
+                }
+            }
+            if($bestFaction!==null){
+                $this->plugin->getFactionTerritory()->addPoints("ai:".$bestFaction,$points,"Boss kill: ".$name);
+                $this->plugin->getAiFactionDirector()->addFactionXp($bestFaction,50,"boss kill: ".$name);
+                $factionName=$bestFaction;
+                foreach($this->factions as $f){if((string)$f["id"]===$bestFaction){$factionName=(string)$f["name"];break;}}
+                $this->plugin->getHistory()->record("ai_boss_kill",$bestFaction,$bestFaction,$bestFaction,
+                    $factionName." slew ".$name." in the Warzone and claimed the bounty",7);
+                $this->plugin->getServer()->broadcastMessage("§4§lBOSS SLAIN! §r§f".$factionName." §edefeated §4".$name."§e!");
+            }else{
+                $this->plugin->getServer()->broadcastMessage("§4§lBOSS SLAIN! §r§e".$name." §ewas defeated.");
+            }
+        }
+        foreach($this->aiAgents as $fid=>&$roles){
+            if(isset($roles["scout"]["boss"])){unset($roles["scout"]["boss"]);}
+        }
+        unset($roles);
+        // The damage ledger belongs to this fight even when nobody landed
+        // the killing blow — clear it so the next boss starts clean.
+        $this->plugin->getQuests()->clearBossDamage($name);
+        $this->plugin->getLogger()->info("Warzone boss slain: ".$name.".");
     }
 
     private function applyDerpCurrents():void{
@@ -1786,8 +3345,8 @@ final class FactionCampaignService extends Task{
         foreach([VanillaItems::DIAMOND()->setCount(16), VanillaItems::GOLDEN_APPLE()->setCount(16)] as $reward){
             foreach($player->getInventory()->addItem($reward) as $leftover){ $player->getWorld()->dropItem($player->getPosition(), $leftover); }
         }
-        $player->sendMessage("Ã‚Â§6BASE BREACHED! Ã‚Â§aYou defeated the defenders and secured the vault.");
-        $player->sendMessage("Ã‚Â§7Reward: Ã‚Â§6Full God Set Ã‚Â§8| Ã‚Â§b16 Diamonds Ã‚Â§8| Ã‚Â§e16 Golden Apples");
+        $player->sendMessage("§6BASE BREACHED! §aYou defeated the defenders and secured the vault.");
+        $player->sendMessage("§7Reward: §6Full God Set §8| §b16 Diamonds §8| §e16 Golden Apples");
         $this->save();
     }
     private function cleanup(string $uuid,bool $restore):void{
@@ -1798,11 +3357,21 @@ final class FactionCampaignService extends Task{
     }
     public function isRaiding(Player $player):bool{return isset($this->raidSessions[$player->getUniqueId()->toString()]);}
     public function stopRaid(Player $player):void{
-        if(!$this->isRaiding($player)){$player->sendMessage("Ã‚Â§7You are not currently in a faction raid.");return;}
+        if(!$this->isRaiding($player)){$player->sendMessage("§7You are not currently in a faction raid.");return;}
         $this->cleanup($player->getUniqueId()->toString(),true);
-        $player->sendMessage("Ã‚Â§eRaid ended; your original gear was restored.");
+        $player->sendMessage("§eRaid ended; your original gear was restored.");
     }
     public function handleEntityDeath(Human $entity):void{
+        if($this->isBoss($entity)){
+            $killer=null;
+            $cause=$entity->getLastDamageCause();
+            if($cause instanceof EntityDamageByEntityEvent){
+                $damager=$cause->getDamager();
+                if($damager instanceof Player){$killer=$damager;}
+            }
+            $this->handleBossDeath($entity,$killer);
+            return;
+        }
         foreach($this->raidSessions as &$s){
             foreach($s["defenders"] as $i=>$npc){
                 if($npc===$entity){
@@ -1811,15 +3380,69 @@ final class FactionCampaignService extends Task{
                     $member=$s["defender_members"][$npc->getId()]??["id"=>"unknown_agent","name"=>"Unknown"];
                     $this->plugin->getHistory()->record("kill",$player->getUniqueId()->toString(),$member["id"],$faction["id"],$player->getName()." killed ".$member["name"]." of ".$faction["name"],7);
                     $this->plugin->getHistory()->issueGrudge($player->getUniqueId()->toString(),$faction["name"],$member["name"]." was killed; ".$faction["name"]." wants revenge");
-                    $this->plugin->getServer()->broadcastMessage("Ã‚Â§c[FACTION GRUDGE] Ã‚Â§f".$faction["name"]." Ã‚Â§7put a revenge mark on Ã‚Â§c".$player->getName()."Ã‚Â§7 after ".$member["name"]." was killed.");
+                    $this->plugin->getServer()->broadcastMessage("§c[FACTION GRUDGE] §f".$faction["name"]." §7put a revenge mark on §c".$player->getName()."§7 after ".$member["name"]." was killed.");
                     unset($s["defenders"][$i]);
                     $s["defenders"]=array_values($s["defenders"]);
-                    $player->sendMessage("Ã‚Â§cDefender eliminated. Ã‚Â§7Remaining: ".count($s["defenders"])." Ã‚Â§8| Ã‚Â§eTheir faction will remember this.");
+                    $player->sendMessage("§cDefender eliminated. §7Remaining: ".count($s["defenders"])." §8| §eTheir faction will remember this.");
                     break 2;
                 }
             }
         }
         unset($s);
+        // An AI agent (scout/worker/builder/captain/land-rush captain) died.
+        // The faction remembers who killed them: grudge up, fight memory
+        // updated (the brain adapts — it will not walk into the same loss
+        // twice), and a revenge callout. The replacement agent spawns with
+        // the faction's current gear tier, so the loss still costs the faction.
+        $killer=null;
+        $cause=$entity->getLastDamageCause();
+        if($cause instanceof EntityDamageByEntityEvent){
+            $damager=$cause->getDamager();
+            if($damager instanceof Player){$killer=$damager;}
+        }
+        $deadFactionId=null;$deadRole=null;$deadName="agent";
+        foreach($this->aiAgents as $fid=>$roles){
+            foreach($roles as $role=>$agent){
+                if(($agent["npc"]??null)===$entity){
+                    $deadFactionId=(string)$fid;$deadRole=(string)$role;
+                    foreach($this->factions as $f){if((string)$f["id"]===$fid){$deadName=(string)($f["members"][3]["name"]??"Scout");break;}}
+                    break 2;
+                }
+            }
+        }
+        if($deadFactionId===null){
+            foreach($this->sentries as $sentry){
+                if(($sentry["npc"]??null)===$entity){
+                    $deadFactionId=$this->factionIdForName((string)($sentry["faction"]??""));
+                    $deadRole="captain";$deadName=(string)($sentry["faction"]??"Captain");
+                    break;
+                }
+            }
+        }
+        if($deadFactionId===null){
+            foreach($this->landRushUnits as $unit){
+                if(($unit["npc"]??null)===$entity){
+                    $deadFactionId=(string)($unit["faction"]["id"]??"");
+                    $deadRole="captain";$deadName=(string)($unit["faction"]["name"]??"Captain");
+                    break;
+                }
+            }
+        }
+        if($deadFactionId!==null && $deadFactionId!==""){
+            $factionName=$deadFactionId;
+            foreach($this->factions as $f){if((string)$f["id"]===$deadFactionId){$factionName=(string)$f["name"];break;}}
+            if($killer instanceof Player){
+                $opponentKey=$this->playerFactionId($killer);
+                $this->plugin->getAiFactionDirector()->addGrudge($deadFactionId,$opponentKey,40);
+                $this->plugin->getAiFactionDirector()->recordFightOutcome($deadFactionId,$opponentKey,false);
+                $this->plugin->getHistory()->record("ai_agent_killed",$killer->getUniqueId()->toString(),$deadFactionId,$deadFactionId,
+                    $killer->getName()." killed ".$deadName." (".$deadRole.") of ".$factionName."; the faction will remember this",7);
+                $this->announceAiChat($deadFactionId,$factionName,"revenge",$killer->getName());
+            }else{
+                $this->plugin->getHistory()->record("ai_agent_died",$deadFactionId,$deadFactionId,$deadFactionId,
+                    $deadName." (".$deadRole.") of ".$factionName." died; a replacement will be equipped and sent out",3);
+            }
+        }
     }
     public function handleQuit(Player $player):void{
         $uuid=$player->getUniqueId()->toString();
@@ -1829,6 +3452,193 @@ final class FactionCampaignService extends Task{
     public function handleDeath(Player $player):void{$uuid=$player->getUniqueId()->toString();$s=$this->raidSessions[$uuid]??null;if($s===null){return;}foreach($s["defenders"] as $npc){if(!$npc->isClosed()){$npc->close();}}$this->pendingRestore[$uuid]=$s["snapshot"]??null;unset($this->raidSessions[$uuid]);}
     private array $pendingRestore=[];
     public function handleRespawn(Player $player):void{$uuid=$player->getUniqueId()->toString();$snapshot=$this->pendingRestore[$uuid]??null;if($snapshot!==null){unset($this->pendingRestore[$uuid]);$this->plugin->getScheduler()->scheduleDelayedTask(new \pocketmine\scheduler\ClosureTask(function()use($player,$snapshot):void{$snapshot->restore($player);}),2);}}
+    /**
+     * Stage an AI raid on a player faction. This is the part the siege
+     * machinery cannot do: startAutonomousSkirmish()/buildSiegeGate() need a
+     * campaign-roster base (base_x/base_z, a 3x3 obsidian gate and a vault),
+     * and player factions have none of those — Database::getFactionById()
+     * returns only id/name/leader/created/description, with no coordinates.
+     * So a player-faction raid is a hunting party, not a TNT siege: three
+     * geared raiders march on the target faction's members in the warzone,
+     * predict their movement, pearl to close gaps, pot when hurt, and retreat
+     * as a group when the brain says the fight is lost. If no member of the
+     * target faction is online in the warzone, no party is staged.
+     */
+    public function stageAiRaidOnPlayerFaction(string $aiFactionId,string $playerFactionId) : bool{
+        if(!$this->mapReady || $this->world===null){return false;}
+        $faction=null;
+        foreach($this->factions as $candidate){if((string)$candidate["id"]===$aiFactionId){$faction=$candidate;break;}}
+        if($faction===null){return false;}
+        $target=null;
+        if(str_starts_with($playerFactionId,"player:")){
+            $target=$this->findOnlinePlayer(substr($playerFactionId,7));
+        }else{
+            foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
+                if($player->getWorld()===$this->world && $this->playerFactionId($player)===$playerFactionId){$target=$player;break;}
+            }
+        }
+        if(!$target instanceof Player || $target->getWorld()!==$this->world || !$target->isAlive()){return false;}
+        if(!$this->plugin->getAiFactionDirector()->stagePlayerRaid($aiFactionId,$playerFactionId)){return false;}
+        $personality=AiFactionPersonality::forFaction($aiFactionId);
+        $leaderTier=0;
+        foreach($faction["members"] as $member){$leaderTier=max($leaderTier,(int)($member["gear_tier"]??0));}
+        $units=[];
+        [$fx,$fz]=$this->getBaseFacing($faction);
+        for($i=0;$i<3;++$i){
+            $member=$faction["members"][$i]??$faction["members"][0];
+            $weapon=$i===2?"bow":"sword";
+            $npc=new Human(new Location((int)$faction["base_x"]+$fx*(7.0+$i*2.0)+0.5,$this->floorY+1,(int)$faction["base_z"]+$fz*(7.0+$i*2.0)+0.5,$this->world,0.0,0.0),BotMatchService::createBotSkin());
+            $npc->setNameTag("§c".$member["name"]." §7[§6".$faction["name"]." §7| §cRAIDER§7]");
+            $npc->setNameTagVisible(true);$npc->setNameTagAlwaysVisible(true);
+            $this->equipAgentGear($npc,$leaderTier,$weapon==="bow"?"bow":"attack",(string)$personality["gear_focus"]);
+            $npc->spawnToAll();
+            $units[]=["npc"=>$npc,"weapon"=>$weapon,"next_attack"=>0,"next_shot"=>0,"next_pearl"=>0,"next_heal"=>0];
+        }
+        $this->aiRaidParties[]=[
+            "ai_faction"=>$aiFactionId,"target_uuid"=>$target->getUniqueId()->toString(),
+            "target_faction"=>$playerFactionId,"target_name"=>$target->getName(),
+            "units"=>$units,"started"=>$this->tick,"state"=>"hunting",
+        ];
+        $this->plugin->getHistory()->record("ai_player_raid",$aiFactionId,$playerFactionId,$aiFactionId,
+            $faction["name"]." staged a raid on ".$this->playerFactionName($target)."'s faction — three raiders are marching on ".$target->getName(),8);
+        $this->announceAiChat($aiFactionId,(string)$faction["name"],"raid_staged",$this->playerFactionName($target),"",true);
+        return true;
+    }
+
+    /** Every 60 seconds, factions with a burning grudge (60+) send a raid party. */
+    private function maybeStageAiPlayerRaids() : void{
+        if(!$this->mapReady || $this->world===null){return;}
+        foreach($this->factions as $faction){
+            $fid=(string)$faction["id"];
+            foreach($this->aiRaidParties as $party){if(($party["ai_faction"]??"")===$fid){continue 2;}}
+            if($this->plugin->getAiFactionDirector()->getPlayerRaidTarget($fid)!==""){continue;}
+            $topGrudge=$this->plugin->getAiFactionDirector()->getTopGrudge($fid,60);
+            if($topGrudge===null){continue;}
+            $this->stageAiRaidOnPlayerFaction($fid,(string)$topGrudge["target"]);
+        }
+    }
+
+    /** March, fight and (when beaten) retreat the AI raid parties. */
+    private function updateAiRaidParties() : void{
+        if($this->aiRaidParties===[] || $this->world===null){return;}
+        foreach(array_keys($this->aiRaidParties) as $partyIndex){
+            if(!isset($this->aiRaidParties[$partyIndex])){continue;}
+            $party=&$this->aiRaidParties[$partyIndex];
+            $faction=null;
+            foreach($this->factions as $candidate){if((string)$candidate["id"]===($party["ai_faction"]??"")){$faction=$candidate;break;}}
+            if($faction===null){$this->endAiRaidParty($partyIndex,"faction gone");continue;}
+            $units=array_values(array_filter($party["units"],static fn(array $unit):bool=>($unit["npc"]??null) instanceof Human && !$unit["npc"]->isClosed() && $unit["npc"]->isAlive()));
+            $party["units"]=$units;
+            if($units===[]){
+                $this->plugin->getAiFactionDirector()->recordFightOutcome((string)$party["ai_faction"],(string)$party["target_faction"],false);
+                $this->plugin->getHistory()->record("ai_player_raid_wiped",(string)$party["ai_faction"],(string)$party["target_faction"],(string)$party["ai_faction"],
+                    $faction["name"]."'s raid on ".(string)$party["target_name"]."'s faction was wiped out; the faction will remember and adapt",6);
+                $this->endAiRaidParty($partyIndex,"wiped out");
+                continue;
+            }
+            $target=$this->findOnlinePlayer((string)$party["target_uuid"]);
+            $targetGone=!$target instanceof Player || !$target->isAlive() || $target->getWorld()!==$this->world;
+            $timedOut=($this->tick-(int)$party["started"])>=7200;
+            if($targetGone || $timedOut){
+                // No target, no fight: march home together and stand down.
+                $allHome=true;
+                foreach($units as &$unit){
+                    $npc=$unit["npc"];
+                    $distance=$this->steerAiAgent($npc,(float)$faction["base_x"]+0.5,(float)$faction["base_z"]+0.5,0.25);
+                    if($distance>2.0){$allHome=false;}
+                }
+                unset($unit);
+                if($allHome || $timedOut){
+                    $this->plugin->getHistory()->record("ai_player_raid_ended",(string)$party["ai_faction"],(string)$party["target_faction"],(string)$party["ai_faction"],
+                        $faction["name"]."'s raid on ".(string)$party["target_name"]."'s faction stood down (target gone)",4);
+                    $this->endAiRaidParty($partyIndex,"stood down");
+                }
+                continue;
+            }
+            // Team decision, once a second: is this fight still winnable?
+            if($this->tick%20===0){
+                $nearbyEnemies=0;
+                foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
+                    if($player->getWorld()===$this->world && $player->isAlive()
+                        && $player->getPosition()->distanceSquared($target->getPosition())<=400.0){++$nearbyEnemies;}
+                }
+                $avgHealth=0.0;
+                foreach($units as $unit){$avgHealth+=$unit["npc"]->getHealth()/max(1.0,$unit["npc"]->getMaxHealth());}
+                $avgHealth/=max(1,count($units));
+                $assessment=AiFactionBrain::assessFight(
+                    (float)(count($units)*30),100.0+$this->estimatePlayerGearScore($target)*40.0,
+                    count($units),$nearbyEnemies,$avgHealth,
+                    $target->getHealth()/max(1.0,$target->getMaxHealth())
+                );
+                if($assessment["action"]==="retreat" || $assessment["action"]==="regroup"){
+                    $party["state"]="retreating";
+                    $this->plugin->getAiFactionDirector()->recordFightOutcome((string)$party["ai_faction"],(string)$party["target_faction"],false);
+                    $this->plugin->getHistory()->record("ai_player_raid_retreat",(string)$party["ai_faction"],(string)$party["target_faction"],(string)$party["ai_faction"],
+                        $faction["name"]."'s raiders broke off the attack on ".$target->getName()." — outnumbered/outgeared, regrouping at base",5);
+                }
+            }
+            if(($party["state"]??"hunting")==="retreating"){
+                $allHome=true;
+                foreach($units as &$unit){
+                    $npc=$unit["npc"];
+                    $distance=$this->steerAiAgent($npc,(float)$faction["base_x"]+0.5,(float)$faction["base_z"]+0.5,0.25);
+                    if($distance>2.0){$allHome=false;}
+                }
+                unset($unit);
+                if($allHome){$this->endAiRaidParty($partyIndex,"retreated");}
+                continue;
+            }
+            // Hunt as a team: focus the same target, cut them off, pearl gaps.
+            $personality=AiFactionPersonality::forFaction((string)$party["ai_faction"]);
+            $leaderTier=0;
+            foreach($faction["members"] as $member){$leaderTier=max($leaderTier,(int)($member["gear_tier"]??0));}
+            $stats=self::gearTierStats($leaderTier,(string)$personality["gear_focus"]);
+            foreach($units as &$unit){
+                $npc=$unit["npc"];
+                if($npc->getHealth()<$npc->getMaxHealth()*0.55){$this->npcUseHeal($npc,$this->tick);}
+                $pos=$npc->getPosition();$tpos=$target->getPosition();
+                $distance=sqrt(($tpos->x-$pos->x)**2+($tpos->z-$pos->z)**2);
+                if($distance>30.0 && $this->tick>=(int)($unit["next_pearl"]??0)){
+                    $angle=atan2($pos->x-$tpos->x,$pos->z-$tpos->z);
+                    $npc->teleport(new Location($tpos->x+sin($angle)*8.0,$tpos->y,$tpos->z+cos($angle)*8.0,$this->world,0.0,0.0));
+                    $npc->setMotion(new Vector3(0.0,0.0,0.0));
+                    $unit["next_pearl"]=$this->tick+600;
+                    continue;
+                }
+                $velocity=$target->getMotion();
+                $predicted=AiFactionBrain::predictPosition(
+                    [$tpos->x,$tpos->y,$tpos->z],[$velocity->x*20.0,$velocity->y*20.0,$velocity->z*20.0],
+                    min(3.0,$distance/5.0)
+                );
+                $this->steerAiAgent($npc,(float)$predicted[0],(float)$predicted[2],0.25);
+                if($unit["weapon"]==="bow" && $distance<=18.0 && $this->tick>=(int)($unit["next_shot"]??0)){
+                    $this->shootAtHuman($npc,$target);
+                    $unit["next_shot"]=$this->tick+36;
+                }elseif($unit["weapon"]!=="bow" && $distance<=3.2 && $this->tick>=(int)($unit["next_attack"]??0)){
+                    $target->attack(new EntityDamageByEntityEvent($npc,$target,EntityDamageEvent::CAUSE_ENTITY_ATTACK,(float)$stats["damage"]));
+                    $unit["next_attack"]=$this->tick+20;
+                }
+            }
+            unset($unit);
+            $party["units"]=$units;
+        }
+        unset($party);
+        $this->aiRaidParties=array_values($this->aiRaidParties);
+    }
+
+    private function endAiRaidParty(int $partyIndex,string $reason) : void{
+        $party=$this->aiRaidParties[$partyIndex]??null;
+        if($party!==null){
+            foreach(($party["units"]??[]) as $unit){
+                $npc=$unit["npc"]??null;
+                if($npc instanceof Human && !$npc->isClosed()){$npc->close();}
+            }
+            $this->plugin->getAiFactionDirector()->clearPlayerRaid((string)($party["ai_faction"]??""));
+            $this->plugin->getLogger()->info("AI raid party ended (".(string)($party["ai_faction"]??"?")."): ".$reason.".");
+        }
+        unset($this->aiRaidParties[$partyIndex]);
+    }
+
     private function startAutonomousSkirmish():void{
         if(!$this->plugin->getAdminControls()->isCampaignsEnabled()||!$this->mapReady||$this->world===null||count($this->factions)<2||$this->activeSkirmish!==[]){return;}
         $pair=$this->plugin->getAiFactionDirector()->getActiveWarPair($this->factions);
@@ -1867,6 +3677,12 @@ final class FactionCampaignService extends Task{
         $units=[];
         foreach([[$a,$fa,0],[$b,$fb,1]] as [$teamIndex,$faction,$team]){
             [$baseFrontX,$baseFrontZ,$baseRightX,$baseRightZ]=$this->getBaseFacing($faction);
+            // War armies fight in the faction's current gear tier — a tier-0
+            // faction fields leather, a tier-4 faction fields God Sets.
+            $factionTier=0;
+            foreach($faction["members"] as $member){$factionTier=max($factionTier,(int)($member["gear_tier"]??0));}
+            $factionPersonality=AiFactionPersonality::forFaction((string)$faction["id"]);
+            $factionStats=self::gearTierStats($factionTier,(string)$factionPersonality["gear_focus"]);
             for($slot=0;$slot<$perTeam;++$slot){
                 $member=$faction["members"][$slot]??$faction["members"][0];
                 $role="fighter";
@@ -1902,20 +3718,25 @@ final class FactionCampaignService extends Task{
                 $teamColor=$team===0?"\xC2\xA7b":"\xC2\xA7c";
                 $npc->setNameTag($teamColor.$member["name"]." \xC2\xA77[".$faction["name"]." | ".strtoupper($role)."]");
                 $npc->setNameTagVisible(true);$npc->setNameTagAlwaysVisible(true);
-                $npc->getInventory()->setItem(0,$weapon==="bow"?VanillaItems::BOW():VanillaItems::DIAMOND_SWORD());
+                $npc->getInventory()->setItem(0,$weapon==="bow"?VanillaItems::BOW():($factionTier>=4?GearService::godSword():($factionTier>=2?VanillaItems::DIAMOND_SWORD():VanillaItems::IRON_SWORD())));
                 $npc->getInventory()->setItem(1,VanillaItems::ARROW()->setCount(64));
                 $npc->getInventory()->setItem(2,VanillaItems::GOLDEN_APPLE()->setCount($isWar?5:2));
-                $npc->getArmorInventory()->setHelmet(VanillaItems::DIAMOND_HELMET());
-                $npc->getArmorInventory()->setChestplate(VanillaItems::DIAMOND_CHESTPLATE());
-                $npc->getArmorInventory()->setLeggings(VanillaItems::DIAMOND_LEGGINGS());
-                $npc->getArmorInventory()->setBoots(VanillaItems::DIAMOND_BOOTS());
+                $npc->getInventory()->setItem(3,VanillaItems::SPLASH_POTION()->setType(PotionType::STRONG_HEALING())->setCount(2));
+                $armour=self::gearTierArmour($factionTier);
+                $npc->getArmorInventory()->setHelmet($armour[0]);
+                $npc->getArmorInventory()->setChestplate($armour[1]);
+                $npc->getArmorInventory()->setLeggings($armour[2]);
+                $npc->getArmorInventory()->setBoots($armour[3]);
+                $npc->setMaxHealth((float)$factionStats["health"]);
+                $npc->setHealth((float)$factionStats["health"]);
                 $npc->spawnToAll();
                 $units[]=[
                     "npc"=>$npc,"team"=>$team,"weapon"=>$weapon,"role"=>$role,
+                    "faction_id"=>(string)$faction["id"],"damage"=>(float)$factionStats["damage"],
                     "goal_x"=>$goalX,"goal_z"=>$goalZ,"path"=>[],"path_index"=>0,
                     "next_path_tick"=>$this->tick,"next_attack"=>$this->tick+20,
                     "next_shot"=>$this->tick+30,"next_heal"=>$this->tick+80,
-                    "stuck_ticks"=>0,"last_x"=>$x,"last_z"=>$z
+                    "stuck_ticks"=>0,"last_x"=>$x,"last_z"=>$z,"retreating"=>false
                 ];
             }
         }
@@ -2043,10 +3864,21 @@ final class FactionCampaignService extends Task{
             $x=$cx+(int)round($siege["right_x"]*$rx)+(int)round($siege["front_x"]*$rz);$z=$cz+(int)round($siege["right_z"]*$rx)+(int)round($siege["front_z"]*$rz);
             if($this->world->getBlockAt($x,$this->floorY,$z)->getTypeId()===VanillaBlocks::AIR()->getTypeId()){$this->world->setBlockAt($x,$this->floorY,$z,VanillaBlocks::STONE_BRICKS());}
         }
-        $this->world->setBlockAt($cx,$this->floorY+1,$cz,VanillaBlocks::IRON());
-        $this->world->setBlockAt($cx-(int)$fx,$this->floorY+1,$cz-(int)$fz,VanillaBlocks::IRON());
-        $this->world->setBlockAt($cx-(int)($fx*2),$this->floorY+1,$cz-(int)($fz*2),VanillaBlocks::IRON());
-        $this->world->setBlockAt($cx-(int)($fx*2),$this->floorY+2,$cz-(int)($fz*2),VanillaBlocks::IRON());
+        // Verify the whole iron footprint is air before placing anything, so the
+        // cannon never overwrites existing structures or player-built blocks.
+        $ironPositions=[
+            [$cx,$this->floorY+1,$cz],
+            [$cx-(int)$fx,$this->floorY+1,$cz-(int)$fz],
+            [$cx-(int)($fx*2),$this->floorY+1,$cz-(int)($fz*2)],
+            [$cx-(int)($fx*2),$this->floorY+2,$cz-(int)($fz*2)]
+        ];
+        foreach($ironPositions as [$ix,$iy,$iz]){
+            if($this->world->getBlockAt($ix,$iy,$iz)->getTypeId()!==VanillaBlocks::AIR()->getTypeId()){
+                $this->plugin->getLogger()->info("AI siege: cannon construction aborted; footprint at ".$ix.", ".$iy.", ".$iz." is occupied.");
+                return;
+            }
+        }
+        foreach($ironPositions as [$ix,$iy,$iz]){$this->world->setBlockAt($ix,$iy,$iz,VanillaBlocks::IRON());}
         $siege["cannon_built"]=true;
         $this->plugin->getLogger()->info("AI siege: physical cannon assembled for ".$siege["attacker_id"].".");
         $this->plugin->getHistory()->record("ai_siege_cannon",$siege["attacker_id"],$siege["target_id"],$siege["attacker_id"],"A physical AI siege cannon was assembled at the enemy base approach",5);
@@ -2087,6 +3919,13 @@ final class FactionCampaignService extends Task{
             ||(int)($this->activeSkirmish["siege"]["war_started"]??-1)!==(int)$charge["war_started"]){return;}
         $siege=&$this->activeSkirmish["siege"];$index=(int)$charge["wall_index"];
         if($index!==(int)$siege["wall_index"]){return;}
+        // Credit the hit only if the shell actually detonated near its designated gate block.
+        $tntPos=$event->getEntity()->getPosition();
+        $dx=$tntPos->x-((int)$charge["x"]+0.5);$dy=$tntPos->y-((int)$charge["y"]+0.5);$dz=$tntPos->z-((int)$charge["z"]+0.5);
+        if(sqrt($dx*$dx+$dy*$dy+$dz*$dz)>4.0){
+            $this->plugin->getLogger()->info("AI siege: TNT shell detonated away from its gate block; no breach damage applied.");
+            return;
+        }
         $block=$this->world->getBlockAt((int)$charge["x"],(int)$charge["y"],(int)$charge["z"]);
         if($block->getTypeId()===VanillaBlocks::AIR()->getTypeId()){
             ++$siege["wall_index"];++$siege["breaches"];$siege["wall_hp"]=2;
@@ -2157,14 +3996,29 @@ final class FactionCampaignService extends Task{
             if($isWar&&($unit["role"]??"")==="siege"){
                 $this->moveArmyUnit($npc,$unit,(float)$unit["goal_x"],(float)$unit["goal_z"],0.22);continue;
             }
-            $target=null;$nearest=PHP_FLOAT_MAX;
-            foreach($units as $enemyUnit){
+            // Focus fire: the team picks ONE shared target — lowest health,
+            // isolated first — instead of every unit duelling its nearest foe.
+            $enemies=[];
+            foreach($units as $enemyIndex=>$enemyUnit){
                 if($enemyUnit["team"]===$unit["team"]){continue;}
                 $enemy=$enemyUnit["npc"];
                 if($enemy->isClosed()||!$enemy->isAlive()||$enemy->getWorld()!==$npc->getWorld()){continue;}
-                $distance=$npc->getPosition()->distanceSquared($enemy->getPosition());
-                if($distance<$nearest){$nearest=$distance;$target=$enemy;}
+                $alliesNear=0;
+                foreach($units as $otherUnit){
+                    if($otherUnit["team"]!==$enemyUnit["team"]){continue;}
+                    $other=$otherUnit["npc"];
+                    if($other instanceof Human && !$other->isClosed() && $other->isAlive()
+                        && $other->getPosition()->distanceSquared($enemy->getPosition())<=100.0){++$alliesNear;}
+                }
+                $enemies[$enemyIndex]=[
+                    "health_ratio"=>$enemy->getHealth()/max(1.0,$enemy->getMaxHealth()),
+                    "allies_near"=>$alliesNear,
+                    "distance"=>sqrt($npc->getPosition()->distanceSquared($enemy->getPosition())),
+                ];
             }
+            $target=null;
+            $focusKey=AiFactionBrain::focusTarget($enemies);
+            if($focusKey!==null && isset($units[(int)$focusKey])){$target=$units[(int)$focusKey]["npc"];}
             if(!$target instanceof Human){
                 if($isWar&&$unit["team"]===0){$this->moveArmyUnit($npc,$unit,(float)$unit["goal_x"],(float)$unit["goal_z"],0.24);}
                 else{$npc->setMotion(new Vector3(0.0,$npc->getMotion()->y,0.0));}
@@ -2180,6 +4034,28 @@ final class FactionCampaignService extends Task{
                 $apple->pop();$npc->getInventory()->setItem(2,$apple);
                 $npc->setHealth(min($npc->getMaxHealth(),$npc->getHealth()+6.0));$unit["next_heal"]=$this->tick+180;
             }
+            // Retreat / regroup: at the personality retreat threshold a unit
+            // breaks off, falls back toward its own line and heals instead of
+            // feeding the enemy kills. The team is told once per battle.
+            $retreatAt=AiFactionPersonality::retreatHealthRatio(AiFactionPersonality::archetype((string)($unit["faction_id"]??"")));
+            if($healthRatio<$retreatAt){
+                if(!($unit["retreating"]??false)){
+                    $unit["retreating"]=true;
+                    if(!($this->activeSkirmish["retreat_called"]??false)){
+                        $this->activeSkirmish["retreat_called"]=true;
+                        $retreatFaction=null;
+                        foreach($this->factions as $f){if((string)$f["id"]===(string)($unit["faction_id"]??"")){$retreatFaction=$f;break;}}
+                        if($retreatFaction!==null){$this->announceAiChat((string)$retreatFaction["id"],(string)$retreatFaction["name"],"retreat");}
+                    }
+                }
+                if($horizontal>0.001){
+                    $npc->setMotion(new Vector3(-$dx/$horizontal*0.24,$npc->getMotion()->y,-$dz/$horizontal*0.24));
+                }else{
+                    $npc->setMotion(new Vector3(0.0,$npc->getMotion()->y,0.0));
+                }
+                continue;
+            }
+            if(($unit["retreating"]??false) && $healthRatio>$retreatAt+0.2){$unit["retreating"]=false;}
             if($horizontal>0.001){
                 if($unit["weapon"]==="bow"){
                     if($horizontal<7.0){$npc->setMotion(new Vector3(-$dx/$horizontal*0.18,$npc->getMotion()->y,-$dz/$horizontal*0.18));}
@@ -2188,14 +4064,17 @@ final class FactionCampaignService extends Task{
                         else{$npc->setMotion(new Vector3($dx/$horizontal*0.18,$npc->getMotion()->y,$dz/$horizontal*0.18));}
                     }else{$sign=($npc->getId()%2===0)?1.0:-1.0;$npc->setMotion(new Vector3(-$dz/$horizontal*0.13*$sign,$npc->getMotion()->y,$dx/$horizontal*0.13*$sign));}
                 }elseif($horizontal>3.2){
-                    if($isWar){$this->moveArmyUnit($npc,$unit,$to->x,$to->z,0.25);}
-                    else{$npc->setMotion(new Vector3($dx/$horizontal*0.24,$npc->getMotion()->y,$dz/$horizontal*0.24));}
+                    // Flank: melee units do not stack on one line — each
+                    // approaches its target from its own offset angle.
+                    [$flankX,$flankZ]=AiFactionBrain::flankOffset($index);
+                    if($isWar){$this->moveArmyUnit($npc,$unit,$to->x+$flankX,$to->z+$flankZ,0.25);}
+                    else{$npc->setMotion(new Vector3(($dx+$flankX)/$horizontal*0.24,$npc->getMotion()->y,($dz+$flankZ)/$horizontal*0.24));}
                 }
             }
             if($unit["weapon"]==="bow"&&$horizontal<=18.0&&$this->tick>=(int)$unit["next_shot"]){
                 $this->shootAtHuman($npc,$target);$unit["next_shot"]=$this->tick+36;
             }elseif($unit["weapon"]!=="bow"&&$horizontal<=3.2&&$this->tick>=(int)$unit["next_attack"]){
-                $target->attack(new EntityDamageByEntityEvent($npc,$target,EntityDamageEvent::CAUSE_ENTITY_ATTACK,4.0));$unit["next_attack"]=$this->tick+20;
+                $target->attack(new EntityDamageByEntityEvent($npc,$target,EntityDamageEvent::CAUSE_ENTITY_ATTACK,(float)($unit["damage"]??4.0)));$unit["next_attack"]=$this->tick+20;
             }
         }
         unset($unit);
@@ -2242,6 +4121,10 @@ final class FactionCampaignService extends Task{
                 ++$this->factions[$winnerIndex]["wins"];++$this->factions[$loserIndex]["losses"];
                 $this->factions[$winnerIndex]["vault"]+=100;$this->factions[$loserIndex]["vault"]=max(0,$this->factions[$loserIndex]["vault"]-100);
                 $this->save();$this->plugin->getAiFactionDirector()->resolveWar((string)$this->factions[$winnerIndex]["id"],(string)$this->factions[$loserIndex]["id"]);
+                // Long-term memory: both factions learn from the result.
+                $this->plugin->getAiFactionDirector()->recordFightOutcome((string)$this->factions[$winnerIndex]["id"],(string)$this->factions[$loserIndex]["id"],true);
+                $this->plugin->getAiFactionDirector()->recordFightOutcome((string)$this->factions[$loserIndex]["id"],(string)$this->factions[$winnerIndex]["id"],false);
+                $this->plugin->getFactionTerritory()->addPoints("ai:".(string)$this->factions[$winnerIndex]["id"],250,"Skirmish victory vs ".$this->factions[$loserIndex]["name"]);
                 $result=$this->factions[$winnerIndex]["name"]." defeated ".$this->factions[$loserIndex]["name"];
                 if($wasWar&&$winner===0&&(int)($siegeState["breaches"]??0)>=9&&(bool)($siegeState["core_reached"]??false)){
                     $attackerId=(string)$this->factions[$winnerIndex]["id"];$defenderId=(string)$this->factions[$loserIndex]["id"];
@@ -2276,5 +4159,7 @@ final class FactionCampaignService extends Task{
         $this->activeSkirmish=[];
         foreach($this->aiAgents as $roles){foreach($roles as $agent){$npc=$agent["npc"];if($npc instanceof Human && !$npc->isClosed()){$npc->close();}}}
         $this->aiAgents=[];
+        foreach($this->aiRaidParties as $party){foreach(($party["units"]??[]) as $unit){$npc=$unit["npc"]??null;if($npc instanceof Human && !$npc->isClosed()){$npc->close();}}}
+        $this->aiRaidParties=[];
     }
 }

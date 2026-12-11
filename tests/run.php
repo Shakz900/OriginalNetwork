@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/stubs/PocketMineTaskStub.php';
 require_once __DIR__ . '/../src/Practice/MatchStatus.php';
 require_once __DIR__ . '/../src/Practice/PracticeMatch.php';
 require_once __DIR__ . '/../src/Practice/MatchManager.php';
@@ -27,11 +28,20 @@ require_once __DIR__ . '/../src/Enchantments/EnchantmentTrigger.php';
 require_once __DIR__ . '/../src/Enchantments/EnchantmentEffectType.php';
 require_once __DIR__ . '/../src/Enchantments/EnchantmentDefinition.php';
 require_once __DIR__ . '/../src/Enchantments/EnchantmentCatalog.php';
+require_once __DIR__ . '/../src/Enchantments/CosmicEnchantEffectRegistry.php';
+require_once __DIR__ . '/../src/Enchantments/CosmicEnchantEffectCalculator.php';
 require_once __DIR__ . '/../src/Enchantments/CosmicMiningRules.php';
 require_once __DIR__ . '/../src/Enchantments/CosmicPassiveRules.php';
 require_once __DIR__ . '/../src/Economy/ShopCatalog.php';
 require_once __DIR__ . '/../src/Enchantments/EnchantmentProcEngine.php';
 require_once __DIR__ . '/../src/Gear/CosmicArmorSetService.php';
+require_once __DIR__ . '/../src/Gear/CosmicItemModCatalog.php';
+require_once __DIR__ . '/../src/Gear/CosmicMaskCatalog.php';
+require_once __DIR__ . '/../src/Gear/CosmicTitanAttributeCatalog.php';
+require_once __DIR__ . '/../src/Gear/CosmicTitanState.php';
+require_once __DIR__ . '/../src/Gear/CosmicSoulTrinketCatalog.php';
+require_once __DIR__ . '/../src/Gear/CosmicGearCombat.php';
+require_once __DIR__ . '/../src/Gear/CosmicArmorSocketService.php';
 
 use Network\Core\Practice\EloCalculator;
 use Network\Core\Practice\PracticeMatch;
@@ -52,14 +62,46 @@ use Network\Core\Bots\BotPathfinder;
 use Network\Core\Bots\BotFormation;
 use Network\Core\Bots\CombatSnapshot;
 use Network\Core\Bots\PlayerTendencyTracker;
+use Network\Core\Enchantments\CosmicEnchantEffectCalculator;
+use Network\Core\Enchantments\CosmicEnchantEffectRegistry;
 use Network\Core\Enchantments\EnchantmentCatalog;
 use Network\Core\Enchantments\EnchantmentTier;
 use Network\Core\Enchantments\EnchantmentTrigger;
 use Network\Core\Enchantments\CosmicMiningRules;
 use Network\Core\Enchantments\CosmicPassiveRules;
 use Network\Core\Economy\ShopCatalog;
+use Network\Core\Economy\CrateCatalog;
+use Network\Core\Economy\AuctionHouseService;
+use Network\Core\Factions\ClaimTypeRules;
+use Network\Core\Factions\FactionMapRenderer;
+use Network\Core\Player\PlayerVaultService;
+use Network\Core\World\WarpService;
 use Network\Core\Enchantments\EnchantmentProcEngine;
 use Network\Core\Gear\CosmicArmorSetService;
+use Network\Core\Gear\CosmicArmorSocketService;
+use Network\Core\Gear\CosmicGearCombat;
+use Network\Core\Gear\CosmicItemModCatalog;
+use Network\Core\Gear\CosmicMaskCatalog;
+use Network\Core\Gear\CosmicSoulTrinketCatalog;
+use Network\Core\Gear\CosmicTitanAttributeCatalog;
+use Network\Core\Gear\CosmicTitanState;
+use Network\Core\Gear\CosmicTrinketState;
+require_once __DIR__ . '/../src/Factions/CustomTntRegistry.php';
+require_once __DIR__ . '/../src/Factions/ObsidianDurabilityTracker.php';
+require_once __DIR__ . '/../src/Factions/RaidRules.php';
+require_once __DIR__ . '/../src/Economy/CrateCatalog.php';
+require_once __DIR__ . '/../src/Economy/AuctionHouseService.php';
+require_once __DIR__ . '/../src/Factions/ClaimTypeRules.php';
+require_once __DIR__ . '/../src/Factions/FactionMapRenderer.php';
+require_once __DIR__ . '/../src/Player/PlayerVaultService.php';
+require_once __DIR__ . '/../src/World/WarpService.php';
+require_once __DIR__ . '/../src/Factions/StrongholdDefinitions.php';
+use Network\Core\Factions\CustomTntRegistry;
+use Network\Core\Factions\ObsidianDurabilityTracker;
+use Network\Core\Factions\TntCapTracker;
+use Network\Core\Factions\RaidBreachRules;
+use Network\Core\Factions\CreeperEggRules;
+use Network\Core\Factions\StrongholdDefinitions;
 
 function check(bool $condition, string $message) : void{
     if(!$condition){
@@ -78,7 +120,9 @@ check($match->getWinnerTeam() === "A", "winner team is recorded");
 
 $manager = new MatchManager();
 $managed = $manager->createDuel("nodebuff", "player-a", "player-b", true);
+check($managed->getStatus() === MatchStatus::STARTING, "manager-created duel enters the starting countdown");
 check($manager->isInMatch("player-a") && $manager->isInMatch("player-b"), "match manager reserves both players");
+$managed->start();
 $manager->complete($managed->getId(), "player-a");
 check(!$manager->isInMatch("player-a") && !$manager->isInMatch("player-b"), "completed match releases participants");
 
@@ -217,17 +261,17 @@ $cosmicTiers=["simple","unique","elite","ultimate","legendary","soul","heroic","
 check(count(array_filter($cosmicTiers, static fn(string $tier):bool=>EnchantmentTier::tryFrom($tier)!==null))===8, "all eight official CosmicPE rarity tiers are represented");
 $cosmicPayload=json_decode((string)file_get_contents(__DIR__ . "/../resources/cosmic-enchantments.json"),true,512,JSON_THROW_ON_ERROR);
 $cosmicReference=$cosmicPayload["enchantments"]??[];
-check(count($cosmicReference)===227, "all 227 official CosmicPE enchantments are included in the reference catalogue");
+check(count($cosmicReference)===230, "all 230 CosmicPE enchantments are included in the reference catalogue (227 official + 3 repo customs: snipe, anti_silence, natures_wrath)");
 $slotMetadata=count(array_filter($cosmicReference,static fn(array $entry):bool=>trim((string)($entry["slot"]??""))!==""));
-check($slotMetadata===227, "all 227 official CosmicPE entries retain their item-slot compatibility");
+check($slotMetadata===230, "all 230 CosmicPE entries retain their item-slot compatibility");
 $pickaxeEnchants=count(array_filter($cosmicReference,static fn(array $entry):bool=>stripos((string)($entry["slot"]??""),"pickaxe")!==false));
 check($pickaxeEnchants===4, "the official pickaxe enchantment search metadata is retained");
 $mergedCatalog=array_replace($config["enchantments"]["catalog"],$cosmicReference);
 $completeCatalog=new EnchantmentCatalog($mergedCatalog);
 $referenceOnly=count(array_filter($cosmicReference,static fn(array $entry):bool=>(bool)($entry["reference-only"]??false)));
 $implemented=count($cosmicPayload["implemented_subset"]??[]);
-check($referenceOnly===150, "150 CosmicPE entries remain explicitly marked as reference-only");
-check($implemented===77, "77 CosmicPE enchantments have live gameplay implementations");
+check($referenceOnly===0, "no CosmicPE entry remains marked as reference-only: all 230 now have a live effect");
+check($implemented===230, "all 230 CosmicPE enchantments have live gameplay implementations");
 check($completeCatalog->get("lifesteal")?->referenceOnly===false, "Lifesteal is enabled for the combat proc engine");
 check($completeCatalog->get("auto_smelt")?->referenceOnly===false && $completeCatalog->get("auto_smelt")?->trigger===EnchantmentTrigger::PASSIVE, "Auto Smelt is active as a passive mining enchantment");
 check($completeCatalog->get("auto_sell")?->referenceOnly===false, "Auto Sell converts supported mining drops into wallet credits");
@@ -265,6 +309,50 @@ check(CosmicMiningRules::smeltResultName("Diamond")===null, "Auto Smelt leaves n
 check(CosmicMiningRules::experienceDrop(5,4)===8 && CosmicMiningRules::experienceDrop(5,10)===13, "Experience enchant scales mining XP and scales by fifteen percent per level");
 $activeTiers=array_unique(array_map(static fn($entry):string=>$entry["tier"],array_filter($cosmicReference,static fn(array $entry):bool=>!(bool)($entry["reference-only"]??false))));
 check(count(array_intersect(["simple","unique","elite","ultimate","legendary"],$activeTiers))===5, "the XP Enchanter has at least one implemented enchant in each primary rarity tier");
+// Data-driven effect registry: every merged catalogue enchant (230 cosmic
+// + 17 config-only customs = 247) has a registered effect kind, and every
+// kind is one the dispatcher knows how to apply.
+$registry=CosmicEnchantEffectRegistry::all();
+$mergedIds=array_keys($mergedCatalog);
+check(count($registry)===247, "effect registry covers all 247 merged catalogue enchantments");
+check(count(array_diff($mergedIds,array_keys($registry)))===0, "every merged catalogue enchantment has a registered effect");
+check(count(array_diff(array_keys($registry),$mergedIds))===0, "registry contains no stale enchantment ids");
+$knownKinds=CosmicEnchantEffectRegistry::kinds();
+$badKinds=array_filter($registry,static fn(array $entry):bool=>!in_array($entry["kind"],$knownKinds,true));
+check($badKinds===[], "every registry entry uses a known effect kind");
+$undocumented=array_filter($registry,static fn(array $entry):bool=>trim($entry["note"])==="");
+check($undocumented===[], "every registry entry documents its effect");
+check(count(array_filter($mergedCatalog,static fn(array $entry):bool=>(bool)($entry["reference-only"]??false)))===0, "no merged catalogue entry is reference-only");
+$subset=$cosmicPayload["implemented_subset"]??[];
+check(count($subset)===230 && count(array_diff(array_keys($cosmicReference),$subset))===0, "implemented_subset lists all 230 cosmic enchantments");
+// Calculator: proc maths for the new data-driven effects.
+check(CosmicEnchantEffectCalculator::damageMultiplierForProc("marksman",5,["viaBow"=>true])===1.25, "Marksman adds 5% bow damage per level when the hit is a bow shot");
+check(CosmicEnchantEffectCalculator::damageMultiplierForProc("marksman",5,["viaBow"=>false])===1.0, "Marksman does not apply to melee hits");
+check(CosmicEnchantEffectCalculator::damageMultiplierForProc("devour",3,["victimHasSlowness"=>true])===1.3, "Devour multiplies damage against bleeding targets");
+check(CosmicEnchantEffectCalculator::damageMultiplierForProc("devour",3,["victimHasSlowness"=>false])===1.0, "Devour does nothing against non-bleeding targets");
+check(CosmicEnchantEffectCalculator::damageMultiplierForProc("brutal_barbarian",2,["victimWeaponIsAxe"=>true])===1.2, "Brutal Barbarian multiplies damage against axe wielders");
+check(abs(CosmicEnchantEffectCalculator::damageMultiplierForProc("rogue",3,["attackerBehindVictim"=>true]) - 1.5) < 0.001, "Rogue deals 1.5x damage from behind at max level");
+check(CosmicEnchantEffectCalculator::defenseMultiplierForProc("block",2,[])===0.6, "Block reduces an incoming hit by 20% per level");
+check(CosmicEnchantEffectCalculator::defenseMultiplierForProc("aegis",1,["nearbyEnemies"=>4])===0.625, "Aegis reduces damage from extra attackers");
+check(CosmicEnchantEffectCalculator::passiveDefenseMultiplier(["death_pact"=>4],["missingHpRatio"=>0.5])===0.5, "Death Pact scales damage reduction with missing health");
+check(CosmicEnchantEffectCalculator::healAmount("divine_enlighted",2)===6.0, "Divine Enlighted heals 3 HP per level while taking damage");
+check(CosmicEnchantEffectCalculator::allyHealAmount("spirit_link",2)===4.0, "Spirit Link heals nearby allies for 2 HP per level");
+check(CosmicEnchantEffectCalculator::xpMultiplier(["inquisitive"=>4])===2.0, "Inquisitive doubles mob XP at level 4");
+check(CosmicEnchantEffectCalculator::setNegation(["absolute_domination"=>4])===0.5, "Absolute Domination negates up to half of enemy set negation");
+check(CosmicEnchantEffectCalculator::disarmResistance(["resilience"=>4])===0.5, "Resilience resists half of disarm procs at level 4");
+check(CosmicEnchantEffectCalculator::disarmResistance(["resilience"=>4,"sticky"=>4])===1.0, "Resilience plus Sticky can fully resist disarms");
+check(CosmicEnchantEffectCalculator::fallDamageMultiplier(["poltergeist"=>1])===0.0, "Poltergeist negates all fall damage");
+check(CosmicEnchantEffectCalculator::explosionImmune(["creeper_armor"=>1]), "Creeper Armor grants explosion immunity");
+check(CosmicEnchantEffectCalculator::magicDamageAmount("natures_wrath",4)===3.0, "Nature's Wrath deals 0.75 magic damage per level");
+check(CosmicEnchantEffectCalculator::magicDamageAmount("lightning",2)===3.0, "Lightning deals base plus per-level magic damage");
+check(CosmicEnchantEffectCalculator::magicDamageAmount("mighty_cleave",4)===8.0, "Mighty Cleave deals up to 8 AoE magic damage");
+$registryPassives=CosmicEnchantEffectCalculator::passiveEffects(["lava_strider"=>1,"ghost"=>1,"godly_overload"=>2,"alien_implants"=>1]);
+check(in_array(["effect"=>"fire_resistance","amplifier"=>0,"duration"=>45],$registryPassives,true), "Lava Strider grants fire resistance while worn");
+check(in_array(["effect"=>"invisibility","amplifier"=>0,"duration"=>45],$registryPassives,true), "Ghost grants invisibility while worn");
+check(in_array(["effect"=>"absorption","amplifier"=>1,"duration"=>45],$registryPassives,true), "Godly Overload grants absorption while worn");
+check(CosmicEnchantEffectCalculator::silenceDuration("solitude",3)===180, "Solitude silences for 3 seconds per level plus a base second");
+check($completeCatalog->get("stormcaller")?->baseChance===0.12 && $completeCatalog->get("stormcaller")?->cooldownSeconds===8, "Stormcaller keeps its shared proc-engine chance and cooldown");
+check($completeCatalog->get("snipe")?->referenceOnly===false && $completeCatalog->get("anti_silence")?->referenceOnly===false && $completeCatalog->get("natures_wrath")?->referenceOnly===false, "the three repo-custom enchantments are live, not reference-only");
 check($completeCatalog->get("absolute_domination")?->tier===EnchantmentTier::HEROIC, "official CosmicPE tier metadata is retained");
 check($completeCatalog->get("phoenix")?->tier===EnchantmentTier::SOUL, "official Soul enchantment metadata overrides legacy placeholder data");
 $vampiric = $enchantmentCatalog->get("vampiric");
@@ -279,13 +367,890 @@ check($sharedProcEngine->tryTriggerChance("shared-player", "vampiric", 1, 200, 0
 check(!$sharedProcEngine->tryTrigger($vampiric, "shared-player", 1, 201, 0.01), "catalogue enchant and legacy proc share one cooldown namespace");
 check($sharedProcEngine->tryTriggerChance("shared-player", "vampiric", 1, 204, 0.01, 0.22, 0.025, 4, 0.75), "shared proc cooldown expires at the configured boundary");
 check(!$sharedProcEngine->tryTriggerChance("shared-player", "vampiric", 1, 205, 0.50, 0.22, 0.025, 4, 0.75), "shared proc engine rejects rolls above the configured proc chance");
-check(count(ShopCatalog::all())===19, "player shop exposes nineteen purchasable and sellable resource types");
+check(count(ShopCatalog::all())===41, "player shop exposes forty-one resource types (19 original + TNT + 21 spawner-loot sell entries)");
+
+// Milestones (pure logic): map-age unlocks from the wiki table.
+require_once __DIR__ . '/../src/World/MilestoneService.php';
+$milestoneFile = sys_get_temp_dir() . "/originalnetwork-milestones-test-" . getmypid() . ".json";
+@unlink($milestoneFile);
+$mapStart = 1765400000;
+$ms = new \Network\Core\World\MilestoneService($milestoneFile, $mapStart);
+check($ms->getMapStartedAt() === $mapStart, "milestone map start is recorded on first run");
+$msReloaded = new \Network\Core\World\MilestoneService($milestoneFile, $mapStart + 100000);
+check($msReloaded->getMapStartedAt() === $mapStart, "milestone map start survives a restart (stored value wins)");
+check($ms->getMapAgeDays($mapStart) === 0, "map age is 0 days at map start");
+check($ms->getMapAgeDays($mapStart + 2 * 86400) === 2, "map age counts whole days");
+check(!$ms->isUnlocked("warp_end", $mapStart + 2 * 86400), "End stays locked before day 3");
+check($ms->isUnlocked("warp_end", $mapStart + 3 * 86400), "End unlocks at 3 days (wiki)");
+check(!$ms->isUnlocked("heroic_envoy_boss", $mapStart + 11 * 86400), "Heroic Envoy Boss stays locked before day 12");
+check($ms->isUnlocked("heroic_envoy_boss", $mapStart + 12 * 86400), "Heroic Envoy Boss unlocks at 12 days (wiki)");
+check(!$ms->isUnlocked("heroic_envoys", $mapStart + 20 * 86400), "Heroic Envoys stay locked before day 21");
+check($ms->isUnlocked("heroic_envoys", $mapStart + 21 * 86400), "Heroic Envoys unlock at 21 days (wiki)");
+check($ms->secondsUntil("warp_end", $mapStart + 2 * 86400) === 86400, "seconds until End unlock is one day at day 2");
+check($ms->secondsUntil("warp_end", $mapStart + 3 * 86400) === 0, "seconds until an unlocked milestone is zero");
+check(!$ms->isUnlocked("no_such_milestone", $mapStart + 99 * 86400), "unknown milestone ids never unlock");
+check(in_array("gkits", $ms->getUnlockedIds($mapStart), true), "gkits is unlocked from SOTW (day 0)");
+check(count($ms->getStatus($mapStart)) === count(\Network\Core\World\MilestoneService::MILESTONES), "milestone status lists every wiki milestone");
+check($ms->getEnchantLimit($mapStart) === 7, "enchant limit starts at 7 (wiki)");
+check($ms->getEnchantLimit($mapStart + 5 * 86400) === 12, "enchant limit is 12 at day 5 (wiki)");
+check($ms->getEnchantLimit($mapStart + 7 * 86400) === 15, "enchant limit is 15 at day 7 (wiki)");
+check($ms->getEnchantLimit($mapStart + 8 * 86400) === PHP_INT_MAX, "enchant limit is removed at day 8 (wiki)");
+check(\Network\Core\World\MilestoneService::formatRemaining(0) === "now", "zero remaining time formats as now");
+check(\Network\Core\World\MilestoneService::formatRemaining(2 * 86400 + 4 * 3600 + 12 * 60) === "2d 4h 12m", "remaining time formats as days hours minutes");
+@unlink($milestoneFile);
 check(ShopCatalog::get("diamond")["buy"]===225 && ShopCatalog::get("diamond")["sell"]===100, "shop buy and sell prices are distinct and deterministic");
 check(ShopCatalog::get("redstone_dust")["sell"]===4 && ShopCatalog::get("stone")["sell"]===1, "auto-sell shop values cover common mined block and ore drops");
-check(count(CosmicArmorSetService::all()) === 9, "all nine requested Cosmic armor sets are registered");
+check(count(CosmicArmorSetService::all()) === 11, "all eleven Cosmic armor sets are registered (Ancient and Mutant now implemented)");
 check(CosmicArmorSetService::normalize("Dimensional Traveler") === "dimensional_traveler", "multiword Cosmic armor set names normalize consistently");
 check(CosmicArmorSetService::normalize("Mother of Yijki") === "mother_of_yijki", "Mother of Yijki set is registered");
 check(str_contains(CosmicArmorSetService::all()["mother_of_yijki"]["description"], "Revenge of Yijki"), "Mother of Yijki advertises its Revenge of Yijki active skill");
 check(str_contains(CosmicArmorSetService::all()["phantom"]["description"], "Phantom Scythe"), "Phantom set advertises its Phantom Scythe active skill");
+check(CosmicArmorSetService::all()["phantom"]["outgoing"]===0.55 && CosmicArmorSetService::all()["phantom"]["incoming"]===-0.25, "Phantom set matches wiki: +55% outgoing, +25% damage taken");
+check(CosmicArmorSetService::all()["engineer"]["incoming"]===0.35, "Engineer set matches wiki: -35% incoming damage");
+check(CosmicArmorSetService::all()["dimensional_traveler"]["outgoing"]===0.30, "Dimensional Traveler matches wiki: +30% outgoing damage");
+check(CosmicArmorSetService::all()["dragon_slayer"]["outgoing"]===0.15 && CosmicArmorSetService::all()["dragon_slayer"]["incoming"]===0.15, "Dragon Slayer matches wiki: +15% outgoing, -15% incoming");
+check(CosmicArmorSetService::all()["mother_of_yijki"]["incoming"]===0.35, "Mother of Yijki matches wiki: -35% incoming damage");
+check(CosmicArmorSetService::all()["koth"]["pve"]===0.20, "KOTH set matches wiki: +20% PvE damage");
+check(CosmicArmorSetService::all()["ancient"]["outgoing"]===0.35 && CosmicArmorSetService::all()["ancient"]["skill"]==="Leviathan's Curse", "Ancient set is implemented with wiki bonuses and Leviathan's Curse");
+check(CosmicArmorSetService::all()["mutant"]["outgoing"]===0.10 && CosmicArmorSetService::all()["mutant"]["incoming"]===0.08, "Mutant set is implemented with wiki bonuses (+10% out, -8% in)");
+check(ShopCatalog::spawnerPrice("mystery")===3000000, "Mystery Monster Spawner costs the wiki $3,000,000");
+check(ShopCatalog::spawnerPrice("chicken")===65000 && ShopCatalog::get("snowman_soul")["sell"]===3600, "Spawner shop uses wiki values (Chicken $65,000, Snowman Soul sells $3,600)");
+check(ShopCatalog::get("tnt")["buy"]===50, "TNT is buyable in the shop (plugin-default $50, wiki gives no price)");
+
+// Cannoning + strongholds (wiki: Cannoning / Raiding / Stronghold).
+check(count(CustomTntRegistry::customIds())===8, "wiki lists 8 custom TNT types besides vanilla");
+check(CustomTntRegistry::exists("gigantic") && CustomTntRegistry::exists("lethal") && CustomTntRegistry::exists("lucky") && CustomTntRegistry::exists("tactical") && CustomTntRegistry::exists("mimic") && CustomTntRegistry::exists("hex") && CustomTntRegistry::exists("silent") && CustomTntRegistry::exists("anti_gravity"), "all 8 wiki custom TNT ids are registered");
+check(CustomTntRegistry::obsidianDp("lethal")===4, "Lethal TNT destroys 4/4 obsidian in one explosion (wiki)");
+check(CustomTntRegistry::obsidianDp("vanilla")===1, "vanilla TNT removes 1 obsidian durability point per hit");
+check(CustomTntRegistry::spawnerDropMultiplier("lucky")===2.0, "Lucky TNT doubles spawner drop chance (wiki)");
+check(CustomTntRegistry::spawnersOnly("tactical") && !CustomTntRegistry::spawnersOnly("vanilla"), "Tactical TNT only affects spawners (wiki)");
+check(CustomTntRegistry::gravityOnly("anti_gravity") && !CustomTntRegistry::physicalEvents("anti_gravity"), "Anti-Gravity TNT only affects gravity blocks and causes no physical events (wiki)");
+check(CustomTntRegistry::hexSeconds("hex")===30, "Hex TNT weakens durability blocks for 30 seconds (wiki)");
+check(CustomTntRegistry::audibleRadius("silent")===16, "Silent TNT is only heard within 16 blocks (wiki)");
+check(count(CustomTntRegistry::plan("mimic", 0.0, 64.0, 0.0))===3, "Mimic TNT repeats 3 explosions over 15 seconds (wiki)");
+check(CustomTntRegistry::plan("mimic", 0.0, 64.0, 0.0)[2]["tick_offset"]===200, "Mimic repeats are 5 seconds (100 ticks) apart");
+check(count(CustomTntRegistry::plan("gigantic", 0.0, 64.0, 0.0))===5, "Gigantic TNT spawns the primary plus 4 extra explosions");
+check(CustomTntRegistry::plan("vanilla", 0.0, 256.0, 0.0)===[], "TNT above Y255 does not explode (wiki)");
+check(CustomTntRegistry::TNT_CAP===500, "TNT cap is 500 server-wide (wiki)");
+
+$tracker = new ObsidianDurabilityTracker();
+check(ObsidianDurabilityTracker::OBSIDIAN_DP===4 && ObsidianDurabilityTracker::ENCHANTING_TABLE_DP===6, "obsidian 4 DP, enchanting table 6 DP (wiki)");
+$tracker->place("w:0:64:0", 4, 1000);
+check($tracker->hit("w:0:64:0", 4, 1, 2000)===["remaining" => 3, "broken" => false], "one explosion removes 1 obsidian DP");
+check($tracker->hit("w:0:64:0", 4, 4, 2000)===["remaining" => 0, "broken" => true], "Lethal TNT (4 DP) breaks obsidian in one hit");
+$tracker->place("w:1:64:0", 4, 1000);
+check($tracker->hit("w:1:64:0", 4, 1, 1100)===["remaining" => 0, "broken" => true], "fresh obsidian inside the 5-minute accruement breaks on the first hit (wiki)");
+$tracker->place("w:2:64:0", 4, 1000);
+$tracker->weaken("w:2:64:0", 2500);
+check($tracker->hit("w:2:64:0", 4, 1, 2000)===["remaining" => 2, "broken" => false], "Hex-weakened obsidian takes double damage for 30 seconds (wiki)");
+$tracker->placeMature("w:3:64:0", 15, 1000);
+for($i = 0; $i < 14; ++$i){ $tracker->hit("w:3:64:0", 15, 1, 2000); }
+check($tracker->hit("w:3:64:0", 15, 1, 2000)===["remaining" => 0, "broken" => true], "stronghold barricade breaks on the 15th hit (wiki)");
+
+$cap = new TntCapTracker();
+check($cap->tryAcquire(500) && !$cap->tryAcquire(), "TNT cap blocks the 501st charge");
+$cap->release(500);
+check($cap->remaining()===500, "released TNT frees cap space");
+
+check(RaidBreachRules::breachPercent(20.0)===null && RaidBreachRules::breachPercent(21.0)===10.0, "core breach needs TNT above Y20 (wiki)");
+check(RaidBreachRules::breachPercent(100.0)===10.0 && RaidBreachRules::breachPercent(150.0)===15.0 && RaidBreachRules::breachPercent(250.0)===20.0 && RaidBreachRules::breachPercent(255.0)===25.0, "core breach steals 10/15/20/25% by Y level (wiki)");
+check(RaidBreachRules::breachPercent(256.0)===null, "no breach above Y255");
+check(!RaidBreachRules::damagesBlocks(true) && RaidBreachRules::damagesBlocks(false), "underwater explosions damage no blocks (wiki)");
+check(CreeperEggRules::radius(false)===4 && CreeperEggRules::radius(true)===6, "creeper egg radius 4, 6 when charged by /smite (wiki)");
+check(CreeperEggRules::PLACEABLE_IN_ENEMY_TERRITORY && CreeperEggRules::explodesOnAttack() && !CreeperEggRules::explodesOnProximity(), "creeper egg is placeable in enemy territory and explodes on attack, not proximity (wiki)");
+
+check(count(StrongholdDefinitions::ids())===3, "3 wiki strongholds exist (Infernal, Frozen, Abyssal)");
+check(StrongholdDefinitions::get("infernal")["wiki_x"]===5000 && StrongholdDefinitions::get("frozen")["wiki_x"]===-5000 && StrongholdDefinitions::get("abyssal")["world"]==="end", "stronghold wiki locations are Infernal (5000,5000), Frozen (-5000,-5000), Abyssal (255,5,end)");
+check(StrongholdDefinitions::CAPTURE_PERCENT_PER_SECOND_PER_CAPTURER===0.11, "stronghold capture is 0.11% per second per capturer (wiki)");
+check(StrongholdDefinitions::LOOT_REFILL_SECONDS===7200 && StrongholdDefinitions::FACTION_POINTS===1399, "stronghold loot refills every 2 hours and capture grants 1,399 faction points (wiki)");
+check(StrongholdDefinitions::WALL_DURABILITY===15, "stronghold barricade blocks have 15 durability (wiki)");
+check(abs(StrongholdDefinitions::soloCaptureSeconds() - 100.0 / 0.11) < 0.01, "solo stronghold capture takes ~909 seconds at 0.11%/s");
+check(isset(StrongholdDefinitions::perks("infernal")["infernal_fly"]) && isset(StrongholdDefinitions::perks("frozen")["frozen_point_multiplier"]) && isset(StrongholdDefinitions::perks("abyssal")["abyssal_negate_set_bonuses"]), "each stronghold carries its wiki perks");
+
+// --- Ranks / quests / kits / settings (2026-12-11) -------------------------
+require_once __DIR__ . '/../src/Storage/Database.php';
+require_once __DIR__ . '/../src/Player/RankService.php';
+require_once __DIR__ . '/../src/Player/QuestService.php';
+require_once __DIR__ . '/../src/Player/KillstreakService.php';
+require_once __DIR__ . '/../src/Player/KillFeedService.php';
+require_once __DIR__ . '/../src/Player/KitService.php';
+require_once __DIR__ . '/../src/Player/PlayerSettingsService.php';
+
+use Network\Core\Player\RankService;
+use Network\Core\Player\QuestService;
+use Network\Core\Player\KitService;
+use Network\Core\Player\PlayerSettingsService;
+use Network\Core\Storage\Database;
+
+check(RankService::questsPerRank(RankService::TRAINEE) === 1, "wiki: Trainee gets 1 daily quest");
+check(RankService::questsPerRank(RankService::TIER_5) === 6, "wiki: Tier 5 gets 6 daily quests");
+check(RankService::questsPerRank(RankService::INTERSTELLAR) === 8, "wiki: Interstellar gets 8 daily quests");
+check(RankService::nextRank(RankService::TIER_4) === RankService::TIER_5, "rank order advances Tier 4 to Tier 5");
+check(RankService::nextRank(RankService::INTERSTELLAR) === null, "Interstellar is the highest rank");
+$reclaimT1 = RankService::reclaimRewards(RankService::TIER_1);
+check($reclaimT1["mcmmo_credit"] === 50 && $reclaimT1["cash"] === 11250 && $reclaimT1["xp"] === 5000, "wiki: Tier 1 reclaim is 50 mcMMO credit, $11,250, 5,000 XP");
+$reclaimT5 = RankService::reclaimRewards(RankService::TIER_5);
+check($reclaimT5["cash"] === 500000 && $reclaimT5["transmog_scrolls"] === 2 && $reclaimT5["faction_crystals"] === 5 && $reclaimT5["nametags"] === 1, "wiki: Tier 5 reclaim is $500,000, 2 Transmog Scrolls, 5 Faction Crystals, 1 Nametag");
+check(RankService::reclaimRewards(RankService::HEROIC) === $reclaimT5, "wiki: Heroic reclaims the Tier 5 bundle");
+check(RankService::reclaimRewards(RankService::TRAINEE)["cash"] === 0, "Trainee has no reclaim bundle");
+check(RankService::rankQuestComplete(RankService::TRAINEE, ["kill" => 5]), "rank quest completes at its kill target");
+check(!RankService::rankQuestComplete(RankService::TRAINEE, ["kill" => 4]), "rank quest is incomplete below its target");
+check(!RankService::rankQuestComplete(RankService::INTERSTELLAR, []), "max rank has no rank quest");
+check(RankService::rankLimits(RankService::TIER_2)["pv"] === 6 && RankService::rankLimits(RankService::TIER_2)["ah_tax"] === 1.25, "wiki: Tier 2 gets /pv 1-6 and 1.25% /ah tax");
+
+$assignedA = QuestService::assignForDay("uuid-a", "2026-12-11", 3);
+$assignedB = QuestService::assignForDay("uuid-a", "2026-12-11", 3);
+check($assignedA === $assignedB && count($assignedA) === 3 && count(array_unique($assignedA)) === 3, "daily quest assignment is deterministic and duplicate-free");
+check(count(QuestService::assignForDay("uuid-a", "2026-12-11", 1)) === 1, "Trainee daily assignment is a single quest");
+$applied = QuestService::applyProgress(["slaughter_house_1" => 3, "novice_tinkerer" => 0], QuestService::EVENT_KILL, 2);
+check($applied["progress"]["slaughter_house_1"] === 5 && $applied["completed"] === ["slaughter_house_1"], "kill progress completes Slaughter House I at 5");
+check($applied["progress"]["novice_tinkerer"] === 0, "kill progress does not advance tinkering quests");
+$overApplied = QuestService::applyProgress(["slaughter_house_1" => 4], QuestService::EVENT_KILL, 100);
+check($overApplied["progress"]["slaughter_house_1"] === 5, "quest progress caps at its target");
+check(QuestService::displayName("slaughter_house_1") === "Slaughter House I", "quest display names use roman numerals");
+check(count(QuestService::CATALOG) === 40, "daily quest pool holds the 40 observable quests (8 original + 32 newly wired wiki quests)");
+check(count(QuestService::UNAVAILABLE_WIKI_QUESTS) === 2, "only Vote For The Server and Risk-Taker III stay unavailable (vote site / jackpot do not exist)");
+$envoyApplied = QuestService::applyProgress(["envoy_looter_1" => 14, "coin_flips_1" => 0], QuestService::EVENT_ENVOY_LOOT, 1);
+check($envoyApplied["progress"]["envoy_looter_1"] === 15 && $envoyApplied["completed"] === ["envoy_looter_1"], "envoy loot progress completes Envoy Looter I at 15");
+$coinApplied = QuestService::applyProgress(["coin_flip_scammer_1" => 40000], QuestService::EVENT_COINFLIP_WIN_MONEY, 10000);
+check($coinApplied["progress"]["coin_flip_scammer_1"] === 50000 && $coinApplied["completed"] === ["coin_flip_scammer_1"], "coinflip winnings complete Coin Flip Scammer I at $50,000");
+check(QuestService::applyProgress(["might_be_afk" => 0], QuestService::EVENT_XP_EARNED, 250000)["completed"] === ["might_be_afk"], "XP gains complete Might be AFK at 250,000 EXP");
+
+// --- Daily Challenges / Fallen Heroes / Coinflip / Boosters (2026-12-11) ---
+require_once __DIR__ . '/../src/Player/DailyChallengeRules.php';
+require_once __DIR__ . '/../src/Player/FallenHeroRules.php';
+require_once __DIR__ . '/../src/Player/CoinFlipService.php';
+require_once __DIR__ . '/../src/Player/BoosterService.php';
+
+use Network\Core\Player\DailyChallengeRules;
+use Network\Core\Player\FallenHeroRules;
+use Network\Core\Player\CoinFlipService;
+use Network\Core\Player\BoosterService;
+
+check(count(DailyChallengeRules::CATALOG) === 19, "wiki lists 19 daily challenges");
+check(count(DailyChallengeRules::activeIds()) === 16, "16 challenges are observable (the 2 /bah and 1 /well challenges need systems that do not exist)");
+$dayChallenges = DailyChallengeRules::challengesForDay("2026-12-11", ["warp_end"]);
+check(count($dayChallenges) === 5 && count(array_unique($dayChallenges)) === 5, "exactly 5 distinct challenges rotate each day");
+check(DailyChallengeRules::challengesForDay("2026-12-11", ["warp_end"]) === $dayChallenges, "daily challenge rotation is deterministic for a day");
+check(DailyChallengeRules::challengesForDay("2026-12-11", ["warp_end"]) === ["end_envoys_broken", "bosses_killed", "titan_attributes_levelled", "unique_player_kills", "envoys_broken"], "rotation for 2026-12-11 with the End unlocked is the seeded set");
+check(DailyChallengeRules::challengesForDay("2026-12-12", ["warp_end"]) === ["knocked_in_end", "bosses_killed", "lms_envoys_broken", "envoys_broken", "unique_player_kills"], "rotation for 2026-12-12 is a different seeded set");
+check(!in_array(DailyChallengeRules::END_TIME, DailyChallengeRules::challengesForDay("2026-12-11", []), true), "End challenges stay out of the rotation until the warp_end milestone unlocks");
+check(DailyChallengeRules::isActiveToday($dayChallenges[0], "2026-12-11", ["warp_end"]), "a rotated-in challenge is active today");
+$reward1 = DailyChallengeRules::rewardForPlace(1);
+check($reward1 !== null && $reward1["xp"] === 70000 && $reward1["faction_points"] === 40, "wiki: 1st place pays 70,000 XP and 40 faction points");
+$reward2 = DailyChallengeRules::rewardForPlace(2);
+check($reward2 !== null && $reward2["xp"] === 30000 && $reward2["faction_points"] === 20, "wiki: 2nd place pays 30,000 XP and 20 faction points");
+$reward3 = DailyChallengeRules::rewardForPlace(3);
+check($reward3 !== null && $reward3["xp"] === 15000 && $reward3["faction_points"] === 8, "wiki: 3rd place pays 15,000 XP and 8 faction points");
+check(DailyChallengeRules::rewardForPlace(4) === null, "only places 1-3 are rewarded");
+$topThree = DailyChallengeRules::topThree([["uuid" => "u-b", "name" => "B", "score" => 5], ["uuid" => "u-a", "name" => "A", "score" => 9], ["uuid" => "u-c", "name" => "C", "score" => 5], ["uuid" => "u-d", "name" => "D", "score" => 1]]);
+check(count($topThree) === 3 && $topThree[0]["uuid"] === "u-a" && $topThree[1]["uuid"] === "u-b" && $topThree[2]["uuid"] === "u-c", "top 3 sorts by score with uuid tiebreak");
+check(DailyChallengeRules::displayScore(DailyChallengeRules::WARZONE_TIME, 90) === "1m 30s" && DailyChallengeRules::displayScore(DailyChallengeRules::BOSSES_KILLED, 12) === "12", "time challenges display as minutes, counts as plain numbers");
+
+check(count(FallenHeroRules::HEROES) === 3 && FallenHeroRules::HEROES["mystery"]["gem_chance"] === 0.50, "wiki: Mystery Fallen Heroes have a 50% gem chance");
+check(FallenHeroRules::HEROES["loki"]["gem_chance"] === 0.20 && FallenHeroRules::HEROES["phoenix"]["gem_chance"] === 0.20, "wiki: specific Fallen Heroes have a 20% gem chance");
+check(FallenHeroRules::INACTIVITY_SECONDS === 90, "wiki: Fallen Heroes de-spawn after 1m 30s of inactivity");
+$mysteryDrops = FallenHeroRules::rollDrops("mystery", 0.49, "aegis");
+check($mysteryDrops["gem"] === true && $mysteryDrops["kit"] === "aegis" && $mysteryDrops["kit_type"] === "g", "mystery hero roll below 50% drops the gem for the rolled G-Kit");
+check(FallenHeroRules::rollDrops("mystery", 0.50, "aegis")["gem"] === false, "mystery hero roll at 50% drops gear instead of the gem");
+check(FallenHeroRules::rollDrops("loki", 0.19)["gem"] === true && FallenHeroRules::rollDrops("loki", 0.20)["gem"] === false, "specific hero gem chance is 20%");
+check(FallenHeroRules::rollDrops("phoenix", 0.10)["kit"] === "phoenix" && FallenHeroRules::rollDrops("phoenix", 0.10)["kit_type"] === "v", "Phoenix hero drops a V-Kit gem or Phoenix gear");
+check(FallenHeroRules::isHeroNameTag("§6Fallen Hero: Loki §7[§cMINI-BOSS§7]") && !FallenHeroRules::isHeroNameTag("§4§lBrood Mother §7[§cBOSS§7]"), "fallen hero name tags are recognised and warzone bosses are not");
+
+check(CoinFlipService::validWager(1000) && CoinFlipService::validWager(1000000) && !CoinFlipService::validWager(999) && !CoinFlipService::validWager(1000001), "coinflip wagers are $1,000-$1,000,000");
+check(CoinFlipService::challengerWins(0.0) && !CoinFlipService::challengerWins(0.5) && !CoinFlipService::challengerWins(0.99), "coinflip is a fair 50/50 roll");
+check(BoosterService::XP_BOOSTER_DURATION_SECONDS === 1800, "XP Booster lasts 30 minutes");
+check(BoosterService::xpBoostActiveAt(2000, 1999) && !BoosterService::xpBoostActiveAt(2000, 2000), "XP boost is active until its expiry second");
+
+$challengeDbPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'originalnetwork-challenge-test-' . bin2hex(random_bytes(4)) . '.sqlite';
+$challengeDb = new Database($challengeDbPath);
+try{
+    $challengeDb->initialize();
+    $challengeDb->touchPlayer("uuid-chal", "Chally");
+    $challengeDb->addChallengeScore("2026-12-11", "bosses_killed", "uuid-chal", "Chally", 2);
+    $challengeDb->addChallengeScore("2026-12-11", "bosses_killed", "uuid-chal", "Chally", 3);
+    check($challengeDb->getChallengeScore("2026-12-11", "bosses_killed", "uuid-chal") === 5, "challenge scores accumulate");
+    check($challengeDb->getChallengeScore("2026-12-11", "bosses_killed", "uuid-nobody") === 0, "absent challenge scores read as zero");
+    $challengeDb->addChallengeScore("2026-12-11", "bosses_killed", "uuid-other", "Other", 9);
+    $top = $challengeDb->getChallengeTop("2026-12-11", "bosses_killed", 3);
+    check(count($top) === 2 && $top[0]["uuid"] === "uuid-other" && $top[0]["score"] === 9 && $top[1]["score"] === 5, "challenge leaderboard orders best first");
+    check($challengeDb->addChallengeSetMember("2026-12-11", "unique_player_kills", "uuid-chal", "Chally", "victim-1") === true, "first unique kill victim counts");
+    check($challengeDb->addChallengeSetMember("2026-12-11", "unique_player_kills", "uuid-chal", "Chally", "victim-1") === false, "the same victim does not count twice for unique kills");
+    check($challengeDb->getChallengeScore("2026-12-11", "unique_player_kills", "uuid-chal") === 1, "unique kill score counts distinct victims only");
+    $challengeDb->saveChallengeReward("uuid-chal", "2026-12-11", "bosses_killed", 1);
+    $unclaimed = $challengeDb->getUnclaimedChallengeRewards("uuid-chal");
+    check(count($unclaimed) === 1 && $unclaimed[0]["place"] === 1 && $unclaimed[0]["challenge_id"] === "bosses_killed", "top-3 rewards are stored unclaimed");
+    $challengeDb->markChallengeRewardClaimed((int)$unclaimed[0]["id"]);
+    check($challengeDb->getUnclaimedChallengeRewards("uuid-chal") === [], "claimed rewards leave the unclaimed list");
+    $challengeDb->addCollectItem("uuid-chal", "Mystery Fallen Hero", '{"id":1}');
+    $stash = $challengeDb->getCollectItems("uuid-chal");
+    check(count($stash) === 1 && $stash[0]["item_name"] === "Mystery Fallen Hero", "/collect stash persists items");
+    $challengeDb->deleteCollectItem((int)$stash[0]["id"]);
+    check($challengeDb->getCollectItems("uuid-chal") === [], "/collect stash items can be taken out");
+
+    $challengeQuests = new QuestService($challengeDb);
+    $challengeQuests->recordBossDamage("Yijki World Destroyer", "uuid-a", 100.0);
+    $challengeQuests->recordBossDamage("Yijki World Destroyer", "uuid-b", 250.0);
+    $challengeQuests->recordBossDamage("Yijki World Destroyer", "uuid-a", 200.0);
+    check($challengeQuests->topBossDamager("Yijki World Destroyer") === "uuid-a", "top boss damager is the highest total damage dealer");
+    $challengeQuests->clearBossDamage("Yijki World Destroyer");
+    check($challengeQuests->topBossDamager("Yijki World Destroyer") === null, "boss damage ledger clears on boss death");
+    check($challengeQuests->addPendingXp("uuid-chal", 300) === 0, "XP gains below 500 stay batched");
+    check($challengeQuests->addPendingXp("uuid-chal", 250) === 550, "XP gains flush to quest progress at the 500 threshold");
+    check($challengeQuests->flushPendingXp("uuid-chal") === 0, "flushing an empty XP batch returns zero");
+}finally{
+    $challengeDb->close();
+    @unlink($challengeDbPath);
+    @unlink($challengeDbPath . "-wal");
+    @unlink($challengeDbPath . "-shm");
+}
+
+check(KitService::cooldownSeconds(KitService::TYPE_M) === 604800, "wiki: all M-Kits have a 1 week cooldown");
+check(KitService::cooldownSeconds(KitService::TYPE_C) === 345600, "wiki: C-Kits have a 4 day cooldown");
+check(KitService::cooldownSeconds(KitService::TYPE_G, 1) === 86400 && KitService::cooldownSeconds(KitService::TYPE_G, 3) === 259200, "G-Kit cooldowns respect the wiki 24h minimum and scale by tier");
+check(abs(KitService::vKitLevelUpChance(1) - 0.9) < 0.0001, "wiki: V-Kit level-up chance at level 1 is 90%");
+check(abs(KitService::vKitLevelUpChance(5) - 0.5) < 0.0001, "wiki: V-Kit level-up chance at level 5 is 50%");
+check(KitService::vKitLevelUpChance(10) === 0.0, "wiki: a max-level V-Kit cannot level up");
+check(KitService::vKitLevelsUp(5, 0.49) && !KitService::vKitLevelsUp(5, 0.51), "V-Kit level-up roll follows the wiki chance");
+check(KitService::cooldownRemaining(1000, 86400, 1000 + 3600) === 82800, "kit cooldown remaining is calculated from last claim");
+check(count(KitService::V_KITS) === 8 && in_array("phoenix", KitService::V_KITS, true), "wiki: there are 8 V-Kits including Phoenix");
+check(KitService::C_KITS["warlord"] === 5 && KitService::C_KITS["mutant"] === 10, "wiki: Warlord has 5 upgrade slots, Mutant has 10");
+check(count(KitService::kitIds(KitService::TYPE_M)) === 3, "wiki: Ghost, Necromancer and Death Knight are the M-Kits");
+
+check(PlayerSettingsService::defaults()["display_coordinates"] === "always", "coordinates default to Always (wiki Getting Started)");
+check(PlayerSettingsService::validate("display_coordinates", "never") === "never", "coordinates setting accepts never");
+check(PlayerSettingsService::validate("display_coordinates", "sometimes") === null, "coordinates setting rejects invalid values");
+check(PlayerSettingsService::validate("line_balance", "off") === false, "scoreboard line toggles accept on/off");
+check(PlayerSettingsService::validate("unknown_key", true) === null, "unknown settings are rejected");
+$decodedSettings = PlayerSettingsService::decode('{"display_coordinates":"never","bogus":true}');
+check($decodedSettings["display_coordinates"] === "never" && !isset($decodedSettings["bogus"]) && $decodedSettings["line_balance"] === true, "stored settings decode with defaults filling gaps and unknown keys dropped");
+
+$rankDbPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'originalnetwork-rank-test-' . bin2hex(random_bytes(4)) . '.sqlite';
+$rankDb = new Database($rankDbPath);
+try{
+    $rankDb->initialize();
+    $rankDb->touchPlayer("uuid-rank", "Ranky");
+    check($rankDb->getPlayerRank("uuid-rank")["rank"] === "trainee", "new players start as Trainee");
+    $rankDb->setPlayerRank("uuid-rank", RankService::TIER_2);
+    check($rankDb->getPlayerRank("uuid-rank")["rank"] === RankService::TIER_2, "rank persists in the database");
+    check($rankDb->addQuestTokens("uuid-rank", 5) === 5, "quest tokens accumulate");
+    check($rankDb->addQuestTokens("uuid-rank", -10) === 0, "quest token balance floors at zero");
+    $rankDb->saveDailyQuest("uuid-rank", "slaughter_house_1", "2026-12-11", 5, 0);
+    $daily = $rankDb->getDailyQuests("uuid-rank", "2026-12-11");
+    check(count($daily) === 1 && $daily[0]["progress"] === 5 && $daily[0]["claimed"] === 0, "daily quest progress persists");
+    $rankDb->setKitUnlock("uuid-rank", "g:loki", 3, 1000, 2000, 0);
+    $unlock = $rankDb->getKitUnlock("uuid-rank", "g:loki");
+    check($unlock !== null && $unlock["level"] === 3 && $unlock["last_claimed_at"] === 2000, "kit unlock level and claim time persist");
+    $rankDb->deleteKitUnlock("uuid-rank", "g:loki");
+    check($rankDb->getKitUnlock("uuid-rank", "g:loki") === null, "consumed kit unlocks are removed (M-Kit redeem rule)");
+    $rankDb->setSettingsJson("uuid-rank", '{"display_coordinates":"never"}');
+    check(str_contains($rankDb->getSettingsJson("uuid-rank"), "never"), "player settings JSON persists");
+    $rankService = new RankService($rankDb);
+    check($rankService->canReclaim("uuid-rank"), "Tier 2 can reclaim once this season");
+    $rankDb->setReclaim("uuid-rank", RankService::CURRENT_SEASON, 2);
+    check(!$rankService->canReclaim("uuid-rank"), "Tier 2 cannot reclaim twice in the same season at the same tier");
+    $rankDb->setReclaim("uuid-rank", RankService::CURRENT_SEASON, 1);
+    check($rankService->canReclaim("uuid-rank"), "reclaim is available again after unlocking a higher tier");
+    $questService = new QuestService($rankDb);
+    $claimed = $questService->claimQuest("uuid-rank", "slaughter_house_1");
+    check($claimed === 1, "claiming a completed daily quest grants its tokens");
+    check($questService->claimQuest("uuid-rank", "slaughter_house_1") === 0, "a claimed quest cannot be claimed twice");
+}finally{
+    $rankDb->close();
+    @unlink($rankDbPath);
+}
+
+// Crates, Auction House, vaults, warps, claim types, /f map (2026-12-11).
+check(CrateCatalog::exists("cosmic") && CrateCatalog::exists("space") && CrateCatalog::exists("lootbox") && !CrateCatalog::exists("nope"), "crate catalogue registers the three wiki crate tiers (Cosmic, Space, weekly Lootbox)");
+check(CrateCatalog::rolls("cosmic") === 3 && CrateCatalog::rolls("space") === 2 && CrateCatalog::rolls("lootbox") === 3, "crate roll counts are 3/2/3 (Cosmic/Space/Lootbox)");
+check(CrateCatalog::keyName("cosmic") === "Cosmic Key" && CrateCatalog::keyName("lootbox") === null, "Cosmic Crates open with a Cosmic Key; a lootbox is itself consumable (wiki)");
+$deterministic = static fn(int $max) : int => 0;
+$cosmicRolls = CrateCatalog::roll("cosmic", $deterministic);
+check(count($cosmicRolls) === 3 && ($cosmicRolls[0]["kind"] ?? "") === "money" && ($cosmicRolls[0]["amount"] ?? 0) === 50000, "weighted crate roll resolves the first reward at the lowest weight boundary");
+$alwaysLast = static fn(int $max) : int => $max - 1;
+$cosmicLast = CrateCatalog::roll("cosmic", $alwaysLast);
+check(count($cosmicLast) === 3 && ($cosmicLast[0]["kind"] ?? "") === "key" && ($cosmicLast[0]["crate"] ?? "") === "cosmic", "weighted crate roll resolves the last reward at the highest weight boundary");
+check(count(CrateCatalog::preview("cosmic")) === 7, "crate preview lists every reward entry");
+check(AuctionHouseService::parsePrice("10k") === 10000 && AuctionHouseService::parsePrice("1.5m") === 1500000 && AuctionHouseService::parsePrice("2b") === 2000000000 && AuctionHouseService::parsePrice("250000") === 250000, "AH prices accept wiki k/m/b suffixes and plain amounts");
+check(AuctionHouseService::parsePrice("0") === null && AuctionHouseService::parsePrice("abc") === null && AuctionHouseService::parsePrice("") === null, "AH price parsing rejects zero and non-numeric input");
+check(AuctionHouseService::MAX_LISTINGS_PER_PLAYER === 8 && AuctionHouseService::EXPIRY_SECONDS === 86400, "AH limit is the wiki 8 listings and listings expire after the wiki 24 hours");
+check(ClaimTypeRules::classify(true, false, 0, null) === "core", "first claim is the core claim (wiki)");
+check(ClaimTypeRules::classify(false, true, 5, null) === "base" && ClaimTypeRules::classify(false, false, 5, null) === "raid", "connected claims are base, disconnected claims are raid (wiki)");
+check(ClaimTypeRules::classify(false, true, 36, null) === "raid", "claims more than 35 chunks from the core are raid claims (wiki)");
+check(ClaimTypeRules::classify(false, true, 5, 2) === "premium" && ClaimTypeRules::classify(false, true, 5, 4) === "base", "chunks within 3 of the warzone are premium claims (wiki)");
+check(ClaimTypeRules::premiumRent(1) === ["initial" => 1500000, "weekly" => 500000] && ClaimTypeRules::premiumRent(3) === ["initial" => 750000, "weekly" => 250000], "premium rent matches the wiki table (1 chunk $1.5M/$500k, 3 chunks $750k/$250k)");
+check(ClaimTypeRules::isRaidExpired(time() - 8 * 3600, time()) && !ClaimTypeRules::isRaidExpired(time() - 3600, time()), "raid claims expire after the wiki 8 hours");
+$map = FactionMapRenderer::render(["0:1" => ["owner" => "fac-a", "type" => "core"], "1:0" => ["owner" => "fac-a", "type" => "base"], "2:0" => ["owner" => "fac-a", "type" => "raid"], "3:0" => ["owner" => "fac-a", "type" => "premium"], "-1:0" => ["owner" => "fac-b", "type" => "base"]], 0, 0, "fac-a");
+check(count($map) === FactionMapRenderer::HEIGHT + 1, "/f map renders the grid plus a legend line");
+$centreRow = $map[(int)floor(FactionMapRenderer::HEIGHT / 2)];
+$belowRow = $map[(int)floor(FactionMapRenderer::HEIGHT / 2) + 1];
+check(str_contains($centreRow, "§f+") && str_contains($centreRow, "§aB") && str_contains($centreRow, "§2R") && str_contains($centreRow, "§6P") && str_contains($centreRow, "§cX") && str_contains($centreRow, "§8.") && str_contains($belowRow, "§eC"), "/f map marks the player, core/base/raid/premium claims, other factions and wilderness with wiki colours");
+check(PlayerVaultService::isValidVault(1) && PlayerVaultService::isValidVault(18) && !PlayerVaultService::isValidVault(19) && PlayerVaultService::VAULT_SLOTS === 27, "player vaults are 1-18 (rank-gated: 1 at Trainee, 18 at Interstellar) with 27 slots each");
+check(PlayerVaultService::firstFreeSlot([]) === 0 && PlayerVaultService::firstFreeSlot([0 => [], 1 => []]) === 2 && PlayerVaultService::firstFreeSlot(array_fill(0, 27, [])) === null, "vault slot allocation finds the first free slot and reports a full vault");
+check(array_keys(WarpService::warps()) === ["spawn", "warzone", "practice", "lms", "end"], "warps cover only places that exist (spawn, warzone, practice, LMS, End); there is no shop warp because /shop is a menu");
+
+// Item Mods, Armor Sockets, Masks, Soul Trinkets, Holy Water, Titan Attributes.
+check(count(CosmicItemModCatalog::all())===128, "all 128 wiki Item Mods are catalogued with slot and description");
+check(CosmicItemModCatalog::get("amulet_of_destruction")["out"]===0.075, "Amulet of Destruction matches wiki: +7.5% outgoing damage");
+check(CosmicItemModCatalog::get("bone_grinder")["in"]===0.07 && in_array("auto_sell", CosmicItemModCatalog::get("bone_grinder")["flags"], true), "Bone Grinder matches wiki: -7% incoming damage, Auto Sell");
+check(CosmicItemModCatalog::socketType("amulet_of_destruction")==="amulet" && CosmicItemModCatalog::socketType("flaming_halo")===null, "chestplate amulet mods need an amulet socket; helmet mods need none");
+check(CosmicItemModCatalog::normalize("Amulet of Destruction")==="amulet_of_destruction", "item mod names normalize to ids");
+check(count(CosmicItemModCatalog::forSlot("amulet"))===20, "twenty amulet item mods are catalogued");
+check(count(CosmicMaskCatalog::all())===36, "all 36 wiki Masks are catalogued");
+check(CosmicMaskCatalog::get("dragon")["out"]===0.05 && in_array("immune_fire", CosmicMaskCatalog::get("dragon")["flags"], true), "Dragon Mask matches wiki: +5% DMG, immune to fire and lava");
+check(CosmicMaskCatalog::get("santa")["hearts"]===2 && CosmicMaskCatalog::get("monopoly")["enemyOut"]===0.05, "Santa Mask gives +2 max hearts and Monopoly reduces enemy damage by 5%");
+check(CosmicMaskCatalog::get("ghost")["desc"]!=="" && !isset(CosmicMaskCatalog::get("ghost")["out"]), "Ghost Mask is cosmetic with no wiki ability, matching the wiki tier list note");
+check(CosmicMaskCatalog::MAX_MASKS_PER_HELMET===5, "a helmet holds at most five mask effects (penta-mask)");
+check(CosmicArmorSocketService::socketTypesForPiece("chestplate")==["amulet","backpack"] && CosmicArmorSocketService::socketTypesForPiece("leggings")==["belt"] && CosmicArmorSocketService::socketTypesForPiece("boots")==[], "armor sockets only go on chestplates and leggings (wiki)");
+check(CosmicArmorSocketService::canApplySocket(["amulet"=>2,"backpack"=>0,"belt"=>0],"amulet","chestplate") && !CosmicArmorSocketService::canApplySocket(["amulet"=>3,"backpack"=>0,"belt"=>0],"amulet","chestplate"), "a piece holds at most three sockets");
+check(!CosmicArmorSocketService::canApplySocket(["amulet"=>0,"backpack"=>0,"belt"=>0],"belt","chestplate"), "a belt socket cannot go on a chestplate");
+check(CosmicArmorSocketService::canApplyMod(["amulet"=>1,"backpack"=>0,"belt"=>0],[],"amulet_of_destruction") && !CosmicArmorSocketService::canApplyMod(["amulet"=>0,"backpack"=>0,"belt"=>0],[],"amulet_of_destruction"), "an amulet mod needs a free amulet socket first");
+check(CosmicArmorSocketService::canApplyMod([],[],"flaming_halo") && !CosmicArmorSocketService::canApplyMod([],["flaming_halo"],"flaming_halo"), "helmet mods need no socket and cannot be applied twice");
+check(CosmicArmorSocketService::freeSockets(["amulet"=>1,"backpack"=>0,"belt"=>0],["amulet_of_destruction"],"amulet")===0, "an installed amulet mod occupies its socket");
+check(abs(CosmicGearCombat::attackerOutgoing(["amulet_of_destruction"],[],[],"sword",false,false)-1.075)<0.001, "Amulet of Destruction multiplies outgoing damage by 1.075");
+check(abs(CosmicGearCombat::attackerOutgoing([],["flaming_halo"],[],"sword",false,false)-1.04)<0.001, "Flaming Halo multiplies outgoing damage by 1.04");
+check(abs(CosmicGearCombat::attackerOutgoing([],[],["dragon"],"sword",false,false)-1.05)<0.001, "Dragon Mask multiplies outgoing damage by 1.05");
+check(abs(CosmicGearCombat::attackerOutgoing([],[],["dragon","purge"],"sword",false,false)-1.07625)<0.001, "stacked mask damage bonuses compose multiplicatively");
+check(abs(CosmicGearCombat::victimIncoming(["ice_crown"],[],[],false,false)-0.95)<0.001, "Ice Crown reduces incoming damage by 5%");
+check(abs(CosmicGearCombat::victimIncoming(["blighted_life_support"],[],[],true,false)-0.65)<0.001, "Blighted Life Support reduces incoming projectile damage by 35%");
+check(abs(CosmicGearCombat::victimIncoming([],[],["monopoly"],false,false)-0.95)<0.001, "Monopoly Mask worn by the attacker reduces the victim's incoming damage by 5%");
+check(CosmicGearCombat::victimIncoming(["ice_crown","neon_emotions","lost_amulet","santa_boots","cursed_wings","portable_picnic","sack_of_goodies","teddy_slippers"],[],[],false,false)>=0.10, "incoming damage reduction never drops below 10% of base from gear alone");
+check(CosmicGearCombat::maxHeartsBonus(["santa_boots"],["santa"])===4, "Santa Boots plus Santa Mask give +4 max hearts");
+check(abs(CosmicGearCombat::dodgeChance(["bunny_slippers"],["turkey"])-0.04)<0.001, "Bunny Slippers plus Turkey Mask give 4% dodge");
+check(abs(CosmicGearCombat::xpMultiplier(["pilgrim"])-1.25)<0.001, "Pilgrim Mask gives +25% XP/drops");
+check(abs(CosmicGearCombat::spawnerMultiplier(["bunny"])-1.65)<0.001, "Bunny Mask gives 1.65x mobs from spawners");
+check(in_array("immune_teleblock", CosmicGearCombat::flags([],[],["glitch"]), true), "Glitch Mask grants Teleblock immunity");
+check(count(CosmicSoulTrinketCatalog::all())===7, "all seven soul trinkets are catalogued (Forcefield, Soul Pearl, Tombstone, Soul Anvil, Battlestaff, EMP, Escapist Pearl)");
+check(CosmicSoulTrinketCatalog::get("forcefield")["soulCost"]===100 && CosmicSoulTrinketCatalog::get("forcefield")["cooldown"]===40, "Forcefield matches wiki: 100 souls, 40s cooldown");
+check(CosmicSoulTrinketCatalog::get("soul_pearl")["soulCost"]===5 && CosmicSoulTrinketCatalog::get("tombstone")["soulCost"]===500 && CosmicSoulTrinketCatalog::get("tombstone")["cooldown"]===180, "Soul Pearl costs 5 souls; Haunted Tombstone costs 500 souls with a 3m cooldown");
+check(CosmicSoulTrinketCatalog::get("battlestaff")["soulCost"]===375 && CosmicSoulTrinketCatalog::get("emp")["soulCost"]===300 && CosmicSoulTrinketCatalog::get("emp")["cooldown"]===300, "Battlestaff costs 375 souls; EMP costs 300 souls with a 300s cooldown");
+$trinketState = new CosmicTrinketState();
+check($trinketState->canUse("player-1","forcefield",1000), "trinket is usable before first use");
+check($trinketState->use("player-1","forcefield",1000) && !$trinketState->canUse("player-1","forcefield",1039) && $trinketState->cooldownRemaining("player-1","forcefield",1039)===1, "trinket cooldown blocks reuse until it expires");
+check($trinketState->canUse("player-1","forcefield",1040), "trinket is usable again after its cooldown");
+$trinketState->activateForcefield("player-1",2000);
+check($trinketState->hasForcefield("player-1",2014) && !$trinketState->hasForcefield("player-1",2015), "forcefield lasts 15 seconds");
+$trinketState->applyEmp("player-2",3000);
+check($trinketState->isEmpImmune("player-2",3179) && !$trinketState->isEmpImmune("player-2",3180) && $trinketState->isCombatTagged("player-2",3100), "EMP immunity and combat tag last 3 minutes");
+check(count(CosmicTitanAttributeCatalog::all())===5, "all five Titan Attributes are catalogued (Atlas, Eos, Kronos, Ouranos, Prometheus)");
+check(CosmicTitanAttributeCatalog::xpForLevelUp(1)===2000 && CosmicTitanAttributeCatalog::xpForLevelUp(9)===10000, "titan XP curve matches wiki: 2,000 at level 1, 10,000 for 9 to 10");
+check(CosmicTitanAttributeCatalog::applyXp(1,0,2000)===[2,0] && CosmicTitanAttributeCatalog::applyXp(9,0,10000)===[10,0], "titan XP applies level-ups at the wiki thresholds");
+check(CosmicTitanAttributeCatalog::applyXp(9,9500,600)===[10,0], "titan XP caps at level 10 with no overflow");
+check(CosmicTitanAttributeCatalog::atlasInterval(1)===5 && CosmicTitanAttributeCatalog::atlasInterval(10)===2, "Atlas combines damage every 2-5 attacks depending on level");
+check(abs(CosmicTitanAttributeCatalog::prometheusMultiplier(10,20)-1.75)<0.001 && abs(CosmicTitanAttributeCatalog::prometheusMultiplier(1,100)-1.30)<0.001, "Prometheus multiplier scales with hits taken up to its per-level cap");
+check(abs(CosmicTitanAttributeCatalog::kronosRetention(5)-0.5)<0.001 && abs(CosmicTitanAttributeCatalog::eosHealFraction(10)-0.20)<0.001, "Kronos retention and Eos heal fraction scale with level");
+check(CosmicTitanAttributeCatalog::ouranosRadius(10)===7.0 && CosmicTitanAttributeCatalog::ouranosMaxTargets(10)===10 && abs(CosmicTitanAttributeCatalog::ouranosSecondaryDamage(10.0,4)-1.25)<0.001, "Ouranos AoE radius, targets and dilution scale with level");
+$titanState = new CosmicTitanState();
+check(abs($titanState->atlasSwing("player-1",10,10.0)-2.0)<0.001, "Atlas banks 80% of the first swing at level 10");
+check(abs($titanState->atlasSwing("player-1",10,10.0)-18.0)<0.001, "Atlas releases the banked damage on the second swing at level 10");
+$titanState->recordHitTaken("player-2",5000);
+$titanState->recordHitTaken("player-2",5001);
+check(abs($titanState->prometheusMultiplier("player-2",1,5002)-1.10)<0.001, "Prometheus grants +5% per hit taken since the last attack");
+check(abs($titanState->prometheusMultiplier("player-2",1,5003)-1.0)<0.001, "Prometheus counter resets after the attack");
+$titanState->recordHitTaken("player-3",6000);
+check(abs($titanState->prometheusMultiplier("player-3",10,6011)-1.0)<0.001, "Prometheus bonus expires after its effectiveness timeout");
+
+// --- Killstreaks + kill feed (feel/feedback only, no combat changes) ------
+use Network\Core\Player\KillstreakService;
+use Network\Core\Player\KillFeedService;
+
+check(KillstreakService::rewardForStreak(3) === ["money" => 250, "xp" => 25], "3 kill streak pays $250 + 25 XP");
+check(KillstreakService::rewardForStreak(5) === ["money" => 500, "tokens" => 1, "xp" => 50], "5 kill streak pays $500 + 1 Quest Token + 50 XP");
+check(KillstreakService::rewardForStreak(8) === ["money" => 1000, "xp" => 100], "8 kill streak pays $1,000 + 100 XP");
+check(KillstreakService::rewardForStreak(12) === ["money" => 2000, "tokens" => 2, "xp" => 200], "12 kill streak pays $2,000 + 2 Quest Tokens + 200 XP");
+check(KillstreakService::rewardForStreak(15) === ["money" => 3500, "tokens" => 3, "xp" => 300, "crate_key" => "cosmic"], "15 kill streak pays $3,500 + 3 Quest Tokens + 300 XP + 1 Cosmic Key");
+check(KillstreakService::rewardForStreak(4) === null && KillstreakService::rewardForStreak(16) === null, "non-milestone streaks pay nothing");
+$streaks = new KillstreakService();
+$first = $streaks->recordKill("killer-a", "victim-a");
+check($first["streak"] === 1 && $first["reward"] === null && $first["first_blood"] === true && $first["revenge"] === false, "first kill of the session is first blood at streak 1");
+$second = $streaks->recordKill("killer-a", "victim-b");
+check($second["streak"] === 2 && $second["first_blood"] === false, "second kill is not first blood");
+$third = $streaks->recordKill("killer-a", "victim-c");
+check($third["streak"] === 3 && $third["reward"] === ["money" => 250, "xp" => 25], "third consecutive kill hits the 3 streak milestone");
+check($streaks->getStreak("killer-a") === 3, "streak count is tracked per killer");
+$revenge = $streaks->recordKill("victim-a", "killer-a");
+check($revenge["revenge"] === true && $revenge["streak_ended"] === 3, "killing your earlier killer is revenge and ends their 3 streak");
+check($streaks->getStreak("killer-a") === 0 && $streaks->getStreak("victim-a") === 1, "a death resets the victim's streak");
+$streaks->recordKill("killer-a", "victim-a");
+$streaks->recordDeath("killer-a");
+check($streaks->getStreak("killer-a") === 0, "any death resets the streak, not just a player kill");
+$selfKill = $streaks->recordKill("solo", "solo");
+check($selfKill["streak"] === 0 && $selfKill["reward"] === null, "self-kills never build a streak");
+$streaks->recordKill("killer-a", "victim-a");
+$streaks->clearPlayer("killer-a");
+check($streaks->getStreak("killer-a") === 0, "quit cleanup clears the streak");
+check($streaks->recordKill("victim-a", "killer-a")["revenge"] === false, "quit cleanup also clears revenge history");
+$feed = KillFeedService::formatKill("Shaakir", "Rival", 1, "Diamond Sword", "sword");
+check($feed === "§c⚔ §fShaakir §7slayed §fRival §7with §eDiamond Sword", "kill line names killer, victim and weapon");
+check(str_contains(KillFeedService::formatKill("Shaakir", "Rival", 5, "Bow", "bow"), "shot down") && str_contains(KillFeedService::formatKill("Shaakir", "Rival", 5, "Bow", "bow"), "(§65 streak§8)"), "bow kills use the shot-down verb and show the streak at 3+");
+check(KillFeedService::formatKill("Shaakir", "Rival", 2) === "§c⚔ §fShaakir §7defeated §fRival", "kills below streak 3 show no streak suffix and no weapon clause when unknown");
+check(KillFeedService::formatKill("Shaakir", "Rival", 1, "Netherite Axe", "axe") === "§c⚔ §fShaakir §7cleaved §fRival §7with §eNetherite Axe", "axe kills use the cleaved verb");
+check(KillFeedService::formatStreakCallout("Shaakir", 5) === "§6§lKILLSTREAK §r§6Shaakir §eis on a §6§l5 §ekill streak!", "streak callout names the killer and the streak");
+check(KillFeedService::formatFirstBlood("Shaakir", "Rival") === "§4§lFIRST BLOOD §r§fShaakir §7drew first blood on §fRival§7!", "first blood line names killer and victim");
+check(KillFeedService::formatRevenge("Shaakir", "Rival") === "§d§lREVENGE §r§fShaakir §7got revenge on §fRival§7!", "revenge line names killer and victim");
+check(KillFeedService::formatStreakEnded("Shaakir", "Rival", 8) === "§c§lSTREAK ENDED §r§fShaakir §7ended §fRival§7's §e8 §7kill streak!", "streak-ended line reports the ended streak");
+check(KillFeedService::formatReward(["money" => 3500, "tokens" => 3, "xp" => 300, "crate_key" => "cosmic"], 15) === "§6§l15 KILL STREAK REWARD §r§7— §a$3,500 §7+ §e3 Quest Tokens §7+ §b300 XP §7+ §d1 Cosmic Key", "reward summary lists money, tokens, XP and the crate key");
+
+// --- CosmicStyle + EventScheduleService (2026-12-11) ----------------------
+require_once __DIR__ . '/../src/UI/CosmicStyle.php';
+require_once __DIR__ . '/../src/Events/EventScheduleService.php';
+
+use Network\Core\UI\CosmicStyle;
+use Network\Core\Events\EventScheduleService;
+
+check(CosmicStyle::header("EVENT SCHEDULE") === "§6§l✦ EVENT SCHEDULE ✦§r", "cosmic header is bold gold with star markers");
+check(str_starts_with(CosmicStyle::divider(), "§8"), "cosmic divider is dim");
+[$titleBig, $titleSub] = CosmicStyle::title("KOTH", "Hold the beacon!");
+check($titleBig === "§6§lKOTH" && $titleSub === "§dHold the beacon!", "cosmic title returns a bold gold big line and a purple sub line");
+check(str_contains(CosmicStyle::announce("envoy", "Chests landed!"), "ENVOY") && str_contains(CosmicStyle::announce("envoy", "Chests landed!"), "Chests landed!"), "envoy announcements carry the ENVOY prefix and the text");
+check(str_contains(CosmicStyle::announce("koth", "x"), "KOTH") && str_contains(CosmicStyle::announce("lms", "x"), "LMS") && str_contains(CosmicStyle::announce("boss", "x"), "BOSS"), "koth, lms and boss announcements each carry their own prefix");
+check(str_contains(CosmicStyle::announce("kill", "x"), "KILL") && str_contains(CosmicStyle::announce("faction", "x"), "FACTION") && str_contains(CosmicStyle::announce("crate", "x"), "CRATE") && str_contains(CosmicStyle::announce("milestone", "x"), "MILESTONE"), "kill, faction, crate and milestone announcements each carry their own prefix");
+check(str_contains(CosmicStyle::announce("mystery-kind", "hello"), "hello"), "unknown announcement kinds fall back instead of failing");
+check(CosmicStyle::money(1250) === "$1,250" && CosmicStyle::money(0) === "$0" && CosmicStyle::money(-500) === "-$500", "money formats with thousands separators and a leading minus for negatives");
+check(CosmicStyle::timeLeft(272) === "4m 32s" && CosmicStyle::timeLeft(45) === "45s" && CosmicStyle::timeLeft(60) === "1m", "short durations format as minutes and seconds");
+check(CosmicStyle::timeLeft(3900) === "1h 5m" && CosmicStyle::timeLeft(3600) === "1h", "hour durations format as hours and minutes");
+check(CosmicStyle::timeLeft(90061) === "1d 1h", "day durations format as days and hours");
+check(CosmicStyle::timeLeft(0) === "now" && CosmicStyle::timeLeft(-5) === "now", "zero or negative time formats as now");
+check(CosmicStyle::progressBar(0.5, 10) === "§a█████§8░░░░░", "half progress bar is half filled");
+check(CosmicStyle::progressBar(0.0, 4) === "§a§8░░░░" && CosmicStyle::progressBar(1.0, 4) === "§a████§8", "empty and full progress bars render at the extremes");
+check(CosmicStyle::progressBar(1.5, 4) === CosmicStyle::progressBar(1.0, 4) && CosmicStyle::progressBar(-1.0, 4) === CosmicStyle::progressBar(0.0, 4), "progress bar clamps out-of-range percentages");
+check(CosmicStyle::progressBar(0.5, 0) === "§a§8░", "progress bar width floors at one block");
+
+check(EventScheduleService::ticksToSeconds(1200) === 60 && EventScheduleService::ticksToSeconds(0) === 0, "1200 ticks is 60 seconds");
+check(EventScheduleService::ticksToSeconds(21) === 2 && EventScheduleService::ticksToSeconds(-40) === 0, "tick conversion rounds up and never goes negative");
+check(EventScheduleService::secondsUntilQuestReset(gmmktime(12, 0, 0, 12, 11, 2026)) === 43200, "daily quests reset 12 hours after UTC noon");
+check(EventScheduleService::secondsUntilQuestReset(gmmktime(23, 59, 30, 12, 11, 2026)) === 30, "daily quest reset counts down to UTC midnight");
+
+$unknownEvents = EventScheduleService::buildEvents([]);
+check(count($unknownEvents) === 8, "schedule board lists eight events (incl. Heroic Envoy Boss)");
+check($unknownEvents[0]["id"] === "envoy" && $unknownEvents[0]["in_seconds"] === null && $unknownEvents[0]["label"] === "check /envoy time", "envoy row without a timer says check /envoy time instead of inventing a countdown");
+check($unknownEvents[1]["id"] === "koth" && $unknownEvents[1]["label"] === "check /koth", "koth row without a timer says check /koth");
+check($unknownEvents[2]["id"] === "lms" && $unknownEvents[2]["label"] === "live now — 24/7", "LMS row is live now, 24/7");
+check($unknownEvents[3]["id"] === "boss" && $unknownEvents[3]["label"] === "check the Warzone", "warzone boss row without a timer does not invent one");
+check($unknownEvents[4]["id"] === "lms_boss" && $unknownEvents[4]["label"] === "every hour — check /lms", "hourly LMS boss row points at /lms instead of inventing a countdown");
+check($unknownEvents[5]["id"] === "heroic_boss" && $unknownEvents[5]["label"] === "every 4h — check /lms", "Heroic Envoy Boss row without a timer points at /lms instead of inventing a countdown");
+check($unknownEvents[6]["id"] === "end_envoy" && str_contains($unknownEvents[6]["label"], "no timer"), "End Envoy row admits no timer exists instead of inventing a 4-hour countdown");
+check($unknownEvents[7]["id"] === "quests" && $unknownEvents[7]["label"] === "at UTC midnight", "daily quest reset row without a timer falls back to UTC midnight");
+
+$liveEvents = EventScheduleService::buildEvents([
+    "envoy_seconds" => 272,
+    "koth_active" => true,
+    "koth_seconds_left" => 300,
+    "koth_progress" => 0.5,
+    "boss_seconds" => 3600,
+    "lms_capturer" => "Alice",
+    "heroic_alive" => false,
+    "heroic_unlocked" => true,
+    "heroic_seconds" => 14400,
+    "quest_reset_seconds" => 3600,
+]);
+check($liveEvents[0]["label"] === "4m 32s" && $liveEvents[0]["in_seconds"] === 272 && $liveEvents[0]["state"] === "timed", "envoy countdown formats from the real campaign timer");
+check(str_contains($liveEvents[1]["label"], "LIVE NOW") && str_contains($liveEvents[1]["label"], "50%") && $liveEvents[1]["state"] === "live", "active KOTH shows live status and capture progress");
+check(str_contains($liveEvents[2]["description"], "Alice"), "LMS row names the current capturer");
+check($liveEvents[3]["label"] === "1h" && $liveEvents[3]["in_seconds"] === 3600, "warzone boss countdown is the real hourly timer");
+check($liveEvents[5]["label"] === "4h" && $liveEvents[5]["in_seconds"] === 14400, "heroic envoy boss countdown is the real 4-hour timer");
+check($liveEvents[7]["label"] === "1h" && $liveEvents[7]["in_seconds"] === 3600, "daily quest reset countdown is the real UTC-midnight timer");
+
+$idleKoth = EventScheduleService::buildEvents(["koth_active" => false, "koth_next_seconds" => 600]);
+check($idleKoth[1]["label"] === "10m" && $idleKoth[1]["state"] === "timed", "idle KOTH shows the real countdown to the next start");
+$dueEnvoy = EventScheduleService::buildEvents(["envoy_seconds" => 0]);
+check($dueEnvoy[0]["label"] === "due now — check the Warzone" && $dueEnvoy[0]["state"] === "soon", "an envoy due now says so instead of showing zero");
+$heroicLive = EventScheduleService::buildEvents(["heroic_alive" => true]);
+check($heroicLive[5]["label"] === "LIVE NOW at LMS" && $heroicLive[5]["state"] === "live", "a live heroic envoy boss shows as live");
+$heroicLocked = EventScheduleService::buildEvents(["heroic_unlocked" => false]);
+check($heroicLocked[5]["label"] === "locked — see /milestone", "a locked heroic envoy boss points at /milestone");
+
+$boardText = EventScheduleService::formatRows(EventScheduleService::buildEvents([]));
+check(str_contains($boardText, "EVENT SCHEDULE") && str_contains($boardText, "Envoy Drop") && str_contains($boardText, "check /envoy time") && str_contains($boardText, "no timer"), "schedule text renders the board with honest unknown labels");
+
+// --- NPC chatter + spawn liveliness (2026-12-11) -------------------------
+require_once __DIR__ . '/../src/NPC/NpcChatterService.php';
+
+use Network\Core\NPC\NpcChatterService;
+
+$chatter = new NpcChatterService();
+check(count(NpcChatterService::roles()) === 5, "NPC chatter covers five roles (Tinkerer, Enchanter, Shopkeeper, Ragkii, Scout)");
+check(NpcChatterService::totalLines() === 30, "NPC chatter holds 30 lines (6 per role)");
+check(count($chatter->chatterForRole("tinkerer")) === 6 && count($chatter->chatterForRole("enchanter")) === 6, "Tinkerer and Enchanter each have 6 lines");
+check(count($chatter->chatterForRole("shopkeeper")) === 6 && count($chatter->chatterForRole("sweeper")) === 6, "Shopkeeper and Ragkii each have 6 lines");
+check(count($chatter->chatterForRole("scout")) === 6, "Scout greeter has 6 lines");
+check($chatter->lineForRole("tinkerer", 0) === $chatter->lineForRole("tinkerer", 0), "chatter rotation is deterministic for the same seed");
+check($chatter->lineForRole("tinkerer", 0) !== $chatter->lineForRole("tinkerer", 1), "chatter rotation advances with the seed");
+check($chatter->lineForRole("tinkerer", 6) === $chatter->lineForRole("tinkerer", 0), "chatter rotation wraps around after the last line");
+check($chatter->lineForRole("tinkerer", -1) === $chatter->lineForRole("tinkerer", 1), "negative chatter seeds rotate from the same list");
+check($chatter->lineForRole("no_such_role", 0) === $chatter->lineForRole("scout", 0), "unknown chatter roles fall back to the Scout greeter");
+check(str_contains($chatter->lineForRole("tinkerer", 0), "Secret Dust"), "Tinkerer chatter mentions Secret Dust");
+check(str_contains($chatter->lineForRole("shopkeeper", 1), "/sell hand"), "Shopkeeper chatter points players at /sell hand");
+check(str_contains($chatter->lineForRole("scout", 0), "/kit starter"), "Scout greeter points new players at /kit starter");
+check(str_contains($chatter->lineForRole("scout", 3), "30 minutes"), "Scout greeter advertises the 30-minute Envoy cycle");
+check(str_contains($chatter->lineForRole("sweeper", 3), "drop shaft"), "Ragkii directs players to the Warzone drop shaft");
+$firstNext = $chatter->nextLine("enchanter");
+$secondNext = $chatter->nextLine("enchanter");
+check($firstNext !== $secondNext && $firstNext === $chatter->lineForRole("enchanter", 0), "nextLine rotates per role from the first line");
+for($i = 0; $i < 4; ++$i){ $chatter->nextLine("enchanter"); }
+check($chatter->nextLine("enchanter") === $chatter->lineForRole("enchanter", 0), "nextLine wraps back to the first line after a full rotation");
+check($chatter->generalTip(0) === $chatter->generalTip(0) && $chatter->generalTip(6) === $chatter->generalTip(0), "general tips are deterministic and wrap around");
+check(str_contains($chatter->generalTip(0), "/kit starter"), "general tips include the starter kit");
+
+// --- First-join onboarding + daily rewards (2026-12-11) ------------------
+require_once __DIR__ . '/../src/Storage/JsonFileStore.php';
+require_once __DIR__ . '/../src/Player/OnboardingService.php';
+require_once __DIR__ . '/../src/Player/DailyRewardService.php';
+require_once __DIR__ . '/stubs/PocketMinePlayerStub.php';
+
+$onboardingFile = sys_get_temp_dir() . "/originalnetwork-onboarding-test-" . getmypid() . ".json";
+@unlink($onboardingFile);
+$onboardingGrants = [];
+$onboarding = new \Network\Core\Player\OnboardingService(
+    $onboardingFile,
+    static function(string $uuid, int $amount, string $reason) use (&$onboardingGrants) : bool{ $onboardingGrants[] = ["kind" => "money", "amount" => $amount]; return true; },
+    static function(string $uuid, int $amount) use (&$onboardingGrants) : int{ $onboardingGrants[] = ["kind" => "tokens", "amount" => $amount]; return $amount; },
+);
+check($onboarding->getStep("uuid-new") === 0 && !$onboarding->isComplete("uuid-new"), "new players start onboarding at step 0");
+check(str_contains($onboarding->nextInstruction("uuid-new"), "/kit starter"), "step 0 points new players at /kit starter");
+check(\Network\Core\Player\OnboardingService::rewardForStep(0) === ["money" => 1000, "xp" => 0, "tokens" => 0], "welcome step pays $1,000 (plugin default)");
+check(\Network\Core\Player\OnboardingService::rewardForStep(6) === ["money" => 1000, "xp" => 10, "tokens" => 3], "raid step pays $1,000 + 10 XP + 3 tokens (plugin default)");
+check(\Network\Core\Player\OnboardingService::rewardForStep(99) === ["money" => 0, "xp" => 0, "tokens" => 0], "unknown onboarding steps pay nothing");
+check($onboarding->advance("uuid-a", 1) === false, "onboarding steps cannot be skipped");
+check($onboarding->advance("uuid-a", 0) === true && $onboarding->getStep("uuid-a") === 1, "welcome step advances to step 1");
+check($onboardingGrants === [["kind" => "money", "amount" => 1000]], "welcome step grants its $1,000 via EconomyService credit");
+check($onboarding->advance("uuid-a", 0) === false, "a completed onboarding step cannot be replayed");
+$onboarding->advance("uuid-a", 1);
+$onboarding->advance("uuid-a", 2);
+check($onboarding->getStep("uuid-a") === 3, "faction + claim steps advance to the grind step");
+for($i = 0; $i < 9; ++$i){
+    check(!$onboarding->recordGrind("uuid-a"), "9 grind actions do not finish the grind step");
+}
+check($onboarding->recordKill("uuid-a") && $onboarding->getStep("uuid-a") === 4, "the 10th mine/kill completes the grind step");
+$earnPlayer = "uuid-earn";
+$onboarding->advance($earnPlayer, 0);
+$onboarding->advance($earnPlayer, 1);
+$onboarding->advance($earnPlayer, 2);
+check(!$onboarding->recordEarn($earnPlayer, 499), "$499 earned does not finish the grind step");
+check($onboarding->recordEarn($earnPlayer, 1) && $onboarding->getStep($earnPlayer) === 4, "$500 earned completes the grind step instead of grinding");
+$progressPlayer = "uuid-progress";
+$onboarding->advance($progressPlayer, 0);
+$onboarding->advance($progressPlayer, 1);
+$onboarding->advance($progressPlayer, 2);
+$onboarding->recordGrind($progressPlayer, 4);
+$onboarding->recordEarn($progressPlayer, 120);
+$progress = $onboarding->progress($progressPlayer);
+check($progress["step"] === 3 && $progress["grind"] === 4 && $progress["grind_target"] === 10 && $progress["earned"] === 120 && $progress["earn_target"] === 500 && !$progress["complete"], "onboarding progress reports grind and earn counts");
+$fullPlayer = "uuid-full";
+check(!$onboarding->recordFactionJoined($fullPlayer), "faction hook waits until the welcome step is done");
+$onboarding->advance($fullPlayer, 0);
+check($onboarding->recordFactionJoined($fullPlayer) && $onboarding->recordLandClaimed($fullPlayer), "faction + claim hooks advance their steps");
+for($i = 0; $i < 10; ++$i){ $onboarding->recordGrind($fullPlayer); }
+check($onboarding->recordGearUp($fullPlayer) && $onboarding->recordFight($fullPlayer) && $onboarding->recordRaid($fullPlayer), "gear, fight and raid hooks advance their steps");
+check($onboarding->isComplete($fullPlayer) && $onboarding->getStep($fullPlayer) === \Network\Core\Player\OnboardingService::COMPLETE, "the full journey ends complete at step 7");
+$reloadedOnboarding = new \Network\Core\Player\OnboardingService($onboardingFile);
+check($reloadedOnboarding->getStep($fullPlayer) === \Network\Core\Player\OnboardingService::COMPLETE, "onboarding progress survives a reload");
+$reloadedOnboarding->reset($fullPlayer);
+check($reloadedOnboarding->getStep($fullPlayer) === 0 && !$reloadedOnboarding->isComplete($fullPlayer), "reset restarts onboarding at step 0");
+$reloadedOnboarding->markWelcomeGranted($fullPlayer);
+check($reloadedOnboarding->getStep($fullPlayer) === 1, "markWelcomeGranted moves a first-join player to step 1 without paying the bonus again");
+$reloadedOnboarding->markWelcomeGranted($fullPlayer);
+check($reloadedOnboarding->getStep($fullPlayer) === 1, "markWelcomeGranted is a no-op once the player is past step 0");
+$livePlayer = new \pocketmine\player\Player("uuid-live", "Livey");
+check($onboarding->claimWelcome($livePlayer) && $onboarding->getStep("uuid-live") === 1, "claimWelcome completes step 0 for a joining player");
+check(str_contains(implode(" ", $livePlayer->messages), '$1,000') && str_contains(implode(" ", $livePlayer->messages), "/kit starter"), "welcome message names the $1,000 bonus and /kit starter");
+check(!$onboarding->claimWelcome($livePlayer), "the welcome bonus cannot be claimed twice");
+check($onboarding->completeStep($livePlayer, 1) && $livePlayer->xpLevels === 1, "completing the faction step grants its 1 XP level");
+check($livePlayer->titles !== [] && str_contains($livePlayer->titles[0]["title"], "STEP COMPLETE"), "step completion sends a title");
+check($livePlayer->getWorld()->sounds !== [] && str_contains($livePlayer->getWorld()->sounds[0]["sound"], "XpLevelUpSound"), "step completion plays the level-up sound");
+@unlink($onboardingFile);
+
+$dailyFile = sys_get_temp_dir() . "/originalnetwork-daily-test-" . getmypid() . ".json";
+@unlink($dailyFile);
+$dailyClock = (int) gmmktime(12, 0, 0, 12, 11, 2026);
+$dailyGrants = [];
+$dailyKeys = [];
+$daily = new \Network\Core\Player\DailyRewardService(
+    $dailyFile,
+    static function(string $uuid, int $amount, string $reason) use (&$dailyGrants) : bool{ $dailyGrants[] = ["kind" => "money", "amount" => $amount]; return true; },
+    static function(string $uuid, int $amount) use (&$dailyGrants) : int{ $dailyGrants[] = ["kind" => "tokens", "amount" => $amount]; return $amount; },
+    static function(\pocketmine\player\Player $player, string $crateId) use (&$dailyKeys) : bool{ $dailyKeys[] = $crateId; return true; },
+    static function() use (&$dailyClock) : int{ return $dailyClock; },
+);
+check(\Network\Core\Player\DailyRewardService::rewardForStreak(1) === ["money" => 500, "tokens" => 0, "crate_key" => null], "day 1 daily reward is $500 (plugin default)");
+check(\Network\Core\Player\DailyRewardService::rewardForStreak(3) === ["money" => 1000, "tokens" => 1, "crate_key" => null], "day 3 daily reward is $1,000 + 1 Quest Token (plugin default)");
+check(\Network\Core\Player\DailyRewardService::rewardForStreak(5) === ["money" => 1500, "tokens" => 2, "crate_key" => "cosmic"], "day 5 daily reward is $1,500 + 2 tokens + 1 Cosmic Key (plugin default)");
+check(\Network\Core\Player\DailyRewardService::rewardForStreak(30) === \Network\Core\Player\DailyRewardService::rewardForStreak(5), "day 5+ repeats the day-5 daily reward");
+check(\Network\Core\Player\DailyRewardService::isYesterday("2026-12-10", "2026-12-11") && !\Network\Core\Player\DailyRewardService::isYesterday("2026-12-09", "2026-12-11") && \Network\Core\Player\DailyRewardService::isYesterday("2026-12-31", "2027-01-01"), "yesterday detection is calendar based across the year boundary");
+check(\Network\Core\Player\DailyRewardService::secondsUntilNextClaim($dailyClock) === 43200, "noon UTC leaves 12h until the next daily claim");
+check(\Network\Core\Player\DailyRewardService::formatRemaining(2 * 86400 + 4 * 3600 + 12 * 60) === "2d 4h 12m" && \Network\Core\Player\DailyRewardService::formatRemaining(0) === "now", "remaining time formats as days hours minutes");
+check($daily->streak("uuid-new") === 0 && $daily->canClaim("uuid-new") && $daily->lastClaimDate("uuid-new") === null && $daily->nextClaimIn("uuid-new") === 0, "new players have no streak and can claim immediately");
+$dailyPlayer = new \pocketmine\player\Player("uuid-daily", "Daily");
+$firstClaim = $daily->claimDaily($dailyPlayer);
+check($firstClaim === ["claimed" => true, "streak" => 1, "reward" => ["money" => 500, "tokens" => 0, "crate_key" => null]], "first daily claim starts a 1-day streak at $500");
+check($dailyGrants === [["kind" => "money", "amount" => 500]], "first daily claim credits $500 once");
+check($daily->claimDaily($dailyPlayer)["claimed"] === false && count($dailyGrants) === 1, "the same day cannot be claimed twice");
+check($daily->streak("uuid-daily") === 1 && !$daily->canClaim("uuid-daily") && $daily->nextClaimIn("uuid-daily") === 43200, "after claiming, the next claim opens at UTC midnight");
+$dailyClock += 86400;
+$secondClaim = $daily->claimDaily($dailyPlayer);
+check($secondClaim["claimed"] === true && $secondClaim["streak"] === 2 && $secondClaim["reward"]["money"] === 750, "claiming the next day extends the streak to 2 at $750");
+$dailyClock += 2 * 86400;
+$missedClaim = $daily->claimDaily($dailyPlayer);
+check($missedClaim["claimed"] === true && $missedClaim["streak"] === 1 && $missedClaim["reward"]["money"] === 500, "missing a day resets the streak to 1");
+file_put_contents($dailyFile, json_encode(["version" => 1, "players" => ["uuid-streak" => ["streak" => 4, "last_claim" => "2026-12-13"]]]));
+$streakDaily = new \Network\Core\Player\DailyRewardService(
+    $dailyFile,
+    static function(string $uuid, int $amount, string $reason) use (&$dailyGrants) : bool{ $dailyGrants[] = ["kind" => "money", "amount" => $amount]; return true; },
+    static function(string $uuid, int $amount) use (&$dailyGrants) : int{ $dailyGrants[] = ["kind" => "tokens", "amount" => $amount]; return $amount; },
+    static function(\pocketmine\player\Player $player, string $crateId) use (&$dailyKeys) : bool{ $dailyKeys[] = $crateId; return true; },
+    static function() use (&$dailyClock) : int{ return $dailyClock; },
+);
+check($streakDaily->streak("uuid-streak") === 4 && $streakDaily->canClaim("uuid-streak"), "a streak from yesterday stays alive");
+$streakPlayer = new \pocketmine\player\Player("uuid-streak", "Streaky");
+$dayFive = $streakDaily->claimDaily($streakPlayer);
+check($dayFive["claimed"] === true && $dayFive["streak"] === 5 && $dayFive["reward"]["crate_key"] === "cosmic" && $dailyKeys === ["cosmic"], "day 5 of the streak grants a Cosmic Key via CrateService");
+$summaryReady = \Network\Core\Player\DailyRewardService::dailySummaryLine(2, true, 1, 3, true, 600);
+check(str_contains($summaryReady, "Daily reward ready") && str_contains($summaryReady, "$1,000") && str_contains($summaryReady, "day 3 streak") && str_contains($summaryReady, "Daily quests: 1/3 unclaimed") && str_contains($summaryReady, "KOTH is LIVE"), "today line advertises the reward, quests and live KOTH");
+$summaryClaimed = \Network\Core\Player\DailyRewardService::dailySummaryLine(5, false, 0, 3, false, null, 3600);
+check(str_contains($summaryClaimed, "Daily reward claimed") && str_contains($summaryClaimed, "5-day streak") && str_contains($summaryClaimed, "Next KOTH in 1h"), "today line after claiming shows the streak and the next KOTH");
+@unlink($dailyFile);
+// --- Dead-end sweep: duel spectate slots, homes, emotes (2026-12-11) -----
+require_once __DIR__ . '/../src/Player/EmoteService.php';
+require_once __DIR__ . '/../src/Player/HomeService.php';
+
+$allocator = new PracticeArenaAllocator();
+$slotA = $allocator->allocate("match-spectate-a");
+check($allocator->slotFor("match-spectate-a") === $slotA, "allocator returns the slot allocated to a match (duel spectate target)");
+check($allocator->slotFor("match-missing") === null, "allocator returns null for a match with no slot");
+$allocator->release("match-spectate-a");
+check($allocator->slotFor("match-spectate-a") === null, "allocator forgets a released match slot");
+
+check(count(\Network\Core\Player\EmoteService::all()) === 50, "emote catalogue holds 50 emotes");
+check(count(\Network\Core\Player\EmoteService::unlocked(5)) === 5 && count(\Network\Core\Player\EmoteService::unlocked(50)) === 50, "rank emote limits unlock the first N emotes");
+check(\Network\Core\Player\EmoteService::isUnlocked("wave", 5) && !\Network\Core\Player\EmoteService::isUnlocked("peek", 5), "early emotes unlock at Trainee, the last one needs Interstellar");
+check(\Network\Core\Player\EmoteService::format("wave", "Shaakir") === "* Shaakir waves hello.", "emote formats as a third-person chat line");
+check(\Network\Core\Player\EmoteService::format("nope", "Shaakir") === null, "unknown emote formats to null");
+check(\Network\Core\Player\RankService::rankLimits(\Network\Core\Player\RankService::TRAINEE)["emotes"] === 5 && \Network\Core\Player\RankService::rankLimits(\Network\Core\Player\RankService::INTERSTELLAR)["emotes"] === 50, "rank emote limits run 5 (Trainee) to 50 (Interstellar)");
+
+check(\Network\Core\Player\HomeService::normalizeName("Base-1") === "base-1", "home names normalise to lowercase");
+check(\Network\Core\Player\HomeService::normalizeName("My Base") === null && \Network\Core\Player\HomeService::normalizeName("") === null && \Network\Core\Player\HomeService::normalizeName("a-very-long-home-name") === null, "home names reject spaces, empties and >16 chars");
+check(\Network\Core\Player\HomeService::canAdd([], 3) && !\Network\Core\Player\HomeService::canAdd(["a" => [], "b" => [], "c" => []], 3), "home limit blocks a fourth home at the Trainee limit of 3");
+check(\Network\Core\Player\RankService::rankLimits(\Network\Core\Player\RankService::TRAINEE)["homes"] === 3 && \Network\Core\Player\RankService::rankLimits(\Network\Core\Player\RankService::INTERSTELLAR)["homes"] === 15, "rank home limits run 3 (Trainee) to 15 (Interstellar)");
+check(\Network\Core\Player\RankService::rankLimits(\Network\Core\Player\RankService::TRAINEE)["pv"] === 1 && \Network\Core\Player\RankService::rankLimits(\Network\Core\Player\RankService::INTERSTELLAR)["pv"] === 18, "rank vault limits run 1 (Trainee) to 18 (Interstellar)");
+
+// --- Area 3 (2026-12-11): End portal, End spawner, heroic envoy, /smite, /filter, /fix, Black Market AH ---
+require_once __DIR__ . '/../src/World/EndPortalRules.php';
+require_once __DIR__ . '/../src/World/EndMobSpawnerService.php';
+require_once __DIR__ . '/../src/Factions/FactionCampaignService.php';
+require_once __DIR__ . '/../src/Player/FilterService.php';
+require_once __DIR__ . '/../src/Player/FixRules.php';
+require_once __DIR__ . '/../src/Economy/BlackMarketAuction.php';
+
+$portalBounds = \Network\Core\World\EndPortalRules::columnBounds(10, 64, 20);
+check($portalBounds === ["min" => [10, 65, 20], "max" => [10, 67, 20]], "portal column bounds are 1 wide and 3 high above the base");
+check(\Network\Core\World\EndPortalRules::containsBlock($portalBounds, 10, 66, 20) && \Network\Core\World\EndPortalRules::containsBlock($portalBounds, 10, 65, 20) && \Network\Core\World\EndPortalRules::containsBlock($portalBounds, 10, 67, 20), "portal contains every block of its column");
+check(!\Network\Core\World\EndPortalRules::containsBlock($portalBounds, 10, 64, 20) && !\Network\Core\World\EndPortalRules::containsBlock($portalBounds, 11, 66, 20) && !\Network\Core\World\EndPortalRules::containsBlock($portalBounds, 10, 68, 20), "portal excludes the floor, the next column and the block above");
+check(!\Network\Core\World\EndPortalRules::containsBlock([], 10, 66, 20), "missing portal bounds never match");
+
+check(count(\Network\Core\World\EndMobSpawnerService::mobTypeIds()) === 3, "End spawner has three mob types");
+check(in_array(\Network\Core\World\EndMobSpawnerService::pickMobType(), \Network\Core\World\EndMobSpawnerService::mobTypeIds(), true), "End spawner pick returns a known mob type");
+check(\Network\Core\World\EndMobSpawnerService::MOB_TYPES["end_stalker"]["hp"] === 20.0 && \Network\Core\World\EndMobSpawnerService::MOB_TYPES["end_brute"]["hp"] === 40.0, "End mob table has Stalker 20 HP and Brute 40 HP");
+check(\Network\Core\World\EndMobSpawnerService::MAX_ALIVE === 8 && \Network\Core\World\EndMobSpawnerService::SPAWN_INTERVAL_TICKS === 200, "End spawner caps at 8 alive with a 10-second spawn interval");
+
+check(\Network\Core\Factions\FactionCampaignService::envoyChestCount(0) === 15 && \Network\Core\Factions\FactionCampaignService::envoyChestCount(1) === 18 && \Network\Core\Factions\FactionCampaignService::envoyChestCount(5) === 30 && \Network\Core\Factions\FactionCampaignService::envoyChestCount(100) === 30, "envoy chest count scales 15-30 with warzone population (heroic wave reuses it)");
+
+check(!CreeperEggRules::breaksBlock(1, 1, 2, 3) && !CreeperEggRules::breaksBlock(2, 1, 2, 3) && !CreeperEggRules::breaksBlock(3, 1, 2, 3) && CreeperEggRules::breaksBlock(4, 1, 2, 3), "creeper egg blast spares obsidian, enchanting tables and bedrock but breaks ordinary blocks");
+check(CreeperEggRules::radius(true) === 6 && CreeperEggRules::radius(false) === 4, "creeper egg radius is 4, 6 when charged by /smite (wiki)");
+
+$filterDir = sys_get_temp_dir() . "/originalnetwork-filter-test-" . getmypid();
+@mkdir($filterDir, 0777, true);
+$filter = new \Network\Core\Player\FilterService($filterDir);
+$testUuid = "00000000-0000-0000-0000-000000000001";
+check($filter->isEnabled($testUuid) && $filter->blockedTypeIds($testUuid) === [] && $filter->activeConfig($testUuid) === "default", "fresh filter is on with an empty default config");
+check($filter->toggleType($testUuid, 4) === true && $filter->isBlocked($testUuid, 4) && !$filter->isBlocked($testUuid, 5), "toggling a type blocks it and leaves others alone");
+check($filter->toggleType($testUuid, 4) === false && !$filter->isBlocked($testUuid, 4), "toggling a blocked type unblocks it again");
+$filter->addType($testUuid, 7);
+$filter->setEnabled($testUuid, false);
+check(!$filter->isBlocked($testUuid, 7), "master switch off disables blocking without losing the list");
+$filter->setEnabled($testUuid, true);
+check($filter->isBlocked($testUuid, 7), "master switch back on restores blocking");
+check($filter->createConfig($testUuid, "grinding") && $filter->useConfig($testUuid, "grinding") && $filter->activeConfig($testUuid) === "grinding" && $filter->blockedTypeIds($testUuid) === [], "named configs are created empty and switchable");
+check(!$filter->createConfig($testUuid, "grinding") && !$filter->useConfig($testUuid, "missing"), "duplicate configs and unknown configs are rejected");
+$filter->addType($testUuid, 9);
+$filter->clearActiveConfig($testUuid);
+check($filter->blockedTypeIds($testUuid) === [] && $filter->useConfig($testUuid, "default") && $filter->isBlocked($testUuid, 7), "clearing one config leaves the other config's list intact");
+$filterReloaded = new \Network\Core\Player\FilterService($filterDir);
+check($filterReloaded->isBlocked($testUuid, 7) && $filterReloaded->configNames($testUuid) === ["default", "grinding"], "filter state persists across reloads");
+@unlink($filterDir . "/item_filters.json");
+@rmdir($filterDir);
+
+check(\Network\Core\Player\FixRules::costFor(0, 1561) === 50 && \Network\Core\Player\FixRules::costFor(1561, 1561) === 2000, "/fix costs $50 undamaged to $2,000 fully broken (plugin default)");
+check(\Network\Core\Player\FixRules::costFor(780, 1560) === 1025, "/fix price scales linearly with damage (half damage is $1,025)");
+check(\Network\Core\Player\FixRules::cooldownSeconds(false) === 60 && \Network\Core\Player\FixRules::cooldownSeconds(true) === 300, "/fix cooldown is 60s, /fix all is 5 minutes (wiki)");
+check(\Network\Core\Player\FixRules::cooldownRemaining(1000, false, 1030) === 30 && \Network\Core\Player\FixRules::cooldownRemaining(1000, false, 1060) === 0, "repair cooldown counts down to zero");
+
+check(\Network\Core\Economy\BlackMarketAuction::STARTING_BID === 100000 && \Network\Core\Economy\BlackMarketAuction::INTERVAL_SECONDS === 1800 && \Network\Core\Economy\BlackMarketAuction::DURATION_SECONDS === 300, "Black Market starts at $100,000, new items every 30 minutes, 5-minute auctions (wiki)");
+check(\Network\Core\Economy\BlackMarketAuction::bidIncrement(999999) === 100000 && \Network\Core\Economy\BlackMarketAuction::bidIncrement(1000000) === 500000 && \Network\Core\Economy\BlackMarketAuction::bidIncrement(9999999) === 500000, "BAH increment is $100k under $1m, $500k under $10m (wiki)");
+check(\Network\Core\Economy\BlackMarketAuction::bidIncrement(10000000) === 1000000 && \Network\Core\Economy\BlackMarketAuction::bidIncrement(100000000) === 10000000 && \Network\Core\Economy\BlackMarketAuction::bidIncrement(500000000) === 100000000, "BAH increment rises to $1m, $10m and $100m at the wiki thresholds");
+check(\Network\Core\Economy\BlackMarketAuction::nextBid(100000) === 200000, "first BAH bid is $200,000 (starting bid plus increment)");
+check(\Network\Core\Economy\BlackMarketAuction::itemCountForMilestones(false, false) === 1 && \Network\Core\Economy\BlackMarketAuction::itemCountForMilestones(true, false) === 2 && \Network\Core\Economy\BlackMarketAuction::itemCountForMilestones(false, true) === 3, "BAH lists 1-3 items by milestone (wiki)");
+$bah = new \Network\Core\Economy\BlackMarketAuction(1000);
+check($bah->isDue(1000) && $bah->getNextStartAt() === 1000, "BAH batch is due at construction time");
+$bahIds = $bah->startBatch([["id" => "diamond"], ["id" => "voucher"]], 1000);
+check(count($bahIds) === 2 && count($bah->auctions()) === 2 && $bah->getAuction($bahIds[0])["current_bid"] === 100000 && $bah->getAuction($bahIds[0])["ends_at"] === 1300, "BAH batch starts two auctions at $100,000 ending 5 minutes later");
+check($bah->placeBid($bahIds[0], "uuid-a", "Alice", 1100) === 200000 && $bah->getAuction($bahIds[0])["bidder_name"] === "Alice", "BAH bid raises the price and records the bidder");
+check($bah->placeBid($bahIds[0], "uuid-b", "Bob", 1290) === 300000 && $bah->getAuction($bahIds[0])["ends_at"] === 1315, "a bid in the last 15 seconds extends the auction by 15 seconds (anti-snipe)");
+check($bah->placeBid($bahIds[0], "uuid-c", "Carol", 1315) === null, "BAH rejects bids after the auction ends");
+$settled = $bah->settleDue(1400);
+check(count($settled) === 2 && ($settled[$bahIds[0]]["bidder_name"] ?? null) === "Bob" && ($settled[$bahIds[1]]["bidder_uuid"] ?? null) === null, "settling pays the winner's auction and reports the no-bid auction as unsold");
+check($bah->auctions() === [] && $bah->getNextStartAt() === 2800, "settled auctions leave the list and the next batch is due 30 minutes after the last");
+$bahState = $bah->state();
+$bahRestored = new \Network\Core\Economy\BlackMarketAuction(0);
+$bahRestored->restore($bahState);
+check($bahRestored->getNextStartAt() === 2800, "BAH state round-trips through persistence");
+
+// --- Area 2 (2026-12-11): stronghold perks, titan Eos/Kronos, tier buffs, milestone gates ---
+require_once __DIR__ . '/../src/Gear/CosmicBuffResolver.php';
+
+check(\Network\Core\Gear\CosmicBuffResolver::enchanterCost(400, true) === 360 && \Network\Core\Gear\CosmicBuffResolver::enchanterCost(400, false) === 400 && \Network\Core\Gear\CosmicBuffResolver::enchanterCost(0, true) === 0, "Infernal -10% enchanter discount changes the XP cost (400 -> 360)");
+check(\Network\Core\Gear\CosmicBuffResolver::ahFee(100000, 0.05, false) === 5000 && \Network\Core\Gear\CosmicBuffResolver::ahFee(100000, 0.05, true) === 0, "Infernal owners pay no /ah tax; others pay the 5% fee");
+check(\Network\Core\Gear\CosmicBuffResolver::sellUnitPrice(100, 1.05, false, false) === 105 && \Network\Core\Gear\CosmicBuffResolver::sellUnitPrice(100, 1.05, true, false) === 115 && \Network\Core\Gear\CosmicBuffResolver::sellUnitPrice(100, 1.05, false, true) === 110 && \Network\Core\Gear\CosmicBuffResolver::sellUnitPrice(100, 1.05, true, true) === 121, "Frozen +10% sell boost and Heroic +5% sell bonus stack on the wiki +5% /sell buff");
+check(\Network\Core\Gear\CosmicBuffResolver::factionPoints(100, true) === 120 && \Network\Core\Gear\CosmicBuffResolver::factionPoints(100, false) === 100, "Frozen +20% faction point multiplier changes point gains (100 -> 120)");
+check(\Network\Core\Gear\CosmicBuffResolver::miningXp(10, 1.5, 2.0, 1.0) === 30 && \Network\Core\Gear\CosmicBuffResolver::miningXp(10, 1.0, 1.0, 1.25) === 13, "outpost XP x rank mcMMO x mask multipliers change mining XP drops");
+check(\Network\Core\Gear\CosmicBuffResolver::mcmmoXp(100, 2.0, 1.5) === 300 && \Network\Core\Gear\CosmicBuffResolver::mcmmoXp(100, 1.0, 1.0) === 100, "rank x outpost mcMMO multipliers change mcMMO XP grants");
+check(abs(\Network\Core\Gear\CosmicBuffResolver::combatDamageMultiplier(true, true, null, false) - 1.15) < 0.001 && abs(\Network\Core\Gear\CosmicBuffResolver::combatDamageMultiplier(false, true, ["heroic_armor_damage_percent" => 10], false) - 1.10) < 0.001 && abs(\Network\Core\Gear\CosmicBuffResolver::combatDamageMultiplier(true, true, ["heroic_armor_damage_percent" => 10], false) - 1.265) < 0.001, "Infernal +15% and Trainee outpost +10% damage vs heroic armour compose");
+check(abs(\Network\Core\Gear\CosmicBuffResolver::combatDamageMultiplier(false, false, ["soul_enchant_damage_percent" => 10], true) - 1.10) < 0.001 && abs(\Network\Core\Gear\CosmicBuffResolver::combatDamageMultiplier(true, false, null, false) - 1.0) < 0.001, "Hero outpost +10% Soul Enchant damage applies only with a soul enchant; no perk means no change");
+check(\Network\Core\Gear\CosmicBuffResolver::eosSplit(10.0, 10, 2) === [8.0, 1.0] && \Network\Core\Gear\CosmicBuffResolver::eosSplit(10.0, 10, 0) === [10.0, 0.0] && \Network\Core\Gear\CosmicBuffResolver::eosSplit(10.0, 1, 1) === [9.8, 0.2], "Eos diverts a share of damage dealt into healing for nearby allies");
+check(\Network\Core\Gear\CosmicBuffResolver::monopolyNegated(true, 0.10) && !\Network\Core\Gear\CosmicBuffResolver::monopolyNegated(true, 0.50) && !\Network\Core\Gear\CosmicBuffResolver::monopolyNegated(false, 0.10), "Abyssal negates Monopoly 33% of the time, only for Abyssal owners");
+check(\Network\Core\Gear\CosmicBuffResolver::outpostMonsterDamage(true) === 16.0 && \Network\Core\Gear\CosmicBuffResolver::outpostMonsterDamage(false) === null, "outpost monsters deal the wiki 16 HP damage");
+check(isset(\Network\Core\Factions\StrongholdDefinitions::perks("infernal")["infernal_enchanter_discount"]) && isset(\Network\Core\Factions\StrongholdDefinitions::perks("frozen")["frozen_point_multiplier"]) && isset(\Network\Core\Factions\StrongholdDefinitions::perks("abyssal")["abyssal_negate_set_bonuses"]), "stronghold perk ids wired by the listeners still exist in the definitions");
+
+$titanRage = new CosmicTitanState();
+check($titanRage->rageStacks("rage-1") === 0 && $titanRage->gainRage("rage-1") === 1 && $titanRage->gainRage("rage-1") === 2 && $titanRage->gainRage("rage-1") === 3, "Kronos builds one Rage stack per landed hit");
+check(abs($titanRage->rageMultiplier("rage-1") - 1.06) < 0.001 && abs(CosmicTitanAttributeCatalog::rageMultiplier(10) - 1.20) < 0.001 && abs(CosmicTitanAttributeCatalog::rageMultiplier(0) - 1.0) < 0.001, "each Rage stack adds 2% damage, capped at +20% (10 stacks)");
+check($titanRage->applyDamageTakenToRage("rage-1", 5) === 1, "Kronos keeps half its Rage stacks on damage taken at level 5 (3 -> 1)");
+for($i = 0; $i < 12; ++$i){ $titanRage->gainRage("rage-2"); }
+check($titanRage->rageStacks("rage-2") === 10, "Rage stacks cap at 10");
+check($titanRage->applyDamageTakenToRage("rage-2", 10) === 9, "Kronos keeps 90% of Rage stacks on damage taken at level 10 (10 -> 9)");
+check($titanRage->applyDamageTakenToRage("rage-2", null) === 0 && $titanRage->rageStacks("rage-2") === 0, "Rage stacks clear entirely when damage is taken without a Kronos sword");
+
+check(RankService::mcmmoMultiplier(RankService::TRAINEE) === 1.0 && RankService::mcmmoMultiplier(RankService::TIER_1) === 1.0 && RankService::mcmmoMultiplier(RankService::TIER_2) === 2.0 && RankService::mcmmoMultiplier(RankService::TIER_4) === 2.0 && RankService::mcmmoMultiplier(RankService::TIER_5) === 3.0 && RankService::mcmmoMultiplier(RankService::HEROIC) === 4.0 && RankService::mcmmoMultiplier(RankService::INTERSTELLAR) === 4.0, "wiki rank mcMMO multipliers: 2.0x at Tier 2, 3.0x at Tier 5, 4.0x at Heroic/Interstellar");
+check(RankService::sellMultiplier(RankService::HEROIC) === 1.05 && RankService::sellMultiplier(RankService::TIER_5) === 1.0, "Heroic+ gets +5% /sell, lower ranks do not");
+check(RankService::spawnerXpMultiplier(RankService::HEROIC) === 1.25 && RankService::spawnerXpMultiplier(RankService::TIER_5) === 1.0, "Heroic+ gets +25% XP from spawner mobs");
+check(RankService::bookSuccessBonus(RankService::INTERSTELLAR) === 0.10 && RankService::bookSuccessBonus(RankService::HEROIC) === 0.0, "Interstellar gets +10% book apply success");
+check(RankService::bookKeepChance(RankService::HEROIC) === 0.10 && RankService::bookKeepChance(RankService::TIER_5) === 0.0 && RankService::bookDestroySaveChance(RankService::HEROIC) === 0.10, "Heroic+ has a 10% chance to keep the book and to save the item from destruction");
+check(RankService::deathbanSeconds(RankService::HEROIC) === 300 && RankService::deathbanSeconds(RankService::TRAINEE) === 480, "outpost deathban is 5 minutes for Heroic+, 8 minutes otherwise");
+
+$ms2File = sys_get_temp_dir() . "/originalnetwork-milestones-area2-" . getmypid() . ".json";
+@unlink($ms2File);
+$ms2Start = 1700000000;
+$ms2 = new \Network\Core\World\MilestoneService($ms2File, $ms2Start);
+$day = static fn(int $d) => $ms2Start + $d * 86400;
+check($ms2->getMaxMasks($day(0)) === 1 && $ms2->getMaxMasks($day(3)) === 2 && $ms2->getMaxMasks($day(5)) === 3 && $ms2->getMaxMasks($day(7)) === 4 && $ms2->getMaxMasks($day(10)) === 5, "mask limit grows with milestones: 1, 2, 3, 4, 5 at days 0/3/5/7/10");
+check($ms2->getBahListingMultiplier($day(0)) === 0 && $ms2->getBahListingMultiplier($day(7)) === 1 && $ms2->getBahListingMultiplier($day(14)) === 2 && $ms2->getBahListingMultiplier($day(21)) === 3, "/bah multiplier is 0 before day 7, then 1x/2x/3x at days 7/14/21");
+check($ms2->isKitTypeUnlocked("g", $day(0)) && !$ms2->isKitTypeUnlocked("v", $day(0)) && $ms2->isKitTypeUnlocked("v", $day(3)) && !$ms2->isKitTypeUnlocked("m", $day(3)) && $ms2->isKitTypeUnlocked("m", $day(7)) && !$ms2->isKitTypeUnlocked("c", $day(7)) && $ms2->isKitTypeUnlocked("c", $day(10)), "kit types unlock by milestone: G day 0, V day 3, M day 7, C day 10");
+check($ms2->getEnchantLimit($day(0)) === 7 && $ms2->getEnchantLimit($day(6)) === 13 && $ms2->getEnchantLimit($day(7)) === 15 && $ms2->getEnchantLimit($day(8)) === PHP_INT_MAX, "enchant limit grows 7 to 13, 15 at day 7, unlimited from day 8");
+check(str_contains($ms2->unlockMessage("bah_1x", $day(0)), "day 7") && str_contains($ms2->unlockMessage("vkits", $day(0)), "day 3"), "locked-milestone messages name the unlock day");
+@unlink($ms2File);
+
+
+// --- Solo journey / rival ladder / solo dungeon (2026-12-11) -------------
+require_once __DIR__ . '/../src/Player/SoloJourneyService.php';
+require_once __DIR__ . '/../src/Player/SoloDungeonService.php';
+require_once __DIR__ . '/../src/Factions/RivalLadderService.php';
+
+use Network\Core\Player\SoloJourneyService;
+use Network\Core\Player\SoloDungeonService;
+use Network\Core\Factions\RivalLadderService;
+
+$soloFile = sys_get_temp_dir() . "/originalnetwork-solo-test-" . getmypid() . ".json";
+@unlink($soloFile);
+$soloGrants = [];
+$solo = new SoloJourneyService(
+    $soloFile,
+    static function(string $uuid, int $amount, string $reason) use (&$soloGrants) : bool{ $soloGrants[] = ["kind" => "money", "uuid" => $uuid, "amount" => $amount]; return true; },
+    static function(string $uuid, int $amount) use (&$soloGrants) : int{ $soloGrants[] = ["kind" => "tokens", "uuid" => $uuid, "amount" => $amount]; return $amount; },
+);
+check($solo->getStage("uuid-solo") === 0 && $solo->nextInstruction("uuid-solo") !== "", "solo journey starts at stage 0 (First Blood) with an instruction");
+check(SoloJourneyService::splitMoney(1000, 3) === [334, 333, 333], "party money split divides equally with the remainder to the leader");
+check(SoloJourneyService::splitMoney(500, 1) === [500] && SoloJourneyService::splitMoney(0, 0) === [], "party money split handles solo and empty parties");
+check(count(SoloJourneyService::assignSessionGoals("uuid-solo", "2026-12-11")) === 3 && SoloJourneyService::assignSessionGoals("uuid-solo", "2026-12-11") === SoloJourneyService::assignSessionGoals("uuid-solo", "2026-12-11"), "session goals assign 3 deterministic goals per player per day");
+$solo->recordEvent("uuid-solo", SoloJourneyService::EVENT_KILL, 1);
+check($solo->getStage("uuid-solo") === 1, "one kill completes First Blood and moves the journey to stage 1");
+check($soloGrants[0] === ["kind" => "money", "uuid" => "uuid-solo", "amount" => 500], "stage reward pays the stage money to the solo player in full");
+// Faction co-op: party progress is shared at full rate, money is split, tokens are not split.
+$partyGrants = [];
+$partyFile = sys_get_temp_dir() . "/originalnetwork-solo-party-test-" . getmypid() . ".json";
+@unlink($partyFile);
+$partySolo = new SoloJourneyService(
+    $partyFile,
+    static function(string $uuid, int $amount, string $reason) use (&$partyGrants) : bool{ $partyGrants[] = ["kind" => "money", "uuid" => $uuid, "amount" => $amount]; return true; },
+    static function(string $uuid, int $amount) use (&$partyGrants) : int{ $partyGrants[] = ["kind" => "tokens", "uuid" => $uuid, "amount" => $amount]; return $amount; },
+);
+$partySolo->recordEvent("uuid-leader", SoloJourneyService::EVENT_KILL, 1, ["uuid-leader", "uuid-mate"]);
+check($partySolo->getStage("uuid-leader") === 1 && $partySolo->getStage("uuid-mate") === 1, "a party member's kill advances BOTH members' journey stages (shared progress)");
+$partyMoney = [];
+foreach($partyGrants as $grant){ if($grant["kind"] === "money"){ $partyMoney[$grant["uuid"]] = ($partyMoney[$grant["uuid"]] ?? 0) + $grant["amount"]; } }
+check(($partyMoney["uuid-leader"] ?? 0) === 250 && ($partyMoney["uuid-mate"] ?? 0) === 250, "stage money is split equally across the party (500 / 2)");
+$partyTokens = array_filter($partyGrants, static fn(array $g) : bool => $g["kind"] === "tokens");
+check(count($partyTokens) === 2, "tokens go to each party contributor in full (helping never costs your own reward)");
+$partySolo->createParty("uuid-leader", ["uuid-mate"]);
+check($partySolo->partyContaining("uuid-mate") === ["uuid-leader", "uuid-mate"], "partyContaining finds a member's party whoever leads it");
+// Session goals: shared progress + claimable once, with the money split.
+$goalId = array_key_first($partySolo->sessionGoals("uuid-leader"));
+$goalDef = SoloJourneyService::SESSION_GOALS[$goalId];
+$partySolo->recordEvent("uuid-mate", $goalDef["event"], $goalDef["target"], ["uuid-leader", "uuid-mate"]);
+$goalsAfter = $partySolo->sessionGoals("uuid-leader");
+check($goalsAfter[$goalId]["progress"] >= $goalDef["target"], "a party member's progress completes the leader's matching session goal");
+$claimed = $partySolo->claimSessionGoal("uuid-leader", $goalId, ["uuid-leader", "uuid-mate"]);
+check($claimed > 0 && $partySolo->claimSessionGoal("uuid-leader", $goalId) === 0, "a session goal pays once and cannot be claimed twice");
+// Collections: 11 G-Sets, 7 trinkets, 36 masks; completing one pays tokens once.
+check($partySolo->recordFound("uuid-leader", "gset", "phantom") && !$partySolo->recordFound("uuid-leader", "gset", "phantom"), "collection records a new find once and ignores duplicates");
+$collection = $partySolo->collectionProgress("uuid-leader");
+check($collection["gset"]["found"] === 1 && $collection["gset"]["total"] === 11 && $collection["mask"]["total"] === 36 && $collection["trinket"]["total"] === 7, "collections track 11 G-Sets, 36 masks and 7 trinkets");
+// Bounties: streak threshold, expiry, no self-claim, no factionmate farming, single claim only.
+check(SoloJourneyService::bountyForStreak(2) === 0 && SoloJourneyService::bountyForStreak(3) === 5000 && SoloJourneyService::bountyForStreak(5) === 7000, "bounties start at a 3-kill streak ($5,000) and grow $1,000 per extra kill");
+$now = 1796000000;
+$partySolo->placeStreakBounty("uuid-wanted", 4, $now);
+check($partySolo->bountyOn("uuid-wanted", $now) !== null && $partySolo->bountyOn("uuid-wanted", $now + 3601) === null, "bounties live for one hour, then expire");
+check($partySolo->claimBounty("uuid-wanted", "uuid-wanted", $now) === 0, "you cannot collect your own bounty");
+check($partySolo->claimBounty("uuid-mate", "uuid-wanted", $now, true) === 0, "factionmates cannot farm each other's bounty");
+check($partySolo->claimBounty("uuid-hunter", "uuid-wanted", $now) === 6000 && $partySolo->claimBounty("uuid-hunter2", "uuid-wanted", $now) === 0, "a bounty pays once, in full, and a second claim pays nothing");
+check($partySolo->sweepExpiredBounties($now + 7200) === 0, "expired bounties sweep cleanly");
+@unlink($soloFile);
+@unlink($partyFile);
+
+$ladderFile = sys_get_temp_dir() . "/originalnetwork-ladder-test-" . getmypid() . ".json";
+@unlink($ladderFile);
+$ladder = new RivalLadderService($ladderFile);
+check($ladder->rungOf("uuid-ladder") === 0 && RivalLadderService::rungName(0) === "Scrap Crew" && RivalLadderService::rungName(9) === "Legends", "rival ladder starts at rung 0 (Scrap Crew) and tops out at Legends");
+check($ladder->canChallenge("uuid-ladder", 1) && !$ladder->canChallenge("uuid-ladder", 2), "a player may challenge their rung or the next — never skip ahead");
+check(RivalLadderService::scaleForParty(1) === ["hp" => 1.0, "dmg" => 1.0, "reward" => 1.0], "solo challenges are unscaled — playing alone is never punished");
+$partyScale = RivalLadderService::scaleForParty(3);
+check($partyScale["hp"] === 2.2 && $partyScale["dmg"] === 1.5 && $partyScale["reward"] === 1.7, "a 3-player party faces tougher rivals (HP x2.2, damage x1.5) for bigger rewards (x1.7)");
+check(RivalLadderService::scaleForParty(10)["reward"] === 2.0, "party reward scaling caps at x2.0");
+$win = $ladder->recordResult("uuid-ladder", 1, true);
+check($win["rung"] === 1 && $win["money"] > 0 && $ladder->rungOf("uuid-ladder") === 1, "beating a rung promotes the player one rung and pays the rung reward");
+$ladder->recordResult("uuid-ladder", 1, false);
+$afterLosses = $ladder->recordResult("uuid-ladder", 1, false);
+check($afterLosses["rung"] === 0 && $afterLosses["money"] === 0, "two consecutive losses demote the player one rung and pay nothing");
+check($ladder->snapshot("uuid-ladder")["rung_name"] === "Scrap Crew", "ladder snapshot names the current rung for /solo rivals");
+@unlink($ladderFile);
+
+$dungeonFile = sys_get_temp_dir() . "/originalnetwork-dungeon-test-" . getmypid() . ".json";
+@unlink($dungeonFile);
+$dungeon = new SoloDungeonService($dungeonFile);
+check(SoloDungeonService::enemiesForWave(1, 1) === 4 && SoloDungeonService::enemiesForWave(1, 3) === 8, "dungeon wave 1 spawns 4 enemies solo, 8 for a party of 3");
+check(SoloDungeonService::hpForWave(10, 1) === 4.15 && SoloDungeonService::hpForWave(1, 3) === 1.6, "dungeon enemy HP scales with wave and party size");
+check(SoloDungeonService::bonusForWave(5) === ["space_key"] && SoloDungeonService::bonusForWave(10) === ["cosmic_key", "godly_voucher", "gset_piece"] && SoloDungeonService::bonusForWave(3) === [], "dungeon pays a Space Key at wave 5 and Cosmic Key + Godly voucher + G-Set piece at wave 10");
+$runId = $dungeon->startRun("uuid-dungeon", [], 1796000000);
+check($runId !== null && $dungeon->startRun("uuid-dungeon", [], 1796000001) === null, "one dungeon run at a time per player");
+check($dungeon->nextWave($runId) === 1, "a new run starts at wave 1");
+$wave1 = $dungeon->completeWave($runId, 1796000010);
+check($wave1 !== null && $wave1["wave"] === 1 && $wave1["money"] === 250 && $wave1["xp"] === 100 && $wave1["run_over"] === false, "clearing wave 1 pays $250 and 100 XP and the run continues");
+for($w = 2; $w <= 10; ++$w){ $last = $dungeon->completeWave($runId, 1796000010 + $w); }
+check($last !== null && $last["run_over"] === true && $last["bonuses"] === ["cosmic_key", "godly_voucher", "gset_piece"], "clearing wave 10 ends the run with the final bonuses");
+check($dungeon->completeWave($runId, 1796000020) === null, "a finished run pays nothing more");
+check($dungeon->cooldownRemaining("uuid-dungeon", 1796000020) > 0 && $dungeon->canStart("uuid-dungeon", 1796000020) === false, "a 30-minute cooldown follows a finished run");
+$run2 = $dungeon->startRun("uuid-dungeon2", ["uuid-dungeon2", "uuid-mate2"], 1796000000);
+$partyWave = $dungeon->completeWave($run2, 1796000010);
+check($partyWave !== null && $partyWave["money"] === 338, "a party of 2 earns scaled wave money ($250 x 1.35, rounded)");
+check($dungeon->failRun($run2, 1796000020) && $dungeon->activeRunFor("uuid-dungeon2") === null, "abandoning a run ends it and keeps rewards earned so far");
+@unlink($dungeonFile);
 
 echo "ALL PRACTICE, BOT AND ENCHANTMENT DOMAIN TESTS PASSED" . PHP_EOL;

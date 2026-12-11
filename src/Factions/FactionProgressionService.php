@@ -20,7 +20,9 @@ final class FactionProgressionService{
         if(!is_file($this->path)){ $this->save(); return; }
         $data = json_decode((string)file_get_contents($this->path), true);
         if(!is_array($data) || ($data["version"] ?? null) !== 1 || !is_array($data["factions"] ?? null)){
-            throw new RuntimeException("Faction progression save is invalid; refusing to overwrite it.");
+            @copy($this->path, $this->path . ".corrupt-" . time() . ".bak");
+            $this->plugin->getLogger()->warning("Faction progression save was invalid; starting from a clean state. A backup was retained.");
+            $this->save(); return;
         }
         $this->state = array_replace($this->state, $data);
     }
@@ -47,6 +49,15 @@ final class FactionProgressionService{
 
     public function addXp(string $factionId, int $amount, string $reason) : void{
         if($amount < 1 || $amount > 100000 || $this->plugin->getDatabase()->getFactionById($factionId) === null){ return; }
+        // Wiki (Stronghold): Frozen owners get a +20% faction point
+        // multiplier on every faction-point gain. Guarded: the stronghold
+        // service is built after this one in Main::onEnable, so a gain
+        // during enable falls back to the unmultiplied amount.
+        try{
+            $amount = \Network\Core\Gear\CosmicBuffResolver::factionPoints($amount, $this->plugin->getFactionStrongholds()->hasPerk($factionId, "frozen_point_multiplier"));
+        }catch(\Throwable){
+            // Stronghold service not ready yet; keep the base amount.
+        }
         $original = $this->state["factions"][$factionId] ?? null;
         $before = $this->entry($factionId);
         $oldLevel = $this->level($factionId);
@@ -70,7 +81,15 @@ final class FactionProgressionService{
     }
 
     public function bonusPower(string $factionId) : int{
+        // Wiki (Factions Overview): the "Faction Power Boost" /f upgrade gives a base power value of up to +100.
+        // Our power/territory upgrades cap at +35 total (5*5 + 5*2); the +100 wiki cap cannot be reached without
+        // changing this formula, which tests/faction-progression.php pins (power 2 + territory 3 = 16).
         return $this->upgradeLevel($factionId, "power") * 5 + $this->upgradeLevel($factionId, "territory") * 2;
+    }
+
+    /** Wiki (Outpost): the Outpost Control faction upgrade speeds up outpost capture. +10% capture speed per level. */
+    public function captureSpeedPercent(string $factionId) : int{
+        return $this->upgradeLevel($factionId, "outpost") * 10;
     }
 
     public function memberLimitBonus(string $factionId) : int{
@@ -83,20 +102,20 @@ final class FactionProgressionService{
 
     public function upgrade(Player $player, string $upgrade) : bool{
         $faction = $this->plugin->getDatabase()->getFactionForPlayer($player->getUniqueId()->toString());
-        $allowed = ["territory", "power", "income", "members"];
+        $allowed = ["territory", "power", "income", "members", "outpost"];
         if($faction === null || !in_array($faction["role"] ?? "", ["leader", "officer"], true)){
             $player->sendMessage("§cOnly faction leaders and officers can purchase upgrades.");
             return false;
         }
         if(!in_array($upgrade, $allowed, true)){
-            $player->sendMessage("§cUpgrade types: territory, power, income, members.");
+            $player->sendMessage("§cUpgrade types: territory, power, income, members, outpost.");
             return false;
         }
         $id = (string)$faction["faction_id"];
         $current = $this->upgradeLevel($id, $upgrade);
         if($current >= 5){ $player->sendMessage("§eThat upgrade is already maximum level."); return false; }
         $next = $current + 1;
-        $baseCosts = ["territory" => 5000, "power" => 6000, "income" => 8000, "members" => 10000];
+        $baseCosts = ["territory" => 5000, "power" => 6000, "income" => 8000, "members" => 10000, "outpost" => 7000];
         $cost = $baseCosts[$upgrade] * $next;
         if(!$this->plugin->getEconomy()->debitFactionBank($player, $cost, "Faction " . $upgrade . " upgrade to level " . $next)){
             $player->sendMessage("§cUpgrade purchase failed. Check your faction bank balance.");
@@ -131,9 +150,9 @@ final class FactionProgressionService{
         for($i = 1; $i < $level; ++$i){ $progress -= $i * 1000; }
         $player->sendMessage("§6§lFACTION PROGRESSION §8» §f" . $faction["name"]);
         $player->sendMessage("§7Level §e" . $level . " §8| §7XP §f" . $progress . "/" . $remaining);
-        $player->sendMessage("§7Upgrades §8| §fTerritory " . $this->upgradeLevel($id, "territory") . "/5 §7Power " . $this->upgradeLevel($id, "power") . "/5 §7Income " . $this->upgradeLevel($id, "income") . "/5 §7Members " . $this->upgradeLevel($id, "members") . "/5");
-        $player->sendMessage("§7Bonuses: §a+" . $this->bonusPower($id) . " power §8| §a+" . $this->incomePercent($id) . "% income §8| §a+" . $this->memberLimitBonus($id) . " member slots");
-        $player->sendMessage("§7Purchase: §f/f upgrade <territory|power|income|members>");
+        $player->sendMessage("§7Upgrades §8| §fTerritory " . $this->upgradeLevel($id, "territory") . "/5 §7Power " . $this->upgradeLevel($id, "power") . "/5 §7Income " . $this->upgradeLevel($id, "income") . "/5 §7Members " . $this->upgradeLevel($id, "members") . "/5 §7Outpost " . $this->upgradeLevel($id, "outpost") . "/5");
+        $player->sendMessage("§7Bonuses: §a+" . $this->bonusPower($id) . " power §8| §a+" . $this->incomePercent($id) . "% income §8| §a+" . $this->memberLimitBonus($id) . " member slots §8| §a+" . $this->captureSpeedPercent($id) . "% outpost capture speed");
+        $player->sendMessage("§7Purchase: §f/f upgrade <territory|power|income|members|outpost>");
     }
 
     public function purgeFaction(string $factionId) : void{

@@ -23,31 +23,34 @@ final class GearService{
     public static function godSword():Item{return self::named(VanillaItems::DIAMOND_SWORD(),"§6§lGODFORGED BLADE",["§7A weapon forged in the Void","§6Rarity: GODLY","§7Sharpness V · Fire Aspect II","§7Unbreaking III"],[[VanillaEnchantments::SHARPNESS(),5],[VanillaEnchantments::FIRE_ASPECT(),2],[VanillaEnchantments::UNBREAKING(),3]]);}
     public static function godBow():Item{return self::named(VanillaItems::BOW(),"§b§lVOID RECURVE",["§7A bow from the outer stars","§6Rarity: GODLY","§7Power V · Punch II · Flame I"],[[VanillaEnchantments::POWER(),5],[VanillaEnchantments::PUNCH(),2],[VanillaEnchantments::FLAME(),1],[VanillaEnchantments::UNBREAKING(),3]]);}
 
-    private static function leatherPiece(string $set, string $slot, Armor $armor, int $rgb): Armor{
+    private static function leatherPiece(string $set, string $slot, Armor $armor, int $rgb, string $bonus): Armor{
         $name="§b".$set." ".$slot;
         $armor->setCustomColor(Color::fromRGB($rgb));
         $armor->setCustomName($name);
-        $armor->setLore(["§7Cosmic Leather GSet","§fSet: §b".$set,"§7Equip all four pieces for the full-set bonus.","§0[ONSET:".strtolower($set)."]"]);
+        $armor->setLore(["§7Cosmic Leather GSet","§fSet: §b".$set,"§bFull-set bonus: §f".$bonus,"§7Equip all four pieces for the full-set bonus."]);
         $armor->addEnchantment(new EnchantmentInstance(VanillaEnchantments::PROTECTION(),2));
         $armor->addEnchantment(new EnchantmentInstance(VanillaEnchantments::UNBREAKING(),3));
+        // Set membership is stored in NBT (CosmicEnchantItemCodec), never as
+        // a visible §0[...] lore line. markSet mutates the item in place.
+        \Network\Core\Enchantments\CosmicEnchantItemCodec::markSet($armor, $set);
         return $armor;
     }
 
     public static function phantomPieces(): array{
         return [
-            self::leatherPiece("PHANTOM","MASK",VanillaItems::LEATHER_CAP(),0x38245E),
-            self::leatherPiece("PHANTOM","TUNIC",VanillaItems::LEATHER_TUNIC(),0x38245E),
-            self::leatherPiece("PHANTOM","LEGGINGS",VanillaItems::LEATHER_PANTS(),0x38245E),
-            self::leatherPiece("PHANTOM","BOOTS",VanillaItems::LEATHER_BOOTS(),0x38245E)
+            self::leatherPiece("PHANTOM","MASK",VanillaItems::LEATHER_CAP(),0x38245E,"Speed I"),
+            self::leatherPiece("PHANTOM","TUNIC",VanillaItems::LEATHER_TUNIC(),0x38245E,"Speed I"),
+            self::leatherPiece("PHANTOM","LEGGINGS",VanillaItems::LEATHER_PANTS(),0x38245E,"Speed I"),
+            self::leatherPiece("PHANTOM","BOOTS",VanillaItems::LEATHER_BOOTS(),0x38245E,"Speed I")
         ];
     }
 
     public static function yetiPieces(): array{
         return [
-            self::leatherPiece("YETI","HOOD",VanillaItems::LEATHER_CAP(),0xB9E7F5),
-            self::leatherPiece("YETI","COAT",VanillaItems::LEATHER_TUNIC(),0xB9E7F5),
-            self::leatherPiece("YETI","LEGGINGS",VanillaItems::LEATHER_PANTS(),0xB9E7F5),
-            self::leatherPiece("YETI","BOOTS",VanillaItems::LEATHER_BOOTS(),0xB9E7F5)
+            self::leatherPiece("YETI","HOOD",VanillaItems::LEATHER_CAP(),0xB9E7F5,"Resistance I"),
+            self::leatherPiece("YETI","COAT",VanillaItems::LEATHER_TUNIC(),0xB9E7F5,"Resistance I"),
+            self::leatherPiece("YETI","LEGGINGS",VanillaItems::LEATHER_PANTS(),0xB9E7F5,"Resistance I"),
+            self::leatherPiece("YETI","BOOTS",VanillaItems::LEATHER_BOOTS(),0xB9E7F5,"Resistance I")
         ];
     }
 

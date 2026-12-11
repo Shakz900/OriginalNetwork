@@ -22,7 +22,26 @@ final class CosmicMiningListener implements Listener{
     public function onBlockBreak(BlockBreakEvent $event):void{
         if($event->isCancelled()){return;}
         $player=$event->getPlayer();$tool=$player->getInventory()->getItemInHand();
+        // Onboarding: mining a block counts as a grind action (step 3).
+        $this->plugin->getOnboarding()->recordGrind($player->getUniqueId()->toString());
         $enchants=CosmicEnchantItemCodec::readItem($tool);
+        // Data-driven tool procs (Detonate / Atomic Detonate / Obsidian
+        // Destroyer / XP-bonus mining enchants) run for any tool, not just
+        // pickaxes, so they are rolled before the pickaxe-only early return.
+        CosmicEnchantDispatcher::applyMineProc($player,$event,$enchants,$this->plugin);
+        // Item Mods on the tool: Bone Grinder carries Telepathy / Auto Sell /
+        // Auto Smelt (wiki: Item Mods); Rubber Chicken carries Auto Sell.
+        // They behave exactly like the matching enchants in the checks below.
+        foreach(CosmicEnchantItemCodec::readItemMods($tool) as $modId){
+            if($modId==="bone_grinder"){
+                $enchants["telepathy"]=$enchants["telepathy"]??4;
+                $enchants["auto_smelt"]=$enchants["auto_smelt"]??3;
+                $enchants["auto_sell"]=$enchants["auto_sell"]??1;
+            }
+            if($modId==="rubber_chicken"){
+                $enchants["auto_sell"]=$enchants["auto_sell"]??1;
+            }
+        }
         $isPickaxe=$tool instanceof Pickaxe;
         if(!$isPickaxe&&!isset($enchants['telepathy'])){return;}
         if($isPickaxe&&isset($enchants['auto_smelt'])){
@@ -57,5 +76,24 @@ final class CosmicMiningListener implements Listener{
         if($haste>0){$player->getEffects()->add(new EffectInstance(VanillaEffects::HASTE(),40,min(2,intdiv($haste,2)),false));}
         $level=(int)($enchants['experience']??0);
         if($isPickaxe&&$level>0){$event->setXpDropAmount(CosmicMiningRules::experienceDrop($event->getXpDropAmount(),$level));}
+        // Pilgrim mask: +25% XP/Drops (wiki: Masks).
+        $maskXp=\Network\Core\Gear\CosmicGearCombat::xpMultiplier(CosmicEnchantItemCodec::readMasks($player->getArmorInventory()->getHelmet()));
+        if($isPickaxe&&$maskXp!==1.0){$event->setXpDropAmount((int)ceil($event->getXpDropAmount()*$maskXp));}
+        // Tier XP/mcMMO buffs (wiki: Outpost, Player Ranks): the outpost XP
+        // multiplier of the player's faction (1.25/1.5/1.75 when it owns
+        // the tiered outpost) and the rank mcMMO multiplier (mining is a
+        // mcMMO gathering skill; its XP drops are this plugin's mcMMO-XP
+        // channel). Both multiply the final drop above.
+        if($event->getXpDropAmount()>0){
+            $uuid=$player->getUniqueId()->toString();
+            $faction=$this->plugin->getDatabase()->getFactionForPlayer($uuid);
+            $factionId=$faction===null?"":(string)$faction["faction_id"];
+            $event->setXpDropAmount(\Network\Core\Gear\CosmicBuffResolver::miningXp(
+                $event->getXpDropAmount(),
+                $this->plugin->getFactionOutposts()->xpMultiplierForFaction($factionId),
+                \Network\Core\Player\RankService::mcmmoMultiplier($this->plugin->getRanks()->getRank($uuid)),
+                1.0
+            ));
+        }
     }
 }

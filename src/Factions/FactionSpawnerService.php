@@ -5,11 +5,123 @@ namespace Network\Core\Factions;
 
 use Network\Core\Main;
 use pocketmine\block\VanillaBlocks;
+use pocketmine\item\Item;
 use pocketmine\player\Player;
 use pocketmine\scheduler\Task;
 use RuntimeException;
 
 final class FactionSpawnerService extends Task{
+    /**
+     * Wiki Spawner page: type => [value ($), points, hp, xp].
+     * xp is an int, or a "min-max" string where the wiki gives a range.
+     * @var array<string, array{value:int, points:int, hp:int, xp:int|string}>
+     */
+    public const MOB_TYPES = [
+        "bat" => ["value" => 3000000, "points" => 9, "hp" => 6, "xp" => 0],
+        "blaze" => ["value" => 390000, "points" => 6, "hp" => 20, "xp" => 13],
+        "cave_spider" => ["value" => 90000, "points" => 4, "hp" => 12, "xp" => 5],
+        "chicken" => ["value" => 65000, "points" => 3, "hp" => 4, "xp" => "1-3"],
+        "cow" => ["value" => 162000, "points" => 4, "hp" => 10, "xp" => "1-3"],
+        "creeper" => ["value" => 390000, "points" => 6, "hp" => 20, "xp" => 5],
+        "enderman" => ["value" => 390000, "points" => 6, "hp" => 40, "xp" => 5],
+        "ghast" => ["value" => 5000000, "points" => 12, "hp" => 10, "xp" => 5],
+        "iron_golem" => ["value" => 2000000, "points" => 7, "hp" => 100, "xp" => 0],
+        "magma_cube" => ["value" => 4000000, "points" => 11, "hp" => 20, "xp" => 20],
+        "mooshroom" => ["value" => 3000000, "points" => 9, "hp" => 55, "xp" => "1-3"],
+        "pig" => ["value" => 65000, "points" => 3, "hp" => 10, "xp" => "1-3"],
+        "sheep" => ["value" => 95000, "points" => 4, "hp" => 8, "xp" => "1-3"],
+        "skeleton" => ["value" => 115000, "points" => 4, "hp" => 20, "xp" => 5],
+        "slime" => ["value" => 1300000, "points" => 6, "hp" => 16, "xp" => 4],
+        "snowman" => ["value" => 3000000, "points" => 9, "hp" => 4, "xp" => 0],
+        "spider" => ["value" => 95000, "points" => 4, "hp" => 16, "xp" => 5],
+        "wolf" => ["value" => 95000, "points" => 4, "hp" => 8, "xp" => 0],
+        "zombie" => ["value" => 115000, "points" => 4, "hp" => 20, "xp" => 5],
+        "zombie_pigman" => ["value" => 390000, "points" => 6, "hp" => 20, "xp" => 5],
+    ];
+
+    public const DEFAULT_TYPE = "zombie";
+
+    /** Display name for a spawner type key, e.g. "zombie_pigman" => "Zombie Pigman". */
+    public static function displayName(string $type) : string{
+        return ucwords(str_replace("_", " ", strtolower(trim($type))));
+    }
+
+    /** A placeable monster spawner item for the given type (unknown types fall back to zombie). */
+    public static function makeSpawnerItem(string $type) : Item{
+        $type = strtolower(trim($type));
+        $data = self::MOB_TYPES[$type] ?? self::MOB_TYPES[self::DEFAULT_TYPE];
+        if(!isset(self::MOB_TYPES[$type])){
+            $type = self::DEFAULT_TYPE;
+        }
+        return VanillaBlocks::MONSTER_SPAWNER()->asItem()
+            ->setCustomName("§e" . self::displayName($type) . " Spawner")
+            ->setLore([
+                "§7Value: §a$" . number_format((int)$data["value"]),
+                "§7Points: §6" . (int)$data["points"],
+                "§7HP: §f" . (int)$data["hp"] . " §8| §7XP: §f" . (string)$data["xp"],
+                "§7Place it in claimed land, then §f/f spawner register",
+            ]);
+    }
+
+    /**
+     * Read the spawner type back from an item made by makeSpawnerItem().
+     * Returns null for any other item (including a plain monster spawner).
+     */
+    public static function parseSpawnerType(Item $item) : ?string{
+        if($item->isNull() || $item->getTypeId() !== VanillaBlocks::MONSTER_SPAWNER()->asItem()->getTypeId()){
+            return null;
+        }
+        $name = $item->getCustomName();
+        foreach(array_keys(self::MOB_TYPES) as $type){
+            if($name === "§e" . self::displayName($type) . " Spawner"){
+                return $type;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Type of the registered spawner at the given block coords, or null if no
+     * spawner is registered there. Legacy registry entries without a stored
+     * type report the default ("zombie").
+     */
+    public function getSpawnerTypeAt(int $x, int $y, int $z) : ?string{
+        foreach($this->state["spawners"] as $key => $entry){
+            $parts = explode(":", (string)$key);
+            if(count($parts) === 4 && (int)$parts[1] === $x && (int)$parts[2] === $y && (int)$parts[3] === $z){
+                return is_string($entry["type"] ?? null) && isset(self::MOB_TYPES[$entry["type"]])
+                    ? (string)$entry["type"]
+                    : self::DEFAULT_TYPE;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Registered spawners in one chunk.
+     * @return list<array{world:string, x:int, y:int, z:int, type:string, level:int, faction:string}>
+     */
+    public function getSpawnersInChunk(string $world, int $chunkX, int $chunkZ) : array{
+        $found = [];
+        foreach($this->state["spawners"] as $key => $entry){
+            $parts = explode(":", (string)$key);
+            if(count($parts) !== 4 || $parts[0] !== $world){
+                continue;
+            }
+            $x = (int)$parts[1];
+            $y = (int)$parts[2];
+            $z = (int)$parts[3];
+            if(($x >> 4) !== $chunkX || ($z >> 4) !== $chunkZ){
+                continue;
+            }
+            $type = is_string($entry["type"] ?? null) && isset(self::MOB_TYPES[$entry["type"]])
+                ? (string)$entry["type"]
+                : self::DEFAULT_TYPE;
+            $found[] = ["world" => $world, "x" => $x, "y" => $y, "z" => $z, "type" => $type, "level" => max(1, (int)($entry["level"] ?? 1)), "faction" => (string)($entry["faction"] ?? "")];
+        }
+        return $found;
+    }
+
     private array $state = ["version" => 1, "spawners" => []];
     private string $path;
     private int $ticks = 0;
@@ -23,7 +135,9 @@ final class FactionSpawnerService extends Task{
         if(!is_file($this->path)){ $this->save(); return; }
         $data = json_decode((string)file_get_contents($this->path), true);
         if(!is_array($data) || ($data["version"] ?? null) !== 1 || !is_array($data["spawners"] ?? null)){
-            throw new RuntimeException("Faction spawner save is invalid.");
+            @copy($this->path, $this->path . ".corrupt-" . time() . ".bak");
+            $this->plugin->getLogger()->warning("Faction spawner save was invalid; starting from a clean state. A backup was retained.");
+            $this->save(); return;
         }
         $this->state = array_replace($this->state, $data);
     }
@@ -41,7 +155,12 @@ final class FactionSpawnerService extends Task{
         return [$player->getWorld()->getFolderName() . ":" . $x . ":" . $y . ":" . $z, $x, $y, $z];
     }
 
-    public function register(Player $player) : void{
+    /**
+     * Register the spawner beneath the player. $type, when given and known,
+     * wins; otherwise the type is read from the spawner item in hand
+     * (makeSpawnerItem), else the default "zombie".
+     */
+    public function register(Player $player, ?string $type = null) : void{
         $faction = $this->plugin->getDatabase()->getFactionForPlayer($player->getUniqueId()->toString());
         if($faction === null || !in_array($faction["role"], ["leader", "officer"], true)){
             $player->sendMessage("§cOnly faction leaders and officers can register spawners.");
@@ -61,9 +180,13 @@ final class FactionSpawnerService extends Task{
             $player->sendMessage("§eThat spawner is already registered.");
             return;
         }
-        $this->state["spawners"][$key] = ["faction" => (string)$faction["faction_id"], "level" => 1, "paid_at" => time()];
+        $resolved = $type !== null && isset(self::MOB_TYPES[strtolower(trim($type))])
+            ? strtolower(trim($type))
+            : (self::parseSpawnerType($player->getInventory()->getItemInHand()) ?? self::DEFAULT_TYPE);
+        $this->state["spawners"][$key] = ["faction" => (string)$faction["faction_id"], "level" => 1, "paid_at" => time(), "type" => $resolved];
         $this->save();
-        $player->sendMessage("§aFaction spawner registered at level I. It generates $25 into your faction bank each minute.");
+        $data = self::MOB_TYPES[$resolved];
+        $player->sendMessage("§aFaction spawner registered at level I: §f" . self::displayName($resolved) . " §7(value §a$" . number_format((int)$data["value"]) . "§7, §6" . (int)$data["points"] . " pts§7). It generates $25 into your faction bank each minute.");
     }
 
     public function upgrade(Player $player) : void{
@@ -93,7 +216,7 @@ final class FactionSpawnerService extends Task{
             $this->state["spawners"][$key]["level"] = $level;
             $this->plugin->getEconomy()->creditFactionBank((string)$faction["faction_id"], $cost, "Refund: failed spawner upgrade save");
             $this->plugin->getLogger()->error("Faction spawner upgrade save failed: " . $exception->getMessage());
-            $player->sendMessage("Â§cSpawner upgrade could not be saved; your faction bank was refunded.");
+            $player->sendMessage("§cSpawner upgrade could not be saved; your faction bank was refunded.");
             return;
         }
         $player->sendMessage("§aSpawner upgraded to level " . $next . ". Income is now $" . number_format(25 * $next) . " per minute.");
@@ -104,13 +227,22 @@ final class FactionSpawnerService extends Task{
         if($faction === null){ $player->sendMessage("§cYou are not in a faction."); return; }
         $count = 0;
         $income = 0;
+        $totalValue = 0;
+        $byType = [];
         foreach($this->state["spawners"] as $entry){
             if(($entry["faction"] ?? "") === $faction["faction_id"]){
                 ++$count;
                 $income += (int)round(25 * max(1, (int)($entry["level"] ?? 1)) * (100 + $this->plugin->getFactionProgression()->incomePercent($faction["faction_id"])) / 100);
+                $type = is_string($entry["type"] ?? null) && isset(self::MOB_TYPES[$entry["type"]]) ? (string)$entry["type"] : self::DEFAULT_TYPE;
+                $byType[$type] = ($byType[$type] ?? 0) + 1;
+                $totalValue += (int)self::MOB_TYPES[$type]["value"];
             }
         }
-        $player->sendMessage("§6FACTION SPAWNERS §8» §f" . $count . " registered §8| §a$" . number_format($income) . "/minute");
+        $player->sendMessage("§6FACTION SPAWNERS §8» §f" . $count . " registered §8| §a$" . number_format($income) . "/minute §8| §7total value §a$" . number_format($totalValue));
+        foreach($byType as $type => $typeCount){
+            $data = self::MOB_TYPES[$type];
+            $player->sendMessage("§7- §f" . self::displayName($type) . " §7x" . $typeCount . " §8— §a$" . number_format((int)$data["value"]) . " §7each, §6" . (int)$data["points"] . " pts §7each");
+        }
         $player->sendMessage("§7Stand on a registered spawner: §f/f spawner upgrade");
     }
 

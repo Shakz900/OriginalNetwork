@@ -3,6 +3,7 @@ declare(strict_types=1);
 namespace Network\Core\Factions;
 
 use Network\Core\Main;
+use pocketmine\scheduler\ClosureTask;
 use RuntimeException;
 
 final class AdminControlService{
@@ -68,5 +69,31 @@ final class AdminControlService{
         }
         $history->setSeasonState($state);
         $this->plugin->getLogger()->info("Season state set to ".$state." by ".$actor);
+    }
+
+    /**
+     * Single EOTW entry point for both /network eotw start and the Control Panel.
+     * Sets EOTW_WARNING immediately, then after 60 seconds (1200 ticks) activates
+     * EOTW_ACTIVE via history and calls beginEotw() so claims lock and F Top freezes.
+     * Does NOT use setSeasonState("EOTW_ACTIVE") for activation: that path sets
+     * WARNING and then immediately ACTIVE, skipping the warning period and
+     * beginEotw(). Returns false if EOTW is already active or in its warning
+     * period; $onActivated runs after successful activation, if given.
+     */
+    public function startEotw(string $actor="console", ?callable $onActivated=null) : bool{
+        $history=$this->plugin->getHistory();
+        $state=(string)($history->getSeason()["state"]??"");
+        if($state==="EOTW_ACTIVE" || $state==="EOTW_WARNING"){return false;}
+        $this->setSeasonState("EOTW_WARNING",$actor);
+        $this->plugin->getServer()->broadcastMessage("EOTW WARNING: final faction war begins in 60 seconds.");
+        $this->plugin->getScheduler()->scheduleDelayedTask(new ClosureTask(function() use ($actor,$onActivated): void{
+            if($this->plugin->getHistory()->getSeason()["state"]!=="EOTW_WARNING"){return;}
+            $this->plugin->getHistory()->setSeasonState("EOTW_ACTIVE");
+            $this->plugin->getFactionTerritory()->beginEotw();
+            $this->plugin->getServer()->broadcastMessage("END OF THE WORLD: final faction war has begun.");
+            $this->plugin->getLogger()->info("EOTW activated by ".$actor."; claims are locked and F Top is frozen.");
+            if($onActivated!==null){$onActivated();}
+        }),1200);
+        return true;
     }
 }

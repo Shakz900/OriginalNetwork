@@ -36,7 +36,7 @@ final class CosmicSetCommand extends Command{
             return true;
         }
         if($sub==="give"||$sub==="kit"){
-            if(!$sender->hasPermission("originalnetwork.admin")){$sender->sendMessage("§cOnly admins can issue set pieces or test kits.");return true;}
+            if(!$sender->hasPermission("originalnetwork.admin")){$sender->sendMessage("Â§cOnly admins can issue set pieces or test kits.");return true;}
             if(!$sender instanceof Player){$sender->sendMessage("Run this command in-game.");return true;}
             $name=(string)($args[1]??"");
             if($sub==="kit"){

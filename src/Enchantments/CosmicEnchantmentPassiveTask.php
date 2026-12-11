@@ -16,7 +16,24 @@ final class CosmicEnchantmentPassiveTask extends Task{
             foreach($player->getArmorInventory()->getContents() as $piece){
                 foreach(CosmicEnchantItemCodec::readItem($piece) as $id=>$level){$enchants[$id]=max((int)($enchants[$id]??0),(int)$level);}
             }
-            if($enchants===[]){continue;}
+            // Item Mod / Mask passive sync: +max hearts, Scarecrow infinite
+            // food, Reindeer/Terminator SPEED IV, Reindeer flight.
+            $gearMods=[];
+            foreach($player->getArmorInventory()->getContents() as $piece){
+                foreach(CosmicEnchantItemCodec::readItemMods($piece) as $modId){$gearMods[]=$modId;}
+            }
+            $gearMasks=CosmicEnchantItemCodec::readMasks($player->getArmorInventory()->getHelmet());
+            $gearFlags=\Network\Core\Gear\CosmicGearCombat::flags([],$gearMods,$gearMasks);
+            $maxHealth=20.0+2.0*\Network\Core\Gear\CosmicGearCombat::maxHeartsBonus($gearMods,$gearMasks);
+            if(abs($player->getMaxHealth()-$maxHealth)>0.01){$player->setMaxHealth($maxHealth);}
+            if(in_array("infinite_food",$gearFlags,true)){$player->getHungerManager()->setFood(20.0);}
+            if(in_array("speed_4",$gearFlags,true)){$player->getEffects()->add(new EffectInstance(VanillaEffects::SPEED(),45,3,false));}
+            // Flight is only ever granted, never revoked here, so removing a
+            // Reindeer mask does not strand other flight sources.
+            // Wiki (Stronghold): Infernal owners fly everywhere regardless
+            // of rank — same grant, no second flight system.
+            if(in_array("flight",$gearFlags,true)||$this->plugin->getFactionStrongholds()->hasPerkForPlayer($player,"infernal_fly")){$player->setAllowFlight(true);}
+            if($enchants===[]&&$gearMods===[]&&$gearMasks===[]){continue;}
             $ratio=$player->getHealth()/max(1.0,$player->getMaxHealth());
             if((int)($enchants['clarity']??0)>0){$player->getEffects()->remove(VanillaEffects::BLINDNESS());}
             if((int)($enchants['ender_walker']??0)>0){
@@ -34,9 +51,19 @@ final class CosmicEnchantmentPassiveTask extends Task{
                     'strength'=>VanillaEffects::STRENGTH(),
                     'slowness'=>VanillaEffects::SLOWNESS(),
                     'resistance'=>VanillaEffects::RESISTANCE(),
+                    'haste'=>VanillaEffects::HASTE(),
+                    'absorption'=>VanillaEffects::ABSORPTION(),
+                    'invisibility'=>VanillaEffects::INVISIBILITY(),
                     default=>null
                 };
                 if($effect!==null){$player->getEffects()->add(new EffectInstance($effect,45,(int)$rule['amplifier'],false));}
+            }
+            // Silence disables the wearer's aura procs (Commander /
+            // Protection / Nutrition) while it lasts. Always-on passive
+            // effects above are not gated: they are re-applied every second
+            // and are not combat procs.
+            if(!CosmicEnchantDispatcher::isSilenced(CosmicEnchantDispatcher::entityKey($player))){
+                CosmicEnchantDispatcher::applyPassiveTick($this->plugin,$player,$enchants);
             }
             $rocket=(int)($enchants['rocket_escape']??0);
             if($rocket>0&&$ratio<=0.25){

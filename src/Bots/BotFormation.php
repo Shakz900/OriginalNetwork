@@ -27,4 +27,31 @@ final class BotFormation{
             $backZ * $behind + $rightZ * $lateral
         ];
     }
+
+    /**
+     * Flanking point beside a target: the target's position pushed sideways
+     * (perpendicular to the bot's approach direction) so an attacker that
+     * joins an already-engaged target comes in from the side instead of
+     * queuing up behind the first attacker.
+     *
+     * @return array{0: float, 1: float} world X/Z of the flank point
+     */
+    public static function flankPoint(float $targetX, float $targetZ, float $towardX, float $towardZ, float $side, float $offset = 3.5) : array{
+        $length = max(0.001, sqrt($towardX * $towardX + $towardZ * $towardZ));
+        $nx = $towardX / $length;
+        $nz = $towardZ / $length;
+        $s = $side < 0.0 ? -1.0 : 1.0;
+        return [$targetX + (-$nz * $s * $offset), $targetZ + ($nx * $s * $offset)];
+    }
+
+    /**
+     * Regroup point: the midpoint between a retreating bot and its nearest
+     * living teammate, so a low bot falls back toward help instead of into
+     * open ground alone.
+     *
+     * @return array{0: float, 1: float} world X/Z of the regroup point
+     */
+    public static function regroupPoint(float $botX, float $botZ, float $allyX, float $allyZ) : array{
+        return [($botX + $allyX) / 2.0, ($botZ + $allyZ) / 2.0];
+    }
 }

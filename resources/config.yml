@@ -15,6 +15,7 @@ worlds:
   practice: "practice"
   factions: "cosmic_warzone"
   bot-arena: "bot_arena"
+  end: "cosmic_end"
 
 practice:
   default-rating: 1000
@@ -86,10 +87,18 @@ factions:
   instanced-battles: true
   initial-team-size: 5
   maximum-members: 30
+  # F Top payouts: "daily+weekly" (default), "daily" or "weekly".
+  # Weekly amounts are a PLUGIN DEFAULT (7x daily): the wiki says weekly and
+  # end-of-map amounts are announced in the CosmicPE Discord, not on the wiki.
+  ftop:
+    mode: "daily+weekly"
+    weekly_rewards: [70000, 35000, 17500]
+  # Active tiered-outpost map: "trainee" (default), "hero" or "vanilla".
+  outpost_tier: "trainee"
 
 enchantments:
   enabled: true
-  maximum-active-per-item: 4
+  maximum-active-per-item: 9
   trigger-chance-cap: 0.35
   default-cooldown-seconds: 8
   catalog:
@@ -346,6 +355,17 @@ enchantments:
       cooldown-seconds: 12
       magnitude: 0.10
       description: "Reduces incoming damage by a small amount."
+
+escrow:
+  # Fee taken from money released to the recipient (0.02 = 2%). Set 0 to disable.
+  fee-rate: 0.02
+  # Hours before an unfinished deal expires and deposits are refunded.
+  expiry-hours: 24
+  # Deals at or above this total money (either side), or any faction deal,
+  # are high-value and need 2 confirmations per side instead of 1.
+  high-value-threshold: 1000000
+  # Maximum open (pending/active/ready/disputed) deals per player.
+  max-open-deals: 5
 
 storage:
   database: "network.sqlite"

@@ -31,7 +31,7 @@ final class MatchManager{
             [$playerA],
             [$playerB]
         );
-        $match->start();
+        $match->beginCountdown();
 
         $this->matches[$matchId] = $match;
         $this->playerMatches[$playerA] = $matchId;
@@ -46,6 +46,14 @@ final class MatchManager{
             throw new LogicException("Winner is not a participant in this match");
         }
         $match->complete($winnerTeam);
+        $this->releaseParticipants($match);
+        return $match;
+    }
+
+    /** Ends a match as a draw; both players' Elo moves toward each other. */
+    public function draw(string $matchId) : PracticeMatch{
+        $match = $this->get($matchId);
+        $match->draw();
         $this->releaseParticipants($match);
         return $match;
     }
@@ -67,6 +75,11 @@ final class MatchManager{
     public function getForPlayer(string $uuid) : ?PracticeMatch{
         $matchId = $this->playerMatches[$uuid] ?? null;
         return $matchId === null ? null : ($this->matches[$matchId] ?? null);
+    }
+
+    /** @return array<string, PracticeMatch> match id => match (for /duel spectate). */
+    public function all() : array{
+        return $this->matches;
     }
 
     public function isInMatch(string $uuid) : bool{

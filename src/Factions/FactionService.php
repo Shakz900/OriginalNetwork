@@ -10,6 +10,9 @@ use Throwable;
 
 final class FactionService{
 
+    /** Single default member cap: config has no factions.maximum-members key, so both join paths must agree. Wiki gives no max-member number. */
+    private const DEFAULT_MAX_MEMBERS = 15;
+
     private array $pendingInvites = [];
 
     public function __construct(private Main $plugin){}
@@ -40,6 +43,7 @@ final class FactionService{
         }
 
         $player->sendMessage("§aFaction §f" . $name . " §acreated. You are its leader.");
+        $this->plugin->getOnboarding()->recordFactionJoined($uuid);
         return true;
     }
 
@@ -56,7 +60,7 @@ final class FactionService{
             return false;
         }
 
-        $maximumMembers = max(2, (int) $this->plugin->getConfig()->getNested("factions.maximum-members", 15)) + $this->plugin->getFactionProgression()->memberLimitBonus((string)$faction["faction_id"]);
+        $maximumMembers = max(2, (int) $this->plugin->getConfig()->getNested("factions.maximum-members", self::DEFAULT_MAX_MEMBERS)) + $this->plugin->getFactionProgression()->memberLimitBonus((string)$faction["faction_id"]);
         if(count($this->plugin->getDatabase()->getFactionMembers($faction["faction_id"])) >= $maximumMembers){
             $player->sendMessage("§cThat faction is full.");
             return false;
@@ -71,6 +75,7 @@ final class FactionService{
         }
 
         $player->sendMessage("§aYou joined faction §f" . $faction["name"] . "§a.");
+        $this->plugin->getOnboarding()->recordFactionJoined($uuid);
         return true;
     }
 
@@ -89,7 +94,7 @@ final class FactionService{
             $inviter->sendMessage("§cThat player already belongs to a faction.");
             return false;
         }
-        $maximumMembers = max(2, (int)$this->plugin->getConfig()->getNested("factions.maximum-members", 30)) + $this->plugin->getFactionProgression()->memberLimitBonus((string)$faction["faction_id"]);
+        $maximumMembers = max(2, (int)$this->plugin->getConfig()->getNested("factions.maximum-members", self::DEFAULT_MAX_MEMBERS)) + $this->plugin->getFactionProgression()->memberLimitBonus((string)$faction["faction_id"]);
         if(count($this->plugin->getDatabase()->getFactionMembers($faction["faction_id"])) >= $maximumMembers){
             $inviter->sendMessage("§cYour faction is full.");
             return false;
@@ -166,30 +171,30 @@ final class FactionService{
     public function promote(Player $actor, string $targetName, bool $promote) : bool{
         $faction = $this->plugin->getDatabase()->getFactionForPlayer($actor->getUniqueId()->toString());
         if($faction === null || $faction["role"] !== "leader"){
-            $actor->sendMessage("Â§cOnly the faction leader can change officer ranks.");
+            $actor->sendMessage("§cOnly the faction leader can change officer ranks.");
             return false;
         }
         $target = $this->plugin->getServer()->getPlayerExact($targetName);
         if(!$target instanceof Player){
-            $actor->sendMessage("Â§cThat member must be online.");
+            $actor->sendMessage("§cThat member must be online.");
             return false;
         }
         $targetFaction = $this->plugin->getDatabase()->getFactionForPlayer($target->getUniqueId()->toString());
         if($targetFaction === null || $targetFaction["faction_id"] !== $faction["faction_id"] || $targetFaction["role"] === "leader"){
-            $actor->sendMessage("Â§cChoose a non-leader member of your faction.");
+            $actor->sendMessage("§cChoose a non-leader member of your faction.");
             return false;
         }
         $newRole = $promote ? "officer" : "member";
         if($targetFaction["role"] === $newRole){
-            $actor->sendMessage("Â§eThat player already has the " . $newRole . " role.");
+            $actor->sendMessage("§eThat player already has the " . $newRole . " role.");
             return false;
         }
         if(!$this->plugin->getDatabase()->setFactionMemberRole($faction["faction_id"], $target->getUniqueId()->toString(), $newRole)){
-            $actor->sendMessage("Â§cThe role could not be changed.");
+            $actor->sendMessage("§cThe role could not be changed.");
             return false;
         }
-        $actor->sendMessage("Â§a" . $target->getName() . " is now a " . $newRole . ".");
-        $target->sendMessage("Â§aYour faction role is now " . $newRole . ".");
+        $actor->sendMessage("§a" . $target->getName() . " is now a " . $newRole . ".");
+        $target->sendMessage("§aYour faction role is now " . $newRole . ".");
         $this->plugin->getHistory()->record("faction_role", $actor->getName(), $target->getName(), $faction["name"], "Faction role changed to " . $newRole, 2);
         return true;
     }
@@ -197,25 +202,25 @@ final class FactionService{
     public function transferLeadership(Player $actor, string $targetName) : bool{
         $faction = $this->plugin->getDatabase()->getFactionForPlayer($actor->getUniqueId()->toString());
         if($faction === null || $faction["role"] !== "leader"){
-            $actor->sendMessage("Â§cOnly the current faction leader can transfer leadership.");
+            $actor->sendMessage("§cOnly the current faction leader can transfer leadership.");
             return false;
         }
         $target = $this->plugin->getServer()->getPlayerExact($targetName);
         if(!$target instanceof Player){
-            $actor->sendMessage("Â§cThe new leader must be online.");
+            $actor->sendMessage("§cThe new leader must be online.");
             return false;
         }
         $targetFaction = $this->plugin->getDatabase()->getFactionForPlayer($target->getUniqueId()->toString());
         if($targetFaction === null || $targetFaction["faction_id"] !== $faction["faction_id"]){
-            $actor->sendMessage("Â§cThe new leader must already belong to your faction.");
+            $actor->sendMessage("§cThe new leader must already belong to your faction.");
             return false;
         }
         if(!$this->plugin->getDatabase()->transferFactionLeadership($faction["faction_id"], $actor->getUniqueId()->toString(), $target->getUniqueId()->toString())){
-            $actor->sendMessage("Â§cLeadership transfer failed; no changes were made.");
+            $actor->sendMessage("§cLeadership transfer failed; no changes were made.");
             return false;
         }
-        $actor->sendMessage("Â§eLeadership transferred to " . $target->getName() . ".");
-        $target->sendMessage("Â§aYou are now the leader of " . $faction["name"] . ".");
+        $actor->sendMessage("§eLeadership transferred to " . $target->getName() . ".");
+        $target->sendMessage("§aYou are now the leader of " . $faction["name"] . ".");
         $this->plugin->getHistory()->record("faction_leadership", $actor->getName(), $target->getName(), $faction["name"], "Faction leadership transferred", 4);
         return true;
     }
@@ -241,5 +246,7 @@ final class FactionService{
         foreach($members as $member){
             $player->sendMessage("§8- §f" . $member["last_name"] . " §7(" . $member["role"] . ")");
         }
+        // Wiki (Factions Overview): run /f info to view power of your faction.
+        $this->plugin->getFactionTerritory()->showPower($player);
     }
 }

@@ -26,6 +26,44 @@ final class BotMovementPlanner{
         $approachSpeed = 0.38 + ($skill * 0.13);
         $strafeSpeed = 0.16 + ($skill * 0.13);
 
+        // Consumable / kiting actions have their own movement first: a bot
+        // throwing a pearl stands still to aim, a gapple eater backs off,
+        // a speed potion is for closing fast, and an archer kites at bow
+        // range instead of walking into sword range.
+        if($action === BotAction::PEARL){
+            return ["x" => 0.0, "z" => 0.0];
+        }
+        if($action === BotAction::GAPPLE){
+            $forward = -($approachSpeed * 0.6);
+            $lateral = $side * ($strafeSpeed * 0.5);
+            return [
+                "x" => ($towardX * $forward) - ($towardZ * $lateral),
+                "z" => ($towardZ * $forward) + ($towardX * $lateral)
+            ];
+        }
+        if($action === BotAction::SPEED){
+            $forward = $approachSpeed * 1.25;
+            $lateral = $side * ($strafeSpeed * 0.5);
+            return [
+                "x" => ($towardX * $forward) - ($towardZ * $lateral),
+                "z" => ($towardZ * $forward) + ($towardX * $lateral)
+            ];
+        }
+        if($action === BotAction::BOW){
+            if($distance < 7.0){
+                $forward = -($approachSpeed * 0.9);
+            }elseif($distance > 13.0){
+                $forward = $approachSpeed;
+            }else{
+                $forward = max(-0.16, min(0.22, ($distance - 10.0) * 0.18));
+            }
+            $lateral = $side * $strafeSpeed;
+            return [
+                "x" => ($towardX * $forward) - ($towardZ * $lateral),
+                "z" => ($towardZ * $forward) + ($towardX * $lateral)
+            ];
+        }
+
         if($action === BotAction::RETREAT || $action === BotAction::HEAL){
             $forward = -($approachSpeed + 0.01);
             $lateral = $side * ($strafeSpeed * 0.55);

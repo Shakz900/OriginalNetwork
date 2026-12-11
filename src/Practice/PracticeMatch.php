@@ -51,6 +51,13 @@ final class PracticeMatch{
     public function getEndedAt() : ?int{ return $this->endedAt; }
     public function getParticipants() : array{ return $this->participants; }
 
+    public function beginCountdown() : void{
+        if($this->status !== MatchStatus::WAITING){
+            throw new LogicException("Only waiting matches can enter the starting countdown");
+        }
+        $this->status = MatchStatus::STARTING;
+    }
+
     public function start() : void{
         if($this->status !== MatchStatus::WAITING && $this->status !== MatchStatus::STARTING){
             throw new LogicException("Only waiting matches can start");
@@ -66,6 +73,16 @@ final class PracticeMatch{
             throw new InvalidArgumentException("Winner team must be A or B");
         }
         $this->winnerTeam = $winnerTeam;
+        $this->endedAt = $endedAt ?? time();
+        $this->status = MatchStatus::COMPLETED;
+    }
+
+    /** A draw (e.g. both players disconnect): match ends with no winner. */
+    public function draw(?int $endedAt = null) : void{
+        if($this->status !== MatchStatus::ACTIVE && $this->status !== MatchStatus::STARTING){
+            throw new LogicException("Only active or starting matches can end in a draw");
+        }
+        $this->winnerTeam = null;
         $this->endedAt = $endedAt ?? time();
         $this->status = MatchStatus::COMPLETED;
     }

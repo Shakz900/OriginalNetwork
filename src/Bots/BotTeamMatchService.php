@@ -17,8 +17,8 @@ use pocketmine\event\entity\EntityDeathEvent;
 use pocketmine\event\player\PlayerDeathEvent;
 use pocketmine\event\player\PlayerQuitEvent;
 use pocketmine\event\player\PlayerRespawnEvent;
+use pocketmine\entity\projectile\Arrow;
 use pocketmine\entity\projectile\SplashPotion;
-use pocketmine\entity\projectile\EnderPearl;
 use pocketmine\entity\object\ItemEntity;
 use pocketmine\item\PotionType;
 use pocketmine\item\VanillaItems;
@@ -33,7 +33,7 @@ use Throwable;
 
 final class BotTeamMatchService{
 
-    /** @var array<int, array{entity: Human, team: string, role: BotRole, profile: BotProfile, nextAttack: int, nextHeal: int, brain: BotCombatBrain, tendencies: PlayerTendencyTracker}> */
+    /** @var array<int, array{entity: Human, team: string, role: BotRole, profile: BotProfile, nextAttack: int, nextHeal: int, brain: BotCombatBrain, tendencies: PlayerTendencyTracker, personality: BotPersonality, memory: BotMemory, nextPearl: int, nextSpeed: int, nextGapple: int, nextBow: int, comboHits: int, lastComboTick: int, strafeSide: float, lastStrafeFlip: int, opponentHealingUntil: int, retreatCalled: bool}> */
     private array $bots = [];
     /** @var array{player: Player, snapshot: PlayerStateSnapshot, world: World, difficulty: BotDifficulty}|null */
     private ?array $match = null;
@@ -113,10 +113,10 @@ final class BotTeamMatchService{
         }
         $battlefield=$this->plugin->getFactionCampaign()->getTemporaryBattlefield($enemyFaction,$location);
         if($battlefield===null){
-            $player->sendMessage("§cFaction map is not ready, or that enemy faction/location is invalid. Use /f testwar <AI faction> [warzone|base] [tank|attack|bow|runner].");return;
+            $player->sendMessage("§cFaction map is not ready, or that enemy faction/location is invalid. Use /f testwar <AI faction> [warzone|base] [tank|attack|bow|runner|yeti|dragon|yijki|supreme|koth].");return;
         }
         $archetype=strtolower($archetype);
-        if(!in_array($archetype,["tank","attack","bow","runner","yeti","dragon","yijki","supreme","koth"],true)){$player->sendMessage("§cChoose tank, attack, bow or runner.");return;}
+        if(!in_array($archetype,["tank","attack","bow","runner","yeti","dragon","yijki","supreme","koth"],true)){$player->sendMessage("§cChoose an archetype: tank, attack, bow, runner, yeti, dragon, yijki, supreme or koth.");return;}
         $world=$battlefield["world"];
         $cx=(float)$battlefield["x"];$cy=(float)$battlefield["y"];$cz=(float)$battlefield["z"];
         $chunkX=((int)floor($cx))>>4;$chunkZ=((int)floor($cz))>>4;
@@ -139,7 +139,7 @@ final class BotTeamMatchService{
             $inv->addItem(VanillaItems::GOLDEN_APPLE()->setCount(16));
             for($i=0;$i<4;++$i){$inv->addItem(VanillaItems::SPLASH_POTION()->setType(PotionType::STRONG_HEALING()));}
             $inv->addItem(\Network\Core\Enchantments\CosmicEnchantItemCodec::makeSoulGem(500));
-            $this->match=["player"=>$player,"snapshot"=>$snapshot,"world"=>$world,"difficulty"=>$profile->difficulty,"nextPlayerHeal"=>0,"temporaryFactionWar"=>true,"allyName"=>$this->plugin->getDatabase()->getFactionForPlayer($uuid)["name"]??"Test Alliance","enemyName"=>$enemyFaction,"battlefield"=>$battlefield["label"],"center"=>new Vector3($cx,$cy,$cz)];
+            $this->match=["player"=>$player,"snapshot"=>$snapshot,"world"=>$world,"difficulty"=>$profile->difficulty,"nextPlayerHeal"=>0,"focusCalledFor"=>null,"temporaryFactionWar"=>true,"allyName"=>$this->plugin->getDatabase()->getFactionForPlayer($uuid)["name"]??"Test Alliance","enemyName"=>$enemyFaction,"battlefield"=>$battlefield["label"],"center"=>new Vector3($cx,$cy,$cz)];
             $roles=[BotRole::TANK,BotRole::ATTACKER,BotRole::DEFENDER,BotRole::SUPPORT,BotRole::ATTACKER,BotRole::TANK,BotRole::DEFENDER,BotRole::SUPPORT,BotRole::ATTACKER];
             foreach($roles as $i=>$role){
                 $z=$cz+(($i-4)*2.0);
@@ -198,7 +198,7 @@ final class BotTeamMatchService{
                 $z = $center->z + (($index - 1.5) * 2.0);
                 $created[] = $this->spawnBot($world, $center->x + 4.0, $center->y, $z, "§aALLY", "blue", $role, $profile);
             }
-            $enemyRoles = [BotRole::ATTACKER, BotRole::ATTACKER, BotRole::DEFENDER, BotRole::SUPPORT, BotRole::TANK];
+            $enemyRoles = [BotRole::ATTACKER, BotRole::ARCHER, BotRole::DEFENDER, BotRole::SUPPORT, BotRole::TANK];
             foreach($enemyRoles as $index => $role){
                 $z = $center->z + (($index - 2.0) * 2.0);
                 $created[] = $this->spawnBot($world, $center->x - 4.0, $center->y, $z, "§cENEMY", "red", $role, $profile);
@@ -209,7 +209,8 @@ final class BotTeamMatchService{
                 "snapshot" => $snapshot,
                 "world" => $world,
                 "difficulty" => $profile->difficulty,
-                "nextPlayerHeal" => 0
+                "nextPlayerHeal" => 0,
+                "focusCalledFor" => null
             ];
             $this->ensureTask();
             $player->sendMessage("§b5v5 TEAM BATTLE §7| §fYou + §a4 allies §fvs §c5 enemy bots§f.");
@@ -236,20 +237,12 @@ final class BotTeamMatchService{
         $bot->setNameTag($teamLabel . " §7" . strtoupper($role->value));
         $bot->setNameTagVisible(true);
         $bot->setNameTagAlwaysVisible(true);
-        $bot->getInventory()->setItem(0, \pocketmine\item\VanillaItems::DIAMOND_SWORD());
-        $bot->getInventory()->setItem(1, \pocketmine\item\VanillaItems::ENDER_PEARL()->setCount(16));
-        for($slot = 2; $slot <= 6; ++$slot){
-            $bot->getInventory()->setItem($slot, \pocketmine\item\VanillaItems::SPLASH_POTION()->setType(\pocketmine\item\PotionType::STRONG_HEALING()));
+        BotMatchService::applyDifficultyKit($bot, $profile);
+        if($role === BotRole::ARCHER){
+            // Archers fight at bow range: bow in hand, arrows stocked.
+            $bot->getInventory()->setItem(0, \pocketmine\item\VanillaItems::BOW());
+            $bot->getInventory()->setItem(9, \pocketmine\item\VanillaItems::ARROW()->setCount(64));
         }
-        $bot->getInventory()->setItem(6, \pocketmine\item\VanillaItems::SPLASH_POTION()->setType(\pocketmine\item\PotionType::SWIFTNESS()));
-        $bot->getInventory()->setItem(7, \pocketmine\item\VanillaItems::SPLASH_POTION()->setType(\pocketmine\item\PotionType::SWIFTNESS()));
-        $bot->getInventory()->setItem(8, \pocketmine\item\VanillaItems::GOLDEN_APPLE()->setCount(4));
-        $bot->getArmorInventory()->setContents([
-            0 => \pocketmine\item\VanillaItems::DIAMOND_HELMET(),
-            1 => \pocketmine\item\VanillaItems::DIAMOND_CHESTPLATE(),
-            2 => \pocketmine\item\VanillaItems::DIAMOND_LEGGINGS(),
-            3 => \pocketmine\item\VanillaItems::DIAMOND_BOOTS()
-        ]);
         $bot->spawnToAll();
         $this->bots[$bot->getId()] = [
             "entity" => $bot,
@@ -264,7 +257,21 @@ final class BotTeamMatchService{
             "pathWaypoint" => null,
             "strafeSide" => ($bot->getId() % 2 === 0 ? 1.0 : -1.0),
             "brain" => new BotCombatBrain(),
-            "tendencies" => new PlayerTendencyTracker()
+            "tendencies" => new PlayerTendencyTracker(),
+            "personality" => BotPersonality::forBot($profile->difficulty, $bot->getId()),
+            "memory" => new BotMemory(),
+            "nextSpeed" => 0,
+            "nextGapple" => 0,
+            "nextBow" => 0,
+            "comboHits" => 0,
+            "lastComboTick" => -1000,
+            "lastStrafeFlip" => 0,
+            "opponentHealingUntil" => 0,
+            "lastTargetDistance" => null,
+            "retreatCalled" => false,
+            "reach" => $profile->rollReach(),
+            "cps" => $profile->rollCps(),
+            "lastAction" => null
         ];
         return $bot;
     }
@@ -339,16 +346,7 @@ final class BotTeamMatchService{
         if($target instanceof Living && $this->ticks >= (int)($meta["nextPearl"]??0)){
             $distanceToTarget=sqrt($bot->getPosition()->distanceSquared($target->getPosition()));
             $shouldPearl=($distanceToTarget>=11.0 && $distanceToTarget<=26.0) || ($healthRatio<=0.30 && $distanceToTarget>=5.0);
-            $pearl=$bot->getInventory()->getItem(2);
-            if($shouldPearl && !$pearl->isNull() && $pearl->getTypeId()===VanillaItems::ENDER_PEARL()->getTypeId() && $pearl->getCount()>0){
-                if($pearl->getCount()===1){$bot->getInventory()->setItem(2,VanillaItems::AIR());}
-                else{$pearl->setCount($pearl->getCount()-1);$bot->getInventory()->setItem(2,$pearl);}
-                $from=$bot->getEyePos();$to=$target->getEyePos();
-                $dx=$to->x-$from->x;$dy=$to->y-$from->y;$dz=$to->z-$from->z;
-                $len=max(0.001,sqrt($dx*$dx+$dy*$dy+$dz*$dz));
-                $projectile=new EnderPearl(new Location($from->x,$from->y,$from->z,$bot->getWorld(),$bot->getLocation()->yaw,$bot->getLocation()->pitch),$bot);
-                $projectile->setMotion(new Vector3(($dx/$len)*1.35,($dy/$len)*1.35+0.16,($dz/$len)*1.35));
-                $projectile->spawnToAll();
+            if($shouldPearl && BotMatchService::throwPearl($bot, $target->getEyePos())){
                 $meta["nextPearl"]=$this->ticks+100;
             }
         }
@@ -359,6 +357,7 @@ final class BotTeamMatchService{
         $targetId = $target->getId();
         if(($meta["lastTargetId"] ?? null) === $targetId && $target->getHealth() > (float) ($meta["lastTargetHealth"] ?? $target->getHealth()) + 0.25){
             $meta["tendencies"]->recordHeal();
+            $meta["opponentHealingUntil"] = $this->ticks + 60;
         }
         $meta["lastTargetId"] = $targetId;
         $meta["lastTargetHealth"] = $target->getHealth();
@@ -367,8 +366,19 @@ final class BotTeamMatchService{
         $dz = $target->getPosition()->z - $bot->getPosition()->z;
         $distance = sqrt($dx * $dx + $dz * $dz);
         $targetRatio = $target->getHealth() / max(1, $target->getMaxHealth());
+        // Squad focus callout: an ally spots a low target and calls it.
+        if($meta["team"] === "blue" && $targetRatio <= 0.30 && ($this->match["focusCalledFor"] ?? null) !== $targetId){
+            $this->match["focusCalledFor"] = $targetId;
+            $this->match["player"]->sendMessage(BotTeamComms::focus($target instanceof Player ? $target->getName() : $target->getNameTag()));
+        }
         $criticalTeammate = $this->hasCriticalTeammateNearby($bot, $meta["team"]);
         $lineOfSight = $this->hasLineOfSight($bot, $target);
+        $lastTargetDistance = $meta["lastTargetDistance"] ?? null;
+        $opponentMovingAway = $lastTargetDistance !== null && $distance > $lastTargetDistance + 0.5;
+        $meta["lastTargetDistance"] = $distance;
+        if($this->ticks - (int) ($meta["lastComboTick"] ?? -1000) > 40){
+            $meta["comboHits"] = 0;
+        }
         $snapshot = new CombatSnapshot(
             $distance,
             $healthRatio,
@@ -376,17 +386,73 @@ final class BotTeamMatchService{
             $this->hasHealingPotion($bot),
             $this->ticks >= $meta["nextHeal"],
             $lineOfSight,
-            $criticalTeammate
+            $criticalTeammate,
+            $this->ticks < (int) ($meta["opponentHealingUntil"] ?? 0),
+            false,
+            (int) ($meta["comboHits"] ?? 0),
+            BotMatchService::hasPearl($bot), $this->ticks >= (int) ($meta["nextPearl"] ?? 0),
+            BotMatchService::hasSpeedPotion($bot), $this->ticks >= (int) ($meta["nextSpeed"] ?? 0),
+            BotMatchService::hasGapple($bot), $this->ticks >= (int) ($meta["nextGapple"] ?? 0),
+            $opponentMovingAway
         );
-        $action = $isHealingEscort ? BotAction::APPROACH : $meta["brain"]->decide($meta["profile"], $snapshot, $meta["tendencies"], $meta["role"]);
+        $action = $isHealingEscort ? BotAction::APPROACH : $meta["brain"]->decide($meta["profile"], $snapshot, $meta["tendencies"], $meta["role"], $meta["lastAction"] ?? null, $meta["personality"] ?? null);
+        $meta["lastAction"] = $action;
+        if($meta["team"] === "blue" && $action === BotAction::RETREAT && $healthRatio < 0.25 && !($meta["retreatCalled"] ?? false)){
+            $meta["retreatCalled"] = true;
+            $this->match["player"]->sendMessage(BotTeamComms::retreat());
+        }elseif($healthRatio > 0.5){
+            $meta["retreatCalled"] = false;
+        }
+        // Brain-ordered consumables: pearl (gap-close or escape), speed to
+        // chase, gapple when safe — all with their own cooldowns.
+        if($action === BotAction::PEARL && $this->ticks >= (int) ($meta["nextPearl"] ?? 0)){
+            if($healthRatio <= 0.30){
+                $length = max(0.001, $distance);
+                $away = new Vector3($bot->getPosition()->x - ($dx / $length) * 10.0, $bot->getPosition()->y + 1.0, $bot->getPosition()->z - ($dz / $length) * 10.0);
+                $thrown = BotMatchService::throwPearl($bot, $away);
+            }else{
+                $thrown = BotMatchService::throwPearl($bot, $target->getEyePos());
+            }
+            if($thrown){
+                $meta["nextPearl"] = $this->ticks + 100;
+            }
+        }
+        if($action === BotAction::SPEED && $this->ticks >= (int) ($meta["nextSpeed"] ?? 0)){
+            if(BotMatchService::throwSpeedPotion($bot)){
+                $meta["nextSpeed"] = $this->ticks + 200;
+            }
+        }
+        if($action === BotAction::GAPPLE && $this->ticks >= (int) ($meta["nextGapple"] ?? 0)){
+            if(BotMatchService::eatGapple($bot)){
+                $meta["nextGapple"] = $this->ticks + 400;
+            }
+        }
+        if($action === BotAction::BOW && $meta["role"] === BotRole::ARCHER && $this->ticks >= (int) ($meta["nextBow"] ?? 0)){
+            if($this->shootBow($bot, $target, $meta["profile"])){
+                $meta["nextBow"] = $this->ticks + 24;
+            }
+        }
         $length = max(0.001, $distance);
         $nx = $dx / $length;
         $nz = $dz / $length;
+        // Flank: an attacker joining an already-engaged target comes in
+        // from the side instead of queuing behind the first attacker.
+        $assignedAllies = $this->tickTargetAssignments[$target->getId()] ?? 0;
+        if($action === BotAction::APPROACH && $meta["role"] === BotRole::ATTACKER && $assignedAllies >= 2 && $distance > 6.0){
+            [$flankX, $flankZ] = BotFormation::flankPoint($target->getPosition()->x, $target->getPosition()->z, $nx, $nz, (float) $meta["strafeSide"]);
+            $fx = $flankX - $bot->getPosition()->x;
+            $fz = $flankZ - $bot->getPosition()->z;
+            $fl = max(0.001, sqrt($fx * $fx + $fz * $fz));
+            $nx = $fx / $fl;
+            $nz = $fz / $fl;
+        }
         $bot->setRotation(rad2deg(atan2(-$nx, $nz)), 0.0);
 
-        // Re-evaluate the orbit direction periodically so bots don't all strafe in one line.
-        if($this->ticks > 0 && $this->ticks % 80 === ($id % 80)){
+        // Strafe direction is fight-reactive (flips on a whiff or when hit);
+        // the timer is only a slow fallback.
+        if($this->ticks - (int) ($meta["lastStrafeFlip"] ?? 0) >= 200){
             $meta["strafeSide"] *= -1.0;
+            $meta["lastStrafeFlip"] = $this->ticks;
         }
         $side = (float) $meta["strafeSide"];
         $verticalMotion = $bot->getMotion()->y;
@@ -395,40 +461,32 @@ final class BotTeamMatchService{
             BotRole::SUPPORT => 3.40,
             BotRole::TANK => 2.30,
             BotRole::DEFENDER => 2.55,
+            BotRole::ARCHER => 9.0,
             BotRole::ATTACKER => 2.70
         };
-        $approachDistance = $preferredDistance + 0.45;
-        if($action === BotAction::RETREAT || $action === BotAction::HEAL){
-            // Low-health bots break contact instead of suiciding into the target.
-            $speed = 0.54 + ($meta["profile"]->movementSkill * 0.14);
-            $moveX = -$nx * $speed;
-            $moveZ = -$nz * $speed;
-            // Retreat diagonally rather than backpedalling on a predictable line.
-            $escapeStrafe = 0.12 + ($meta["profile"]->movementSkill * 0.08);
-            $moveX += -$nz * $side * $escapeStrafe;
-            $moveZ += $nx * $side * $escapeStrafe;
-        }elseif($distance > $approachDistance || $action === BotAction::APPROACH || $action === BotAction::REPOSITION){
-            // Sprint into range while maintaining a lateral angle; don't run in a straight train.
-            $speed = 0.54 + ($meta["profile"]->movementSkill * 0.14);
-            $approachStrafe = 0.12 + ($meta["profile"]->movementSkill * 0.08);
-            $moveX = ($nx * $speed) + (-$nz * $side * $approachStrafe);
-            $moveZ = ($nz * $speed) + ($nx * $side * $approachStrafe);
-        }else{
-            // Role-specific orbit distance and strafe speed avoid a single identical bot movement pattern.
-            $radial = max(-0.10, min(0.10, ($distance - $preferredDistance) * 0.09));
-            $strafe = match($meta["role"]){
-                BotRole::SUPPORT => 0.21 + ($meta["profile"]->movementSkill * 0.10),
-                BotRole::TANK => 0.19 + ($meta["profile"]->movementSkill * 0.10),
-                BotRole::DEFENDER => 0.23 + ($meta["profile"]->movementSkill * 0.10),
-                BotRole::ATTACKER => 0.25 + ($meta["profile"]->movementSkill * 0.12)
-            };
-            $moveX = ($nx * $radial) + (-$nz * $side * $strafe);
-            $moveZ = ($nz * $radial) + ($nx * $side * $strafe);
-            if($distance < 1.85){
-                $moveX -= $nx * 0.16;
-                $moveZ -= $nz * 0.16;
+        // Retreat-and-regroup on open ground too: steer toward the nearest
+        // living teammate instead of backing away alone. Rotation still
+        // faces the enemy while the bot falls back.
+        $movementAction = $action;
+        if($action === BotAction::RETREAT){
+            $regroupAlly = $this->nearestLivingAlly($bot, $meta["team"], 20.0);
+            if($regroupAlly !== null){
+                $rx = $regroupAlly->getPosition()->x - $bot->getPosition()->x;
+                $rz = $regroupAlly->getPosition()->z - $bot->getPosition()->z;
+                $rl = max(0.001, sqrt($rx * $rx + $rz * $rz));
+                if($rl > 2.0){
+                    $nx = $rx / $rl;
+                    $nz = $rz / $rl;
+                    $movementAction = BotAction::APPROACH;
+                }
             }
         }
+        // Single movement authority: BotMovementPlanner (same as 1v1 duels).
+        // The old inline copy used 0.54 + skill*0.14 approach speed vs the
+        // planner's 0.38 + skill*0.13, so team bots moved ~40% faster.
+        $movement = BotMovementPlanner::calculate($movementAction, $distance, $meta["profile"]->movementSkill, $nx, $nz, $side, $preferredDistance);
+        $moveX = $movement["x"];
+        $moveZ = $movement["z"];
 
         // Use bounded A* only when direct pursuit is obstructed; this keeps normal combat cheap.
         $world = $bot->getWorld();
@@ -441,14 +499,22 @@ final class BotTeamMatchService{
             if($this->ticks >= (int) $meta["nextPathTick"]){
                 $pathGoal = $target->getPosition();
                 if($action === BotAction::RETREAT || $action === BotAction::HEAL){
-                    // A retreat route must lead away from danger, never path back toward the opponent.
-                    $pathGoal = new Vector3(
-                        $bot->getPosition()->x - ($nx * 6.0),
-                        $bot->getPosition()->y,
-                        $bot->getPosition()->z - ($nz * 6.0)
-                    );
+                    // Retreat-and-regroup: fall back toward the nearest
+                    // living teammate instead of feeding alone into open
+                    // ground. Only when nobody is near, flee from the enemy.
+                    $regroupAlly = $this->nearestLivingAlly($bot, $meta["team"], 20.0);
+                    if($regroupAlly !== null){
+                        $pathGoal = $regroupAlly->getPosition();
+                    }else{
+                        // A retreat route must lead away from danger, never path back toward the opponent.
+                        $pathGoal = new Vector3(
+                            $bot->getPosition()->x - ($nx * 6.0),
+                            $bot->getPosition()->y,
+                            $bot->getPosition()->z - ($nz * 6.0)
+                        );
+                    }
                 }
-                $path = BotPathfinder::findWorldPath($world, $bot->getPosition(), $pathGoal, 8, 140);
+                $path = BotPathfinder::findWorldPath($world, $bot->getPosition(), $pathGoal, 8, 600);
                 $meta["pathWaypoint"] = $path[0] ?? null;
                 $meta["nextPathTick"] = $this->ticks + 10;
             }
@@ -478,15 +544,34 @@ final class BotTeamMatchService{
         $this->bots[$id] = $meta;
         $bot->setMotion(new Vector3($moveX, $verticalMotion, $moveZ));
 
-        if(!$isHealingEscort && $lineOfSight && $distance <= $meta["profile"]->rollReach() && $this->ticks >= $meta["nextAttack"] && in_array($action, [BotAction::ATTACK, BotAction::GUARD, BotAction::PROTECT_TEAMMATE], true)){
-            $meta["nextAttack"] = $this->ticks + max(3, (int) ceil(20 / $meta["profile"]->rollCps()));
+        if(!$isHealingEscort && $lineOfSight && $distance <= (float) ($meta["reach"] ?? $meta["profile"]->rollReach()) && $this->ticks >= $meta["nextAttack"] && in_array($action, [BotAction::ATTACK, BotAction::GUARD, BotAction::PROTECT_TEAMMATE, BotAction::PUNISH, BotAction::COMBO], true)){
+            $interval = max(3, (int) ceil(20 / (int) ($meta["cps"] ?? $meta["profile"]->rollCps())));
+            if((int) ($meta["comboHits"] ?? 0) >= 3){
+                $interval = max(3, (int) ceil($interval * 0.85));
+            }
+            $meta["nextAttack"] = $this->ticks + $interval;
+            $meta["reach"] = $meta["profile"]->rollReach();
+            $meta["cps"] = $meta["profile"]->rollCps();
             $this->bots[$id] = $meta;
             $damage = 3.0 + ($meta["profile"]->aimAccuracy * 2.0);
+            $damage *= 0.9 + (random_int(0, 20) / 100.0);
+            if(random_int(1, 100) <= (int) round($meta["profile"]->aimAccuracy * 25.0)){
+                $damage *= 1.5;
+            }
             $event = new EntityDamageByEntityEvent($bot, $target, EntityDamageEvent::CAUSE_ENTITY_ATTACK, $damage, [], self::PVP_KNOCKBACK);
             $this->applyPvPKnockback($event);
             $target->attack($event);
             if($this->match === null || !isset($this->bots[$id])){
                 return;
+            }
+            $meta = $this->bots[$id];
+            if(!$event->isCancelled()){
+                ++$meta["comboHits"];
+                $meta["lastComboTick"] = $this->ticks;
+            }else{
+                $meta["comboHits"] = 0;
+                $meta["strafeSide"] = -((float) $meta["strafeSide"]);
+                $meta["lastStrafeFlip"] = $this->ticks;
             }
         }
         $this->bots[$id] = $meta;
@@ -620,7 +705,10 @@ final class BotTeamMatchService{
             $assignedAllies = $this->tickTargetAssignments[$candidate->getId()] ?? 0;
             $score = BotTargetScorer::score($meta["role"], $distanceSquared, $ratio, $nearestAllyDistance, $assignedAllies);
             if(count($candidates) > 2 && $assignedAllies >= 2){
-                $score += 90.0;
+                // Focus-fire cap: a third attacker is discouraged, but not
+                // banned outright — the old +90 inverted the scorer's small
+                // focus bonus and made target choice nearest-only.
+                $score += 25.0;
             }
             if($score < $bestScore){
                 $bestScore = $score;
@@ -651,6 +739,65 @@ final class BotTeamMatchService{
             $nearest = min($nearest, sqrt($candidate->getPosition()->distanceSquared($ally->getPosition())));
         }
         return is_finite($nearest) ? $nearest : 32.0;
+    }
+
+    /** Nearest living teammate (the player counts for the blue team), or null. */
+    private function nearestLivingAlly(Human $bot, string $team, float $maxDistance) : ?Living{
+        $best = null;
+        $bestDistanceSquared = $maxDistance * $maxDistance;
+        $allies = [];
+        if($team === "blue" && $this->match !== null){
+            $allies[] = $this->match["player"];
+        }
+        foreach($this->bots as $other){
+            if($other["team"] === $team && $other["entity"] !== $bot && !$other["entity"]->isClosed() && $other["entity"]->isAlive()){
+                $allies[] = $other["entity"];
+            }
+        }
+        foreach($allies as $ally){
+            if(!$ally->isAlive() || $ally->getWorld() !== $bot->getWorld()){
+                continue;
+            }
+            $distanceSquared = $bot->getPosition()->distanceSquared($ally->getPosition());
+            if($distanceSquared < $bestDistanceSquared){
+                $bestDistanceSquared = $distanceSquared;
+                $best = $ally;
+            }
+        }
+        return $best;
+    }
+
+    /** Loose an arrow at the target, with aim error scaled by (1 - aim). */
+    private function shootBow(Human $bot, Living $target, BotProfile $profile) : bool{
+        $inventory = $bot->getInventory();
+        $arrowSlot = null;
+        for($slot = 0; $slot < $inventory->getSize(); ++$slot){
+            $item = $inventory->getItem($slot);
+            if(!$item->isNull() && $item->getTypeId() === VanillaItems::ARROW()->getTypeId() && $item->getCount() > 0){
+                $arrowSlot = $slot;
+                break;
+            }
+        }
+        if($arrowSlot === null){
+            return false;
+        }
+        $item = $inventory->getItem($arrowSlot);
+        $item->setCount($item->getCount() - 1);
+        $inventory->setItem($arrowSlot, $item->getCount() > 0 ? $item : VanillaItems::AIR());
+        $from = $bot->getEyePos();
+        $to = $target->getEyePos();
+        $dx = $to->x - $from->x;
+        $dy = $to->y - $from->y;
+        $dz = $to->z - $from->z;
+        $length = max(0.001, sqrt($dx * $dx + $dy * $dy + $dz * $dz));
+        $spread = (1.0 - $profile->aimAccuracy) * 0.25;
+        $mx = ($dx / $length) + (random_int(-100, 100) / 100.0) * $spread;
+        $my = ($dy / $length) + 0.08 + (random_int(-100, 100) / 100.0) * $spread;
+        $mz = ($dz / $length) + (random_int(-100, 100) / 100.0) * $spread;
+        $arrow = new Arrow(new Location($from->x, $from->y, $from->z, $bot->getWorld(), $bot->getLocation()->yaw, $bot->getLocation()->pitch), $bot);
+        $arrow->setMotion(new Vector3($mx * 2.0, $my * 2.0, $mz * 2.0));
+        $arrow->spawnToAll();
+        return true;
     }
 
     private function hasLineOfSight(Living $from, Living $to) : bool{
@@ -789,6 +936,14 @@ final class BotTeamMatchService{
         if($damagerTeam !== null && $victimTeam !== null && $damagerTeam !== $victimTeam){
             $this->applyPvPKnockback($event);
         }
+        if($victim instanceof Human && isset($this->bots[$victim->getId()]) && !$event->isCancelled()){
+            // A bot that takes a hit loses its combo and switches strafe
+            // side — same fight-reactive strafing as 1v1 duels.
+            $victimId = $victim->getId();
+            $this->bots[$victimId]["comboHits"] = 0;
+            $this->bots[$victimId]["strafeSide"] = -((float) ($this->bots[$victimId]["strafeSide"] ?? 1.0));
+            $this->bots[$victimId]["lastStrafeFlip"] = $this->ticks;
+        }
     }
 
     public function onBotDeath(EntityDeathEvent $event) : void{
@@ -801,6 +956,9 @@ final class BotTeamMatchService{
         $event->setXpDropAmount(0);
         $team = $this->bots[$id]["team"];
         unset($this->bots[$id]);
+        if($team === "red" && $this->match !== null && $this->match["player"]->isConnected()){
+            $this->match["player"]->sendMessage("§c[ENEMY BOT] " . BotTaunts::deathLine());
+        }
         if($team === "red" && !$this->hasLivingTeam("red")){
             $this->finish(true, ($this->match["temporaryFactionWar"]??false) ? "§aFACTION WAR VICTORY! All ten enemy fighters were eliminated." : "§aVICTORY! Your squad eliminated all five enemy bots.");
         }
@@ -826,6 +984,7 @@ final class BotTeamMatchService{
         $event->setDrops([]);
         $event->setXpDropAmount(0);
         $event->setDeathMessage("");
+        $player->sendMessage("§c[ENEMY BOT] " . BotTaunts::killLine());
         $this->finish(false, "§cDEFEAT! Your squad was overrun.");
         $this->pendingRestore[$uuid] = $snapshot;
     }
@@ -867,6 +1026,15 @@ final class BotTeamMatchService{
         }
         $this->finish(false,"§eTemporary faction war stopped. Your inventory and location are restored.");
         $sender->sendMessage("§aTemporary fighters and battlefield loot cleaned up.");
+    }
+
+    /** Both /testwar stop and /f testwar stop end a test war the same way. */
+    public function stopTestWar(Player $sender):void{
+        if($this->match!==null && ($this->match["temporaryFactionWar"]??false)){
+            $this->stopTemporaryWar($sender);
+            return;
+        }
+        $this->stop($sender);
     }
 
     public function isFriendlyTestWarEntityPair(\pocketmine\entity\Entity $attacker,\pocketmine\entity\Entity $victim):bool{

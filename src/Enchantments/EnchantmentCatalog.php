@@ -8,6 +8,28 @@ use InvalidArgumentException;
 
 final class EnchantmentCatalog{
 
+    /**
+     * CosmicPE rarity colours for enchanted-book names and enchant lore lines.
+     * The wiki confirms books and gear lore are colour-coded by rarity tier
+     * (wiki.cosmicpe.me/wiki/Enchanting, "Books"); the per-tier mapping below
+     * follows the palette seen in CosmicPE gameplay videos/screenshots and
+     * still needs a live screenshot check to confirm every tier.
+     */
+    public const TIER_COLORS = [
+        "simple" => "§7",
+        "unique" => "§a",
+        "elite" => "§b",
+        "ultimate" => "§6",
+        "legendary" => "§c",
+        "soul" => "§d",
+        "heroic" => "§5",
+        "mastery" => "§4",
+    ];
+
+    public static function tierColor(string $tier): string{
+        return self::TIER_COLORS[strtolower(trim($tier))] ?? "§7";
+    }
+
     /** @var array<string, EnchantmentDefinition> */
     private array $definitions = [];
 

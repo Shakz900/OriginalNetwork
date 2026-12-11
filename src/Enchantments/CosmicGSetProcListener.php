@@ -21,8 +21,16 @@ use pocketmine\player\Player;
 
 final class CosmicGSetProcListener implements Listener{
     private array $teleblockedUntil = [];
+    /** Angelic: only 1 active healing task per entity at a time (wiki). */
+    private array $angelicUntil = [];
 
     public function __construct(private Main $plugin){}
+
+    /** Drop per-player proc state (teleblock timers) so it cannot leak across sessions. */
+    public function clearPlayer(string $playerUuid) : void{
+        unset($this->teleblockedUntil[$playerUuid]);
+        unset($this->angelicUntil[$playerUuid]);
+    }
 
     private function isFriendlyAreaTarget(Entity $attacker,Entity $target):bool{return $this->plugin->getBotTeamMatches()->isFriendlyTestWarEntityPair($attacker,$target); }
 
@@ -31,6 +39,25 @@ final class CosmicGSetProcListener implements Listener{
     private function notify(Human $entity,string $message):void{if($entity instanceof Player){$entity->sendTip($message);}}
 
     private function proc(Human $player, string $id, int $level, float $baseChance, int $cooldown) : bool{
+        // G-set procs use the catalogue's own chance / per-level / cooldown when a
+        // live definition exists, so /ces info and the actual proc rate agree.
+        // Passed-in values are the fallback for set skills / ids with no definition.
+        $definition = $this->plugin->getEnchantments()->get($id);
+        if($definition !== null && !$definition->referenceOnly){
+            $baseChance = $definition->baseChance;
+            $cooldown = $definition->cooldownSeconds;
+            return $this->plugin->getEnchantmentProcEngine()->tryTriggerChance(
+                $this->entityKey($player),
+                $id,
+                $level,
+                time(),
+                mt_rand() / mt_getrandmax(),
+                $baseChance,
+                $definition->chancePerLevel,
+                $cooldown,
+                0.35
+            );
+        }
         return $this->plugin->getEnchantmentProcEngine()->tryTriggerChance(
             $this->entityKey($player),
             $id,
@@ -41,6 +68,22 @@ final class CosmicGSetProcListener implements Listener{
             0.025,
             $cooldown,
             0.75
+        );
+    }
+
+    /**
+     * Definition-driven proc roll for the generic NPC-weapon, armor and
+     * on-kill loops. Uses the definition's chance/cooldown and the 0.35
+     * global cap, matching CosmicCombatListener. Returns false when the
+     * level exceeds the definition's maximum level.
+     */
+    private function tryDefinitionProc(Human $entity, EnchantmentDefinition $definition, int $level) : bool{
+        return $this->plugin->getEnchantmentProcEngine()->tryTrigger(
+            $definition,
+            $this->entityKey($entity),
+            $level,
+            time(),
+            mt_rand() / mt_getrandmax()
         );
     }
 
@@ -173,6 +216,28 @@ final class CosmicGSetProcListener implements Listener{
             if(isset($enchants["enrage"]) && $this->proc($attacker, "enrage", $enchants["enrage"], 0.18, 8)){
                 $attacker->getEffects()->add(new EffectInstance(VanillaEffects::STRENGTH(), 80, min(2, intdiv($enchants["enrage"], 2))));
             }
+            // Data-driven weapon procs: every remaining on-hit / low-health
+            // enchant rolls through the shared engine and applies via the
+            // dispatcher. Ids with hard-coded handlers above (and legacy
+            // kinds) are skipped, so no proc ever fires twice.
+            $handledWeapon=["snipe","longbow","rage","execute","deathbringer","lifesteal","vampire","disarmor","trap","virus","teleblock","divine_immolation","cleave","blessed","enrage","frostbite","plague","overload","second_wind","berserker","phoenix","stormcaller","executioner","blood_pact","vampiric","arrow_lifesteal"];
+            $victimArmor=[];
+            foreach($victim->getArmorInventory()->getContents() as $piece){
+                foreach(CosmicEnchantItemCodec::readItem($piece) as $aid=>$alevel){$victimArmor[$aid]=max((int)($victimArmor[$aid]??0),(int)$alevel);}
+            }
+            foreach($enchants as $customId=>$customLevel){
+                if(in_array($customId,$handledWeapon,true)){continue;}
+                $definition=$this->plugin->getEnchantments()->get($customId);
+                if($definition===null || $definition->referenceOnly){continue;}
+                $entry=CosmicEnchantEffectRegistry::get($customId);
+                if($entry===null || $entry["kind"]==="legacy"){continue;}
+                $lowHealth=$attacker->getHealth()<=$attacker->getMaxHealth()*0.40;
+                if(!in_array($definition->trigger,[EnchantmentTrigger::ON_HIT,EnchantmentTrigger::LOW_HEALTH],true) || ($definition->trigger===EnchantmentTrigger::LOW_HEALTH && !$lowHealth)){continue;}
+                if($definition->tier===EnchantmentTier::SOUL && !CosmicEnchantItemCodec::hasSoulGem($attacker)){continue;}
+                if(!$this->tryDefinitionProc($attacker,$definition,$customLevel)){continue;}
+                if($definition->tier===EnchantmentTier::SOUL){CosmicEnchantItemCodec::consumeSoulGem($attacker);}
+                $damage*=CosmicEnchantDispatcher::applyWeaponProc($attacker,$victim,$damager,$customId,$customLevel,$enchants,$victimArmor,$this->plugin,$damage);
+            }
             $event->setBaseDamage($damage);
         }
 
@@ -184,7 +249,7 @@ final class CosmicGSetProcListener implements Listener{
             $dz=$attacker->getPosition()->z-$victim->getPosition()->z;
             $length=max(0.001,sqrt($dx*$dx+$dz*$dz));
             $attacker->setMotion(new \pocketmine\math\Vector3(($dx/$length)*0.75,0.3,($dz/$length)*0.75));
-            $this->notify($victim,"�eREVENGE OF YIJKI");
+            $this->notify($victim,"§eREVENGE OF YIJKI");
         }
         $defense = 0.0;
         $armorEnchants = [];
@@ -193,6 +258,8 @@ final class CosmicGSetProcListener implements Listener{
                 $armorEnchants[$id] = max((int)($armorEnchants[$id] ?? 0), $level);
             }
         }
+        // Silence disables the victim's custom defensive enchants.
+        if(!CosmicEnchantDispatcher::isSilenced(CosmicEnchantDispatcher::entityKey($victim))){
         foreach($armorEnchants as $customId=>$customLevel){
             if(in_array($customId,["valor","overload","guardians","enlighted","angelic","immortal","nature_wrath","natures_wrath","shockwave","smoke_bomb","gears","springs","armored","tank","arrow_deflect"],true)){continue;}
             $definition=$this->plugin->getEnchantments()->get($customId);
@@ -204,6 +271,12 @@ final class CosmicGSetProcListener implements Listener{
             $lowHealth=$victim->getHealth()<=$victim->getMaxHealth()*0.40;
             if(!in_array($definition->trigger,[EnchantmentTrigger::ON_DAMAGED,EnchantmentTrigger::LOW_HEALTH],true) || ($definition->trigger===EnchantmentTrigger::LOW_HEALTH && !$lowHealth)){continue;}
             if(!$this->tryDefinitionProc($victim,$definition,$customLevel)){continue;}
+            $registryEntry=CosmicEnchantEffectRegistry::get($customId);
+            if($registryEntry!==null && $registryEntry["kind"]!=="legacy"){
+                $mult=CosmicEnchantDispatcher::applyArmorProc($victim,$attacker instanceof Human?$attacker:null,$event,$customId,$customLevel,$armorEnchants,$this->plugin,$event->getBaseDamage());
+                if($mult!==1.0){$event->setBaseDamage($event->getBaseDamage()*$mult);}
+                continue;
+            }
             $wouldBeLethal=$event->getFinalDamage()>=$victim->getHealth();
             switch($definition->effect){
                 case EnchantmentEffectType::DAMAGE_REDUCTION:
@@ -235,9 +308,12 @@ final class CosmicGSetProcListener implements Listener{
             $victim->setHealth(min($victim->getMaxHealth(), $victim->getHealth() + $heal));
             $this->notify($victim,"§aENLIGHTED +".number_format($heal, 1));
         }
-        if(isset($armorEnchants["angelic"]) && $this->proc($victim, "angelic", $armorEnchants["angelic"], 0.12, 8)){
+        if(isset($armorEnchants["angelic"]) && ($this->angelicUntil[$this->entityKey($victim)] ?? 0) <= time() && $this->proc($victim, "angelic", $armorEnchants["angelic"], 0.12, 8)){
             $heal = min(4.0, 0.5 * $armorEnchants["angelic"]);
             $victim->setHealth(min($victim->getMaxHealth(), $victim->getHealth() + $heal));
+            // One active Angelic heal task at a time: further Angelic procs
+            // are suppressed while this heal window runs.
+            $this->angelicUntil[$this->entityKey($victim)] = time() + 2 + (int)$armorEnchants["angelic"];
         }
         if(isset($armorEnchants["immortal"]) && CosmicEnchantItemCodec::hasSoulGem($victim) && $event->getFinalDamage() >= $victim->getHealth() && $this->proc($victim, "immortal", $armorEnchants["immortal"], 0.025, 180)){
             CosmicEnchantItemCodec::consumeSoulGem($victim);
@@ -270,8 +346,12 @@ final class CosmicGSetProcListener implements Listener{
         if(isset($armorEnchants["springs"])){
             $victim->getEffects()->add(new EffectInstance(VanillaEffects::JUMP_BOOST(), 40, min(2, intdiv($armorEnchants["springs"], 2))));
         }
+        }
         if($defense > 0.0){
             $event->setBaseDamage($event->getBaseDamage() * max(0.45, 1.0 - $defense));
+        }
+        if($attacker instanceof Human && !$event->isCancelled()){
+            CosmicEnchantDispatcher::applyHexFeedback($attacker,$event->getFinalDamage());
         }
     }
     public function onEntityDeath(EntityDeathEvent $event):void{
@@ -288,6 +368,16 @@ final class CosmicGSetProcListener implements Listener{
             $attacker->setHealth(min($attacker->getMaxHealth(),$attacker->getHealth()+$heal));
             $this->notify($attacker,"§dSOULBOUND +".number_format($heal,1));
         }
+        // Data-driven on-kill procs (Inquisitive XP, head drops, Kill Aura).
+        foreach($enchants as $killId=>$killLevel){
+            $kdef=$this->plugin->getEnchantments()->get($killId);
+            if($kdef===null || $kdef->referenceOnly || $kdef->trigger!==EnchantmentTrigger::ON_KILL){continue;}
+            $kentry=CosmicEnchantEffectRegistry::get($killId);
+            if($kentry===null || $kentry["kind"]==="legacy"){continue;}
+            if(!$this->tryDefinitionProc($attacker,$kdef,(int)$killLevel)){continue;}
+            CosmicEnchantDispatcher::applyKillProc($attacker,$event->getEntity(),[$killId=>(int)$killLevel],$this->plugin);
+        }
+        CosmicEnchantDispatcher::applyAllyDeathProcs($event->getEntity(),$this->plugin);
     }
         public function onPearlUse(PlayerInteractEvent $event) : void{
         $player=$event->getPlayer();
@@ -305,6 +395,11 @@ final class CosmicGSetProcListener implements Listener{
         if(!$event->getEntity() instanceof Player || $event->getCause() !== EntityDamageEvent::CAUSE_FALL){
             return;
         }
+        $fallArmor=[];
+        foreach($event->getEntity()->getArmorInventory()->getContents() as $piece){
+            foreach(CosmicEnchantItemCodec::readItem($piece) as $fid=>$flevel){$fallArmor[$fid]=max((int)($fallArmor[$fid]??0),(int)$flevel);}
+        }
+        if(CosmicEnchantEffectCalculator::fallDamageMultiplier($fallArmor)<=0.0){$event->cancel();return;}
         $boots = $event->getEntity()->getArmorInventory()->getBoots();
         $enchants = CosmicEnchantItemCodec::readItem($boots);
         $level = max($enchants["featherweight"] ?? 0, $enchants["anti_gravity"] ?? 0, $enchants["ethereal_dodge"] ?? 0, CosmicEnchantItemCodec::readItem($event->getEntity()->getInventory()->getItemInHand())["featherweight"] ?? 0);

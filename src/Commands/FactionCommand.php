@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Network\Core\Commands;
 
+use Network\Core\Factions\FactionSpawnerService;
 use Network\Core\Main;
 use pocketmine\command\Command;
 use pocketmine\command\CommandSender;
@@ -12,7 +13,7 @@ use pocketmine\player\Player;
 final class FactionCommand extends Command{
 
     public function __construct(private Main $plugin){
-        parent::__construct("faction", "Faction management, diplomacy, territory, spawners, bank, outposts and warfare", "/faction <create|apply|ally|truce|enemy|diplomacy|sethome|home|outposts|spawner|level|upgrade|warscore|applications|acceptapp|rejectapp|lff|kick|promote|demote|leader|bank|trust|untrust|audit|invite|accept|leave|disband|info|claim|unclaim|power|top|order|waypoint|raid|raidstop|testwar>");
+        parent::__construct("faction", "Faction management, diplomacy, territory, spawners, bank, outposts and warfare", "/faction <create|apply|ally|truce|enemy|diplomacy|sethome|home|focus|outposts|spawner|level|upgrade|warscore|applications|acceptapp|rejectapp|lff|kick|promote|demote|leader|bank|trust|untrust|audit|invite|accept|leave|disband|info|claim|unclaim|unclaimall|map|showpremiumclaims|power|points|chunk|top|order|waypoint|raid|raidstop|testwar>");
         $this->setAliases(["f","testwar"]);
         $this->setPermission("originalnetwork.command");
     }
@@ -28,7 +29,7 @@ final class FactionCommand extends Command{
 
         if(strtolower($commandLabel)==="testwar"){
             if(strtolower((string)($args[0]??""))==="stop"){
-                $this->plugin->getBotTeamMatches()->stopTemporaryWar($sender);
+                $this->plugin->getBotTeamMatches()->stopTestWar($sender);
                 return true;
             }
             $enemy=(string)($args[0]??"");
@@ -102,31 +103,35 @@ final class FactionCommand extends Command{
                 return true;
             case "promote":
             case "officer":
-                if($value === ""){ $sender->sendMessage("Â§cUsage: /f promote <online-member>"); return true; }
+                if($value === ""){ $sender->sendMessage("§cUsage: /f promote <online-member>"); return true; }
                 $this->plugin->getFactions()->promote($sender, $value, true);
                 return true;
             case "demote":
-                if($value === ""){ $sender->sendMessage("Â§cUsage: /f demote <online-officer>"); return true; }
+                if($value === ""){ $sender->sendMessage("§cUsage: /f demote <online-officer>"); return true; }
                 $this->plugin->getFactions()->promote($sender, $value, false);
                 return true;
             case "leader":
             case "transfer":
-                if($value === ""){ $sender->sendMessage("Â§cUsage: /f leader <online-member>"); return true; }
+                if($value === ""){ $sender->sendMessage("§cUsage: /f leader <online-member>"); return true; }
                 $this->plugin->getFactions()->transferLeadership($sender, $value);
                 return true;
             case "ally":
             case "truce":
-                if($value === ""){ $sender->sendMessage("Â§cUsage: /f " . $subcommand . " <faction>"); return true; }
+                if($value === ""){ $sender->sendMessage("§cUsage: /f " . $subcommand . " <faction>"); return true; }
                 $this->plugin->getFactionDiplomacy()->request($sender, $subcommand, $value);
                 return true;
             case "enemy":
-                if($value === ""){ $sender->sendMessage("Â§cUsage: /f enemy <faction>"); return true; }
+                if($value === ""){ $sender->sendMessage("§cUsage: /f enemy <faction>"); return true; }
                 $this->plugin->getFactionDiplomacy()->setEnemy($sender, $value);
                 return true;
             case "diplomacy":
                 $diplomacyArgs = preg_split('/\s+/', trim($value)) ?: [];
                 if(strtolower((string)($diplomacyArgs[0] ?? "status")) === "accept" && isset($diplomacyArgs[1])){
                     $this->plugin->getFactionDiplomacy()->accept($sender, (string)$diplomacyArgs[1]);
+                }elseif(strtolower((string)($diplomacyArgs[0] ?? "status")) === "decline" && isset($diplomacyArgs[1])){
+                    $this->plugin->getFactionDiplomacy()->decline($sender, (string)$diplomacyArgs[1]);
+                }elseif(strtolower((string)($diplomacyArgs[0] ?? "status")) === "cancel" && isset($diplomacyArgs[1])){
+                    $this->plugin->getFactionDiplomacy()->cancel($sender, (string)$diplomacyArgs[1]);
                 }else{
                     $this->plugin->getFactionDiplomacy()->status($sender);
                 }
@@ -137,6 +142,33 @@ final class FactionCommand extends Command{
             case "home":
                 $this->plugin->getFactionDiplomacy()->home($sender);
                 return true;
+            case "focus":
+                if($value === ""){
+                    $this->plugin->getFactionDiplomacy()->showFocus($sender);
+                    return true;
+                }
+                if(strtolower(trim($value)) === "clear"){
+                    $this->plugin->getFactionDiplomacy()->clearFocus($sender);
+                    return true;
+                }
+                $target = $this->plugin->getServer()->getPlayerExact($value);
+                if($target instanceof Player){
+                    if($this->plugin->getFactionDiplomacy()->setFocus($sender, $target)){
+                        $sender->sendMessage("§6§lFACTION FOCUS §r§f" . $target->getName() . " §7is now your faction's focus target.");
+                    }
+                    return true;
+                }
+                // No online player by that name: try a faction name (the
+                // whole enemy faction is focused and highlighted).
+                $faction = $this->plugin->getDatabase()->getFactionByName($value);
+                if(is_array($faction) && isset($faction["faction_id"], $faction["name"])){
+                    if($this->plugin->getFactionDiplomacy()->setFocusFaction($sender, (string)$faction["faction_id"], (string)$faction["name"])){
+                        $sender->sendMessage("§6§lFACTION FOCUS §r§f" . $faction["name"] . " §7is now your faction's focus target.");
+                    }
+                    return true;
+                }
+                $sender->sendMessage("§cNo online player or faction named §f" . $value . "§c.");
+                return true;
             case "outposts":
                 $this->plugin->getFactionOutposts()->show($sender);
                 return true;
@@ -145,7 +177,7 @@ final class FactionCommand extends Command{
                 $this->plugin->getFactionProgression()->show($sender);
                 return true;
             case "upgrade":
-                if($value === ""){ $sender->sendMessage("Â§cUsage: /f upgrade <territory|power|income|members>"); return true; }
+                if($value === ""){ $sender->sendMessage("§cUsage: /f upgrade <territory|power|income|members>"); return true; }
                 $this->plugin->getFactionProgression()->upgrade($sender, strtolower(trim($value)));
                 return true;
             case "warscore":
@@ -174,6 +206,16 @@ final class FactionCommand extends Command{
             case "unclaim":
                 $this->plugin->getFactionTerritory()->unclaim($sender);
                 return true;
+            case "unclaimall":
+                $this->plugin->getFactionTerritory()->unclaimAll($sender);
+                return true;
+            case "map":
+                $this->plugin->getFactionTerritory()->showMap($sender);
+                return true;
+            case "showpremiumclaims":
+            case "premiumclaims":
+                $this->plugin->getFactionTerritory()->showPremiumClaims($sender);
+                return true;
             case "bank":
                 $bankArgs = preg_split('/\s+/', trim($value)) ?: [];
                 $bankAction = strtolower((string)($bankArgs[0] ?? "balance"));
@@ -182,13 +224,43 @@ final class FactionCommand extends Command{
                     return true;
                 }
                 if(count($bankArgs) !== 2 || !ctype_digit((string)$bankArgs[1])){
-                    $sender->sendMessage("Â§cUsage: /f bank <balance|deposit|withdraw> [amount]");
+                    $sender->sendMessage("§cUsage: /f bank <balance|deposit|withdraw> [amount]");
                     return true;
                 }
                 $this->plugin->getEconomy()->factionBank($sender, $bankAction, (int)$bankArgs[1]);
                 return true;
             case "power":
                 $this->plugin->getFactionTerritory()->showPower($sender);
+                return true;
+            case "points":
+                $pointsFaction = $this->plugin->getDatabase()->getFactionForPlayer($sender->getUniqueId()->toString());
+                if($pointsFaction === null){
+                    $sender->sendMessage("§cYou are not in a faction.");
+                    return true;
+                }
+                $sender->sendMessage("§6FACTION POINTS §7— §f" . $pointsFaction["name"] . " §8» §6" . number_format($this->plugin->getFactionTerritory()->getPoints((string)$pointsFaction["faction_id"])) . " pts");
+                $sender->sendMessage("§7Points come from KOTH wins, skirmish wins, raids and placed wealth. See §f/f top §7for the leaderboard.");
+                return true;
+            case "chunk":
+                $position = $sender->getPosition();
+                $chunkX = $position->getFloorX() >> 4;
+                $chunkZ = $position->getFloorZ() >> 4;
+                $spawners = $this->plugin->getFactionSpawners()->getSpawnersInChunk($sender->getWorld()->getFolderName(), $chunkX, $chunkZ);
+                if($spawners === []){
+                    $sender->sendMessage("§7No registered spawners in this chunk (" . $chunkX . ", " . $chunkZ . ").");
+                    return true;
+                }
+                $byType = [];
+                $totalValue = 0;
+                foreach($spawners as $spawner){
+                    $byType[$spawner["type"]] = ($byType[$spawner["type"]] ?? 0) + 1;
+                    $totalValue += (int)FactionSpawnerService::MOB_TYPES[$spawner["type"]]["value"];
+                }
+                $sender->sendMessage("§6CHUNK SPAWNERS §7— chunk (" . $chunkX . ", " . $chunkZ . ") §8» §f" . count($spawners) . " registered §8| §7total value §a$" . number_format($totalValue));
+                foreach($byType as $type => $typeCount){
+                    $data = FactionSpawnerService::MOB_TYPES[$type];
+                    $sender->sendMessage("§7- §f" . FactionSpawnerService::displayName($type) . " §7x" . $typeCount . " §8— §a$" . number_format((int)$data["value"]) . " §7each, §6" . (int)$data["points"] . " pts §7each");
+                }
                 return true;
             case "top":
                 $this->plugin->getFactionTerritory()->showTop($sender);
@@ -203,7 +275,7 @@ final class FactionCommand extends Command{
                 return true;
             case "testwar":
                 if(strtolower((string)($args[1]??""))==="stop"){
-                    $this->plugin->getBotTeamMatches()->stop($sender);
+                    $this->plugin->getBotTeamMatches()->stopTestWar($sender);
                     return true;
                 }
                 $enemy=(string)($args[1]??"");
@@ -236,7 +308,7 @@ final class FactionCommand extends Command{
                 $this->plugin->getFactionCampaign()->stopRaid($sender);
                 return true;
             default:
-                $sender->sendMessage("§cUsage: /f <create|apply|applications|acceptapp|rejectapp|lff|kick|trust|untrust|audit|invite|accept|leave|disband|info|claim|unclaim|power|top|order|waypoint|raid|raidstop|testwar>");
+                $sender->sendMessage("§cUsage: /f <create|apply|applications|acceptapp|rejectapp|lff|kick|trust|untrust|audit|invite|accept|leave|disband|info|claim|unclaim|unclaimall|map|showpremiumclaims|power|points|chunk|top|order|waypoint|raid|raidstop|testwar>");
                 return true;
         }
     }

@@ -45,6 +45,11 @@ final class PracticeArenaAllocator{
         unset($this->allocated[$matchId]);
     }
 
+    /** Arena slot already allocated to a match, or null when it has none. */
+    public function slotFor(string $matchId) : ?PracticeArenaSlot{
+        return $this->allocated[$matchId] ?? null;
+    }
+
     public function getActiveCount() : int{
         return count($this->allocated);
     }

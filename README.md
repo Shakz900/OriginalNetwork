@@ -1,6 +1,12 @@
-# OriginalNetwork v0.12.36
+# OriginalNetwork
 
-Solo-first Minecraft Bedrock PvP/Factions network built on the installed Axolotl-PM 5.51.3 runtime and Bedrock protocol v26.60. One human player can play with a persistent AI faction world, a four-role companion squad, rival captains, and practice opponents.
+**CosmicPE-style Minecraft Bedrock PvP / Factions — rebuilt from scratch, in public.**
+
+Solo-first factions on Axolotl-PM 5.51.3, Bedrock protocol v26.60. Log in alone and the world is alive: 20 AI factions grind, gear up, make God Sets and fight you, events run all day, and your faction members can join everything you do.
+
+230 CosmicPE enchants live. LMS, KOTH, Envoy, bosses, End + Timeless Dragon, outposts, strongholds, cannoning, crates, Auction House, escrow, solo journey, ranks, quests — all wired in, all tested (644 tests passing).
+
+This is an original CosmicPE-inspired reconstruction. It uses public CosmicPE wiki / changelog information for systems, enchantment names, tiers, slot compatibility and published Enchanter prices. It does **not** contain an imported copy of CosmicPE's proprietary world files or exact builds.
 
 This is an original CosmicPE-inspired reconstruction. It uses public CosmicPE wiki/changelog information for systems, enchantment names, tiers, slot compatibility and published Enchanter prices. It does **not** contain an imported copy of CosmicPE's proprietary world files or exact builds.
 
@@ -11,6 +17,16 @@ This is an original CosmicPE-inspired reconstruction. It uses public CosmicPE wi
 - Warzone deaths cost 2 faction power. Claims exceeding remaining power can be overclaimed by rivals.
 - `/f top` tracks placed spawners and selected valuable blocks in claimed chunks.
 - Gear menu → Cosmic Leather GSets: Phantom (Speed I full-set bonus) and Yeti (Resistance I full-set bonus), 12,000 XP each.
+
+## What's in it now
+
+- **All 230 enchants live** — registry + dispatcher + calculator, not just catalogue entries. 247 merged entries incl. customs.
+- **LMS, KOTH (5-min hold), Envoy, bosses, End + Timeless Dragon, outposts, strongholds** — see Warzone events below.
+- **Escrow** — `/escrow` safe trades: item-for-money, item-for-item, big money, G-Sets / God Sets / spawners / crate keys, faction ownership transfers. Deposits locked, both confirm, expiry auto-refund, disputes frozen for staff, public listings, reputation, 2% fee.
+- **Solo journey** — `/solo`: 8 stages, daily goals, rival ladder, 10-wave dungeon, bounties, collections. Faction members can party in — shared progress, scaled difficulty, shared rewards.
+- **Big-brain AI** — AI factions with personalities, planning, memory, grudges, team fights, and a grind → gear → God Set → PvP loop. Bots pearl, pot, gapple, strafe, kite, flank and retreat like real players.
+- **Fun layer** — first-join journey ($4,500 + 23 XP + 10 Quest Tokens), daily streaks, `/events` board, kill feed + killstreaks, NPC chatter, spawn life, hub hotbar.
+- **Ranks, quests, kits, crates, AH, vaults, duels, warps, cannoning, item mods, sockets, 36 masks, soul trinkets, Holy Water, Titan Attributes** — all wired, see `docs/COSMICPE-SYSTEMS-AUDIT-2026-12-11.md`.
 
 ## Autonomous AI faction economy and warfare
 
@@ -40,8 +56,10 @@ This is an original CosmicPE-inspired reconstruction. It uses public CosmicPE wi
 
 ## Warzone events
 
-- Hourly Envoy schedule: 24 physical loot chests spawn across the central Warzone with diamonds, golden apples, tiered book vouchers, White Scrolls and occasional Enchantment Orbs.
-- KOTH schedule: a central beacon event begins every 20 minutes, runs for up to 10 minutes and requires a 2-minute hold. Capture awards 500 XP, 8 diamonds, 4 golden apples and a Legendary book voucher.
+- Hourly Envoy schedule: 15–30 physical loot chests (scaled by warzone population, none if the warzone is empty) every 30 minutes, weighted tiers Simple 50% / Unique 31% / Elite 25% / Ultimate 18% / Legendary 7% / Heroic 6.55% / Godly 2% (plugin default). Elite+ chests spawn an Undead Guardian. `/envoy time` shows the next drop.
+- KOTH schedule: a central beacon event begins every 20 minutes, runs for up to 10 minutes and requires a real 5-minute hold (progress +1/tick, cap 6000). Milestones at 50% and 75%. Space Demons every 3 minutes, 200 HP, 6–16 damage scaling with capture progress. Capture awards 500 XP, 8 diamonds, 4 golden apples, a Legendary book voucher and 2,000 faction points (wiki base). `/koth` shows status, `/koth loot` the loot.
+- LMS (Last Man Standing): a 24/7 round arena in the warzone near spawn (radius 25). Longest timer is the capturer; leaving, death or disconnect resets the timer. The capturer is paid scaling money and XP every minute (proximity multipliers 1.0×/1.1×/1.25×/1.5×, wiki; base $100/min is a plugin default), an Elite/Ultimate/Legendary envoy chest every 5 minutes, and one boss every hour picked by wiki chances (Brood Mother / King Slime / Undead Assassin 29.27% each, Plague Bloater 9.76%, Yijki 2.44%). `/lms` and `/lms top`.
+- Warzone bosses: all five wiki bosses rotate (Brood Mother 300 HP, King Slime 300, Undead Assassin 400, Plague Bloater 300, Yijki 400 — scaled to this server's health scale; wiki lists 1500/2000 HP). Per-boss rewards and faction points (wiki base ×5: 465/500/605/510/645). Boss Eggs spawn a chosen boss in the warzone.
 - Admin test: `/network eventcheck` spawns a test Envoy wave and activates KOTH immediately.
 
 ## Main gameplay loop
@@ -102,8 +120,10 @@ This is an original CosmicPE-inspired reconstruction. It uses public CosmicPE wi
 - Enchanted books can be applied to durable gear with `/ces apply <inventory-slot>` while the book is held.
 - Implemented utility items: White Scroll, Magic Dust, Randomization Scroll, Black Scroll, Transmog Scroll and Enchantment Orb.
 - `/ces <item-type>` searches the official slot metadata, e.g. `/ces pickaxe`, `/ces sword` or `/ces armor`.
-- Fifteen selected combat enchantments currently have live PvP proc handlers: Confusion, Berserk, Molten, Lifesteal, Vampire, Bleed, Trap, Snare, Poison, Venom, Deathbringer, Execute, Armored, Tank and Arrow Deflect.
-- The remaining 212 official entries are catalogue/reference entries only. Their individual combat effects are not yet implemented; they are deliberately excluded from random book redemption so the server does not sell non-functional books.
+- All 230 CosmicPE enchantments have live effects (registry + dispatcher + calculator), not just catalogue entries. The 17 repo-custom entries are covered too (247 merged).
+- Every player starts with $1,000 (wiki) and a daily `/kit starter` (food, building blocks, Special Chest with a 50% spawner chance). `/bal` alias, `/sell hand|all` at shop prices +5% (wiki buff).
+- Spawners use the wiki 20-mob table (values $65,000–$5,000,000, points, HP, XP). Shop sells Mystery Spawner $3,000,000 and the cheap types at wiki values, plus TNT ($50, plugin default — wiki gives no price) and all spawner-loot sell prices (Snowman Soul $3,600 wiki, rest plugin defaults). `/f points` and `/f chunk` added.
+- G-Sets use wiki Custom Armor heroic bonuses (Phantom +55% out / +25% damage taken, Engineer −35% in, Dimensional Traveler +30% out, Dragon Slayer +15%/−15%, Ranger +50% bow out / −25% bow in, Mother of Yijki −35% in, KOTH +20% PvP / +20% PvE). Ancient and Mutant are implemented (Leviathan's Curse, Scorched Ripple). Armor Set Crystals carry real per-set bonuses, Omni Crystals make a piece a set wildcard, and the Tinkerer (trade a book for Secret Dust) and Alchemist (`/alchemist combine/dust`, wiki XP/rate formulas) are implemented. Black Scroll extracted books now carry 100% destroy rate (wiki).
 - The older 22 experimental definitions remain as a compatibility fallback and are not presented as the official CosmicPE list.
 
 ## Gear and healing
@@ -138,7 +158,7 @@ This is an original CosmicPE-inspired reconstruction. It uses public CosmicPE wi
 - Twenty captain sentries are visible at bases, and four player companions follow the human player. The 298 roster records are not 298 simultaneously spawned NPCs.
 - Companion and 5v5 movement use bounded local A* routing when obstructed, including one-block step-up/step-down planning. This is not full-world 3D navigation; searches are limited to a small loaded area and do not trigger chunk generation. Role-specific formation spacing is implemented; live terrain and player-controlled movement still need validation.
 - Autonomous skirmishes are small 2v2 central-Warzone events, not full 298-agent faction wars or base sieges. Their NPC count is capped at four per event.
-- Only 15 of 227 official CosmicPE enchantments have active combat procs. The other 212 remain reference-only.
+- All 230 CosmicPE enchantments have live effects — see `docs/COSMICPE-SYSTEMS-AUDIT-2026-12-11.md`.
 - The derp rescue charge listener, companion follow/rescue logic, book purchasing/application and PvP procs still require a live Bedrock player integration test. Server-side smoke tests do not prove the full player interaction flow.
 - No client-side cheats, injectors or memory manipulation are required for this server.
 

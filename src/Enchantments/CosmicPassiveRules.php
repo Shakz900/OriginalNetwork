@@ -20,6 +20,13 @@ final class CosmicPassiveRules{
             $effects[]=['effect'=>'speed','amplifier'=>1];
             $effects[]=['effect'=>'regeneration','amplifier'=>0];
         }
+        // Data-driven passives from the effect registry (147 formerly
+        // reference-only enchants). Ids already handled above are skipped
+        // so no effect is applied twice.
+        $handled=['aquatic','glowing','obsidianshield','implants','gears','springs','curse','ender_shift'];
+        foreach(CosmicEnchantEffectCalculator::passiveEffects($enchants,$handled) as $fx){
+            $effects[]=['effect'=>$fx['effect'],'amplifier'=>$fx['amplifier']];
+        }
         return $effects;
     }
 }

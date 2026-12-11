@@ -28,9 +28,11 @@ final class AiFactionDirector{
         if(is_file($this->path)){
             $data = json_decode((string)file_get_contents($this->path), true);
             if(!is_array($data) || ($data["version"] ?? null) !== 1 || !is_array($data["factions"] ?? null) || !is_array($data["active_wars"] ?? null)){
-                throw new RuntimeException("AI faction director save is invalid; refusing to overwrite it.");
+                @copy($this->path, $this->path . ".corrupt-" . time() . ".bak");
+                $this->plugin->getLogger()->warning("AI faction director save was invalid; starting from a clean state. A backup was retained.");
+            }else{
+                $this->state = array_replace($this->state, $data);
             }
-            $this->state = array_replace($this->state, $data);
         }
         $this->state["relations"]=$this->state["relations"]??[];
         $this->state["campaigns"]=$this->state["campaigns"]??[];
@@ -41,8 +43,17 @@ final class AiFactionDirector{
                 "wood"=>0,"stone"=>0,"iron"=>0,"gold"=>0,"diamonds"=>0,
                 "buildings"=>0,"expansion"=>0,"scout_target"=>"","scout_strength"=>0,
                 "last_scout"=>0,"last_war"=>0,"war_score"=>0,"last_tick"=>0,"node_regen"=>0,"outpost_offsets"=>[],
-                "campaign_target"=>"","campaign_phase"=>"idle","campaign_started"=>0,"campaign_wins"=>0,"campaign_losses"=>0
+                "campaign_target"=>"","campaign_phase"=>"idle","campaign_started"=>0,"campaign_wins"=>0,"campaign_losses"=>0,
+                // Personality outcomes, persisted: grudges vs player factions,
+                // faction level/XP, last throttled chat line, player-raid staging,
+                // long-term fight memory (brain) and the current brain goal.
+                "grudges"=>[],"level"=>1,"xp"=>0,"last_chat"=>0,"last_grudge_decay"=>0,
+                "player_raid_target"=>"","player_raid_started"=>0,"memory"=>[],"goal"=>"grind"
             ], $this->state["factions"][$id] ?? []);
+            $this->state["factions"][$id]["grudges"]=is_array($this->state["factions"][$id]["grudges"]??null)?$this->state["factions"][$id]["grudges"]:[];
+            $this->state["factions"][$id]["memory"]=is_array($this->state["factions"][$id]["memory"]??null)?$this->state["factions"][$id]["memory"]:[];
+            $this->state["factions"][$id]["level"]=max(1,min(10,(int)($this->state["factions"][$id]["level"]??1)));
+            $this->state["factions"][$id]["xp"]=max(0,(int)($this->state["factions"][$id]["xp"]??0));
             $defaults=[[16,0],[0,16],[-16,0]];
             for($step=1;$step<=min(3,(int)$this->state["factions"][$id]["expansion"]);$step++){
                 if(!isset($this->state["factions"][$id]["outpost_offsets"][$step])){$this->state["factions"][$id]["outpost_offsets"][$step]=$defaults[$step-1];}
@@ -90,6 +101,13 @@ final class AiFactionDirector{
                 $data["iron"]+=(int)round(max(1,$workers*0.12)*$efficiency);
                 if($average>=0.68){$data["gold"]+=max(1,(int)floor($workers/8));}
                 if($average>=0.78 && $workers>=12){$data["diamonds"]++;}
+                // Stockpiles are capped: gold/diamonds had no sink at all
+                // and iron fed war strength without limit.
+                $data["wood"]=min(500,(int)$data["wood"]);
+                $data["stone"]=min(500,(int)$data["stone"]);
+                $data["iron"]=min(200,(int)$data["iron"]);
+                $data["gold"]=min(100,(int)$data["gold"]);
+                $data["diamonds"]=min(20,(int)$data["diamonds"]);
                 $data["last_tick"]=$now;
             }
             if($now-(int)$data["last_scout"]>=300){
@@ -105,9 +123,29 @@ final class AiFactionDirector{
                         $faction["name"]." scouted ".$target["name"]." at ".(int)$distance." blocks; estimated strength ".$targetStrength,2);
                 }
             }
+            // The brain re-plans once a minute: one goal at a time, from gear,
+            // grudges, wars and live events — gear up, then grind, then fight.
+            $gearTotal=0.0;$gearCount=0;
+            foreach($faction["members"] as $member){$gearTotal+=(float)($member["gear_tier"]??0);++$gearCount;}
+            $topGrudge=$this->getTopGrudge($id,1);
+            $atWar=false;
+            foreach($this->state["active_wars"] as $war){if(in_array($id,[$war["a"],$war["b"]],true)){$atWar=true;break;}}
+            $stockpile=$this->getStockpile($id);
+            $data["goal"]=AiFactionBrain::chooseGoal($data,[
+                "avg_gear_tier"=>$gearCount>0?$gearTotal/$gearCount:0.0,
+                "at_war"=>$atWar,
+                "top_grudge"=>$topGrudge!==null?(int)$topGrudge["score"]:0,
+                "event"=>$this->plugin->getFactionCampaign()->isKothActive()?"koth":"",
+                "war_score"=>(int)($data["war_score"]??0),
+                "vault"=>(int)($faction["vault"]??0),
+                "stockpile_total"=>array_sum($stockpile),
+                "health_ratio"=>1.0,
+                "members"=>count($faction["members"]),
+            ]);
             unset($data);
         }
         $this->expandAndBuild($factions);
+        $this->decayGrudges($now);
         $this->regeneratePhysicalNodes();
         $this->startWarIfReady($factions,$now);
         $this->save();
@@ -115,14 +153,26 @@ final class AiFactionDirector{
 
     private function chooseScoutTarget(array $factions,int $index) : ?int{
         $best=null;$bestScore=PHP_FLOAT_MAX;
+        $self=$factions[$index];
+        $personality=AiFactionPersonality::forFaction((string)$self["id"]);
+        // Personality changes the maths, not just the flavour: raiders and
+        // opportunists hunt the weakest nearby faction, aggressives hunt the
+        // strongest/enemy, defensives and traders stay close to home.
+        $strengthWeight=match($personality["scout_preference"]){
+            "strongest"=>0.05,
+            "weakest"=>0.30,
+            default=>0.12,
+        };
         foreach($factions as $candidate=>$target){
             if($candidate===$index){continue;}
             $relation=$this->getRelation((string)$factions[$index]["id"],(string)$target["id"]);
-            if($relation==="ally"){continue;}
+            if($relation==="ally" || $relation==="truce"){continue;}
             $distance=hypot((int)$factions[$index]["base_x"]-(int)$target["base_x"],(int)$factions[$index]["base_z"]-(int)$target["base_z"]);
             $strength=count($target["members"])*10+(int)($target["power"]??0);
-            $bias=match($relation){"enemy"=>-900.0,"rival"=>-500.0,default=>0.0};
-            $score=$distance+($strength*0.12)+$bias;
+            $bias=match($relation){"enemy"=>-1200.0,"rival"=>-700.0,default=>0.0};
+            if($personality["scout_preference"]==="strongest"){$bias-=$strength*0.10;}
+            if($personality["scout_preference"]==="weakest"){$bias+=$strength*0.10;}
+            $score=$distance+($strength*$strengthWeight)+$bias;
             if($score<$bestScore){$bestScore=$score;$best=$candidate;}
         }
         return $best;
@@ -134,12 +184,19 @@ final class AiFactionDirector{
 
     public function getRelation(string $a,string $b):string{
         if($a===$b){return "ally";}
-        return (string)($this->state["relations"][$this->relationKey($a,$b)]["type"]??"neutral");
+        $relation=$this->state["relations"][$this->relationKey($a,$b)]??null;
+        if(!is_array($relation)){return "neutral";}
+        // A truce is a timed relation: once its expiry passes it is neutral.
+        if(($relation["type"]??"neutral")==="truce" && ($relation["until"]??0)>0 && time()>=(int)$relation["until"]){return "neutral";}
+        return (string)($relation["type"]??"neutral");
     }
 
     private function setRelation(string $a,string $b,string $type,string $reason=""):void{
-        if($a===$b||!in_array($type,["ally","rival","enemy","neutral"],true)){return;}
-        $this->state["relations"][$this->relationKey($a,$b)]=["type"=>$type,"since"=>time(),"reason"=>$reason];
+        if($a===$b||!in_array($type,["ally","rival","enemy","neutral","truce"],true)){return;}
+        $entry=["type"=>$type,"since"=>time(),"reason"=>$reason];
+        // Truces last one hour from the moment they are agreed.
+        if($type==="truce"){$entry["until"]=time()+3600;}
+        $this->state["relations"][$this->relationKey($a,$b)]=$entry;
     }
 
     private function seedDiplomacy():void{
@@ -158,6 +215,25 @@ final class AiFactionDirector{
 
     private function updateDiplomacy(array $factions,int $now):void{
         if($now-(int)$this->state["last_diplomacy"]<300){return;}
+        // Relations decay without interaction: alliances lapse after 7
+        // days, rivalries/enmities cool off after 14 days with no active
+        // war between the pair.
+        foreach($this->state["relations"] as $rkey=>$relation){
+            $type=(string)($relation["type"]??"neutral");
+            if($type==="neutral"){continue;}
+            $since=(int)($relation["since"]??$now);
+            $pair=explode("|",(string)$rkey,2);
+            $atWar=isset($this->state["active_wars"][$pair[0]."|".$pair[1]]) || isset($this->state["active_wars"][$pair[1]."|".$pair[0]]);
+            // Truces expire after their hour even without a war to break them.
+            if($type==="truce" && ($relation["until"]??0)>0 && $now>=(int)$relation["until"]){
+                $this->state["relations"][$rkey]=["type"=>"neutral","since"=>$now,"reason"=>"truce expired"];
+                continue;
+            }
+            $expiry=$type==="ally"?604800:1209600;
+            if($now-$since>=$expiry && !$atWar){
+                $this->state["relations"][$rkey]=["type"=>"neutral","since"=>$now,"reason"=>"relation lapsed through inactivity"];
+            }
+        }
         $enemySets=[];
         foreach($factions as $f){
             $id=(string)$f["id"];$enemySets[$id]=[];
@@ -224,11 +300,203 @@ final class AiFactionDirector{
 
     public function shutdown():void{$this->aiGateway->shutdown();}
 
+    // --- Player grudges: an AI faction remembers who hurt it. ---
+    /**
+     * Raise (or lower, with a negative $amount) this AI faction's grudge
+     * against a player faction. $playerFactionId is a real player-faction id,
+     * or "player:<uuid>" when the attacker has no faction. Score is clamped
+     * 0-100; 60+ is raid territory (see FactionCampaignService).
+     */
+    public function addGrudge(string $factionId,string $playerFactionId,int $amount) : void{
+        if($factionId==="" || $playerFactionId===""){return;}
+        $data=&$this->state["factions"][$factionId];
+        if(!is_array($data)){unset($data);return;}
+        $grudges=is_array($data["grudges"]??null)?$data["grudges"]:[];
+        $current=(int)($grudges[$playerFactionId]["score"]??0);
+        $score=max(0,min(100,$current+$amount));
+        if($score<=0){unset($grudges[$playerFactionId]);}
+        else{$grudges[$playerFactionId]=["score"=>$score,"updated"=>time()];}
+        $data["grudges"]=$grudges;
+        unset($data);
+        $this->save();
+    }
+
+    public function getGrudge(string $factionId,string $playerFactionId) : int{
+        return (int)($this->state["factions"][$factionId]["grudges"][$playerFactionId]["score"]??0);
+    }
+
+    /** All grudges for one AI faction: player-faction id => ["score"=>int,"updated"=>int]. */
+    public function getGrudges(string $factionId) : array{
+        $grudges=$this->state["factions"][$factionId]["grudges"]??[];
+        return is_array($grudges)?$grudges:[];
+    }
+
+    /** The player faction this AI faction hates most (null below $minScore). */
+    public function getTopGrudge(string $factionId,int $minScore=1) : ?array{
+        $best=null;$bestScore=$minScore-1;
+        foreach($this->getGrudges($factionId) as $target=>$grudge){
+            $score=(int)($grudge["score"]??0);
+            if($score>$bestScore){$bestScore=$score;$best=(string)$target;}
+        }
+        return $best===null?null:["target"=>$best,"score"=>$bestScore];
+    }
+
+    /** Grudges cool off: -1 point per faction every 10 minutes, down to 0. */
+    private function decayGrudges(int $now) : void{
+        $changed=false;
+        foreach($this->state["factions"] as $id=>&$data){
+            if(!is_array($data["grudges"]??null) || $data["grudges"]===[]){continue;}
+            if($now-(int)($data["last_grudge_decay"]??0)<600){continue;}
+            $data["last_grudge_decay"]=$now;
+            foreach($data["grudges"] as $target=>$grudge){
+                $score=max(0,(int)($grudge["score"]??0)-1);
+                if($score<=0){unset($data["grudges"][$target]);}
+                else{$data["grudges"][$target]["score"]=$score;}
+            }
+            $changed=true;
+        }
+        unset($data);
+        if($changed){$this->save();}
+    }
+
+    // --- Long-term fight memory (the brain's learning). ---
+    /**
+     * Record a fight outcome vs $opponentKey (player-faction id or
+     * "player:<uuid>"). Memory persists across restarts for days: the brain
+     * weighs recent losses heavily and old ones barely at all.
+     */
+    public function recordFightOutcome(string $factionId,string $opponentKey,bool $won) : void{
+        if($factionId==="" || $opponentKey===""){return;}
+        $data=&$this->state["factions"][$factionId];
+        if(!is_array($data)){unset($data);return;}
+        $memory=is_array($data["memory"]??null)?$data["memory"]:[];
+        $data["memory"]=AiFactionBrain::adaptAfterFight($memory,$opponentKey,$won,time());
+        unset($data);
+        $this->save();
+    }
+
+    /** Long-term fight memory for one AI faction (opponent key => record). */
+    public function getFactionMemory(string $factionId) : array{
+        $memory=$this->state["factions"][$factionId]["memory"]??[];
+        return is_array($memory)?$memory:[];
+    }
+
+    // --- Economy: the director stockpile is the AI factions' bank. ---
+    /** Current stockpile for one faction (what the brain spends on gear). */
+    public function getStockpile(string $factionId) : array{
+        $data=$this->state["factions"][$factionId]??[];
+        return [
+            "wood"=>(int)($data["wood"]??0),"stone"=>(int)($data["stone"]??0),
+            "iron"=>(int)($data["iron"]??0),"gold"=>(int)($data["gold"]??0),
+            "diamonds"=>(int)($data["diamonds"]??0),
+        ];
+    }
+
+    /** Spend stockpile resources; false (spending nothing) when unaffordable. */
+    public function spendResources(string $factionId,array $costs) : bool{
+        $data=&$this->state["factions"][$factionId];
+        if(!is_array($data)){unset($data);return false;}
+        foreach($costs as $resource=>$amount){
+            if((int)($data[$resource]??0)<(int)$amount){unset($data);return false;}
+        }
+        foreach($costs as $resource=>$amount){$data[$resource]=max(0,(int)($data[$resource]??0)-(int)$amount);}
+        unset($data);
+        $this->save();
+        return true;
+    }
+
+    // --- Faction level / XP: wars won, events contested, outposts held. ---
+    /** Award XP; level-ups need level*100 XP, cap level 10. Returns the new level. */
+    public function addFactionXp(string $factionId,int $amount,string $reason="") : int{
+        $data=&$this->state["factions"][$factionId];
+        if(!is_array($data)){unset($data);return 1;}
+        $level=max(1,min(10,(int)($data["level"]??1)));
+        $xp=max(0,(int)($data["xp"]??0))+$amount;
+        while($level<10 && $xp>=$level*100){$xp-=$level*100;++$level;}
+        $data["level"]=$level;$data["xp"]=$xp;
+        unset($data);
+        $this->save();
+        if($reason!==""){
+            $this->plugin->getHistory()->record("ai_faction_xp",$factionId,$factionId,$factionId,
+                $factionId." gained ".$amount." faction XP (".$reason."); now level ".$level,2);
+        }
+        return $level;
+    }
+
+    public function getFactionLevel(string $factionId) : int{
+        return max(1,min(10,(int)($this->state["factions"][$factionId]["level"]??1)));
+    }
+
+    /**
+     * Member-skill bonus from faction level: +0.02 per level above 1, capped
+     * at +0.18. The campaign service adds it to member skill when computing
+     * gear progression, so a levelled faction visibly crafts faster.
+     */
+    public function getSkillBonus(string $factionId) : float{
+        return min(0.18,($this->getFactionLevel($factionId)-1)*0.02);
+    }
+
+    // --- AI raids on player factions (staging; see FactionCampaignService). ---
+    /**
+     * Stage a raid: this AI faction will send a raiding party after the
+     * player faction $playerFactionId. The campaign service does the actual
+     * marching/fighting; the director only records the intent so it survives
+     * a restart and so only one raid is staged per faction at a time.
+     */
+    public function stagePlayerRaid(string $factionId,string $playerFactionId) : bool{
+        $data=&$this->state["factions"][$factionId];
+        if(!is_array($data) || $playerFactionId==="" || (string)($data["player_raid_target"]??"")!==""){unset($data);return false;}
+        $data["player_raid_target"]=$playerFactionId;
+        $data["player_raid_started"]=time();
+        $data["campaign_target"]=$playerFactionId;
+        $data["campaign_phase"]="raiding_player";
+        unset($data);
+        $this->save();
+        return true;
+    }
+
+    public function getPlayerRaidTarget(string $factionId) : string{
+        return (string)($this->state["factions"][$factionId]["player_raid_target"]??"");
+    }
+
+    /** Clear a staged/finished player raid (campaign service calls this). */
+    public function clearPlayerRaid(string $factionId) : void{
+        $data=&$this->state["factions"][$factionId];
+        if(!is_array($data)){unset($data);return;}
+        $data["player_raid_target"]="";$data["player_raid_started"]=0;
+        if((string)($data["campaign_phase"]??"")==="raiding_player"){$data["campaign_phase"]="idle";}
+        unset($data);
+        $this->save();
+    }
+
+    /**
+     * Throttled faction chat: at most one line per faction per 60 seconds.
+     * War declarations bypass the throttle (they are rare and must be seen).
+     */
+    public function announceAiChat(string $factionId,string $displayName,string $event,string $targetName="",string $eventName="",bool $force=false) : bool{
+        $now=time();
+        $last=(int)($this->state["factions"][$factionId]["last_chat"]??0);
+        if(!$force && !AiFactionChat::canAnnounce($last,$now)){return false;}
+        $line=AiFactionChat::pickLineFor($factionId,$displayName,$event,$targetName,$eventName,(int)floor($now/60));
+        if($line===""){return false;}
+        $this->state["factions"][$factionId]["last_chat"]=$now;
+        $this->plugin->getServer()->broadcastMessage($line);
+        $this->save();
+        return true;
+    }
+
     public function getAiStatus():array{
         $status=$this->aiGateway->getStatus();
         $status["relations"]=count($this->state["relations"]);
         $status["active_wars"]=count($this->state["active_wars"]);
         $status["alliances"]=0;$status["rivalries"]=0;
+        $status["grudges"]=0;$status["average_level"]=0.0;
+        $levelTotal=0;$levelCount=0;
+        foreach($this->state["factions"] as $factionState){
+            $status["grudges"]+=count(is_array($factionState["grudges"]??null)?$factionState["grudges"]:[]);
+            $levelTotal+=max(1,min(10,(int)($factionState["level"]??1)));++$levelCount;
+        }
+        if($levelCount>0){$status["average_level"]=round($levelTotal/$levelCount,2);}
         foreach($this->state["relations"] as $relation){
             if(($relation["type"]??"")==="ally"){++$status["alliances"];}
             elseif(($relation["type"]??"")==="rival"){++$status["rivalries"];}
@@ -239,7 +507,7 @@ final class AiFactionDirector{
     public function getSkirmishPair(array $factions):?array{
         $rivals=[];$fallback=[];
         foreach($factions as $i=>$a){foreach($factions as $j=>$b){
-            if($j<=$i||$this->getRelation((string)$a["id"],(string)$b["id"])==="ally"){continue;}
+            if($j<=$i||$this->getRelation((string)$a["id"],(string)$b["id"])==="ally" || $this->getRelation((string)$a["id"],(string)$b["id"])==="truce"){continue;}
             $pair=[$i,$j];
             if($this->getRelation((string)$a["id"],(string)$b["id"])==="rival"){$rivals[]=$pair;}else{$fallback[]=$pair;}
         }}
@@ -247,7 +515,20 @@ final class AiFactionDirector{
         return $pool===[]?null:$pool[array_rand($pool)];
     }
 
+    /**
+     * Outpost floor Y, taken from the campaign Warzone once its map is built.
+     * Returns null while the map is not ready, so callers defer expansion
+     * instead of building at the uninitialised default floorY (4).
+     */
+    private function getOutpostFloorY() : ?int{
+        $campaign=$this->plugin->getFactionCampaign();
+        if(!$campaign->isReady()){return null;}
+        return $campaign->getFloorY();
+    }
+
     private function expandAndBuild(array $factions) : void{
+        $floorY=$this->getOutpostFloorY();
+        if($floorY===null){return;}
         $world=$this->plugin->getWorldRegistry()->ensureLoaded("factions");
         foreach($factions as $faction){
             $id=(string)$faction["id"];$data=&$this->state["factions"][$id];
@@ -273,7 +554,7 @@ final class AiFactionDirector{
                 $built=$this->buildWatchtower($world,$x,$z);
                 if(!$built){
                     $centreX=(($x>>4)<<4)+8;$centreZ=(($z>>4)<<4)+8;
-                    $built=$world->getBlockAt($centreX,9,$centreZ)->getName()===VanillaBlocks::IRON()->getName();
+                    $built=$world->getBlockAt($centreX,$floorY+1,$centreZ)->getName()===VanillaBlocks::IRON()->getName();
                     if(!$built){$this->plugin->getFactionTerritory()->releaseAiClaim($world->getFolderName(),$x,$z,$id);continue;}
                 }
                 $chosen=[$dx,$dz];
@@ -285,12 +566,15 @@ final class AiFactionDirector{
             $data["expansion"]=$step;$data["buildings"]++;
             $this->plugin->getHistory()->record("ai_construction",$id,$id,"",
                 $faction["name"]." expanded to a strategic outpost at offset ".$chosen[0].", ".$chosen[1]." and started watchtower ".$step,3);
+            $this->announceAiChat($id,(string)$faction["name"],"expansion");
             unset($data);
         }
     }
 
     private function buildWatchtower(World $world,int $claimX,int $claimZ) : bool{
-        $x=(($claimX>>4)<<4)+8;$z=(($claimZ>>4)<<4)+8;$y=8;
+        $floorY=$this->getOutpostFloorY();
+        if($floorY===null){return false;}
+        $x=(($claimX>>4)<<4)+8;$z=(($claimZ>>4)<<4)+8;$y=$floorY;
         // Do not overwrite existing map structures or player-built blocks.
         for($dx=-1;$dx<=1;$dx++){
             for($dz=-1;$dz<=1;$dz++){
@@ -342,9 +626,11 @@ final class AiFactionDirector{
         $claimX=(int)$faction["base_x"]+$dx;$claimZ=(int)$faction["base_z"]+$dz;
         $centreX=(($claimX>>4)<<4)+8;$centreZ=(($claimZ>>4)<<4)+8;
         $world=$this->plugin->getWorldRegistry()->ensureLoaded("factions");
-        $block=$world->getBlockAt($centreX+$ox,8,$centreZ+$oz);
+        $floorY=$this->getOutpostFloorY();
+        if($floorY===null){unset($data);return false;}
+        $block=$world->getBlockAt($centreX+$ox,$floorY,$centreZ+$oz);
         if($block->getName()!==$name){unset($data);return false;}
-        $world->setBlockAt($centreX+$ox,8,$centreZ+$oz,VanillaBlocks::AIR());
+        $world->setBlockAt($centreX+$ox,$floorY,$centreZ+$oz,VanillaBlocks::AIR());
         $data[$resource]+=$amount;
         unset($data);
         $this->save();
@@ -353,6 +639,8 @@ final class AiFactionDirector{
 
     /** Regenerate depleted physical nodes on a five-minute cycle; workers must mine them. */
     private function regeneratePhysicalNodes() : void{
+        $floorY=$this->getOutpostFloorY();
+        if($floorY===null){return;}
         $now=time();$world=$this->plugin->getWorldRegistry()->ensureLoaded("factions");
         $factions=$this->plugin->getFactionCampaign()->getFactions();
         foreach($factions as $faction){
@@ -364,7 +652,7 @@ final class AiFactionDirector{
                 $stepNumber=$step+1;[$dx,$dz]=$data["outpost_offsets"][$stepNumber]??$offsets[$step];$claimX=(int)$faction["base_x"]+$dx;$claimZ=(int)$faction["base_z"]+$dz;
                 $centreX=(($claimX>>4)<<4)+8;$centreZ=(($claimZ>>4)<<4)+8;
                 foreach($nodes as [$ox,$oz,$block]){
-                    if($world->getBlockAt($centreX+$ox,8,$centreZ+$oz)->getTypeId()===VanillaBlocks::AIR()->getTypeId()){$world->setBlockAt($centreX+$ox,8,$centreZ+$oz,$block);}
+                    if($world->getBlockAt($centreX+$ox,$floorY,$centreZ+$oz)->getTypeId()===VanillaBlocks::AIR()->getTypeId()){$world->setBlockAt($centreX+$ox,$floorY,$centreZ+$oz,$block);}
                 }
             }
             $data["node_regen"]=$now;unset($data);
@@ -377,14 +665,19 @@ final class AiFactionDirector{
         foreach($factions as $index=>$faction){
             $data=$this->state["factions"][(string)$faction["id"]];
             if($now-(int)$data["last_war"]<1800 || (string)$data["scout_target"]===""){continue;}
+            $personality=AiFactionPersonality::forFaction((string)$faction["id"]);
             $targetId=(string)$data["scout_target"];
             foreach($factions as $targetIndex=>$target){
-                if((string)$target["id"]!==$targetId || $targetIndex===$index || $this->getRelation((string)$faction["id"],$targetId)==="ally"){continue;}
+                if((string)$target["id"]!==$targetId || $targetIndex===$index){continue;}
+                $relation=$this->getRelation((string)$faction["id"],$targetId);
+                if($relation==="ally" || $relation==="truce"){continue;}
                 $targetData=$this->state["factions"][$targetId]??[];
-                $attackerStrength=count($faction["members"])*10+(int)($faction["power"]??0)+(int)$data["iron"]*2;
-                $defenderStrength=count($target["members"])*10+(int)($target["power"]??0)+(int)($targetData["iron"]??0)*2;
+                $attackerStrength=count($faction["members"])*10+(int)($faction["power"]??0)+min(50,(int)$data["iron"])*2;
+                $defenderStrength=count($target["members"])*10+(int)($target["power"]??0)+min(50,(int)($targetData["iron"]??0))*2;
                 $ratio=$attackerStrength/max(1,$defenderStrength);
-                if($ratio>=0.62 && $ratio<=1.65){
+                // Personality sets the war window: aggressives fight up or
+                // down, traders need a clear advantage, defensives need odds.
+                if($ratio>=(float)$personality["war_min"] && $ratio<=(float)$personality["war_max"]){
                     $candidates[]=["a"=>$index,"b"=>$targetIndex,"score"=>abs(1.0-$ratio)];
                 }
             }
@@ -405,7 +698,8 @@ final class AiFactionDirector{
         $this->state["factions"][(string)$b["id"]]["campaign_started"]=$now;
         $this->plugin->getHistory()->record("ai_war_declared",(string)$a["id"],(string)$b["id"],(string)$a["id"],
             $a["name"]." declared an autonomous war on ".$b["name"]." after scouting their defences",7);
-        $this->plugin->getServer()->broadcastMessage("§c§lAI FACTION WAR §r§f".$a["name"]." §7has declared war on §f".$b["name"]."§7!");
+        // War declarations are rare and must be seen: forced past the chat throttle.
+        $this->announceAiChat((string)$a["id"],(string)$a["name"],"war_declared",(string)$b["name"],"",true);
     }
 
     /** Admin-triggered war declaration used for controlled live testing and event orchestration. */
@@ -451,7 +745,14 @@ final class AiFactionDirector{
             if(!in_array($winnerId,[$war["a"],$war["b"]],true) || !in_array($loserId,[$war["a"],$war["b"]],true)){continue;}
             $this->state["factions"][$winnerId]["war_score"]+=3;
             $this->state["factions"][$loserId]["war_score"]=max(0,(int)$this->state["factions"][$loserId]["war_score"]-1);
-            $this->setRelation($winnerId,$loserId,"rival","post-war rivalry");
+            // Defensive and trader losers sue for peace instead of nursing a
+            // rivalry: a one-hour truce neither side may break with a new war.
+            $loserPersonality=AiFactionPersonality::archetype($loserId);
+            if(AiFactionPersonality::offersTruceOnLoss($loserPersonality)){
+                $this->setRelation($winnerId,$loserId,"truce","post-war truce offered by the losing faction");
+            }else{
+                $this->setRelation($winnerId,$loserId,"rival","post-war rivalry");
+            }
             $this->state["factions"][$winnerId]["campaign_wins"]=(int)($this->state["factions"][$winnerId]["campaign_wins"]??0)+1;
             $this->state["factions"][$loserId]["campaign_losses"]=(int)($this->state["factions"][$loserId]["campaign_losses"]??0)+1;
             $this->state["factions"][$winnerId]["campaign_phase"]="victory";
@@ -459,6 +760,20 @@ final class AiFactionDirector{
             unset($this->state["active_wars"][$key]);
             $this->plugin->getHistory()->record("ai_war_result",$winnerId,$loserId,$winnerId,
                 $winnerId." won its autonomous campaign against ".$loserId,6);
+            $winnerName=$winnerId;$loserName=$loserId;
+            foreach($this->plugin->getFactionCampaign()->getFactions() as $faction){
+                if((string)$faction["id"]===$winnerId){$winnerName=(string)$faction["name"];}
+                if((string)$faction["id"]===$loserId){$loserName=(string)$faction["name"];}
+            }
+            // Wars level factions up: the winner learns the most.
+            $this->addFactionXp($winnerId,120,"war won vs ".$loserId);
+            $this->addFactionXp($loserId,20,"war lost vs ".$winnerId);
+            $this->announceAiChat($winnerId,$winnerName,"war_won",$loserName,"",true);
+            if($this->getRelation($winnerId,$loserId)==="truce"){
+                $this->announceAiChat($loserId,$loserName,"truce",$winnerName);
+            }else{
+                $this->announceAiChat($loserId,$loserName,"war_lost",$winnerName);
+            }
             $this->save();
             return;
         }
@@ -474,6 +789,8 @@ final class AiFactionDirector{
         $this->state["factions"][(string)$war["b"]]["campaign_phase"]="stalemate";
         $this->plugin->getHistory()->record("ai_war_draw",(string)$war["a"],(string)$war["b"],"",
             "Autonomous war ended in a draw after the battle timer expired",3);
+        $this->addFactionXp((string)$war["a"],30,"war draw vs ".(string)$war["b"]);
+        $this->addFactionXp((string)$war["b"],30,"war draw vs ".(string)$war["a"]);
         $this->save();
     }
     public function getFactionState(string $factionId) : array{
