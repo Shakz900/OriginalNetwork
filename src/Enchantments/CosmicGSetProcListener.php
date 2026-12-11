@@ -435,6 +435,24 @@ final class CosmicGSetProcListener implements Listener{
             if(!$this->tryDefinitionProc($attacker,$kdef,(int)$killLevel)){continue;}
             CosmicEnchantDispatcher::applyKillProc($attacker,$event->getEntity(),[$killId=>(int)$killLevel],$this->plugin);
         }
+        // Rot and Decay: killing a player leaves a Rotten Corpse at the
+        // victim's position (lifetime 20+2s/level, radius 3+0.5/level,
+        // 2 durability/s per level to enemies in range). No proc roll:
+        // the kill itself is the trigger, like the wiki's corpse spawn.
+        $armorEnchants=[];
+        foreach($attacker->getArmorInventory()->getContents() as $piece){
+            foreach(CosmicEnchantItemCodec::readItem($piece) as $aid=>$alevel){$armorEnchants[$aid]=max((int)($armorEnchants[$aid]??0),(int)$alevel);}
+        }
+        $rotLevel=(int)($armorEnchants["rot_and_decay"]??0);
+        if($rotLevel>0 && $event->getEntity() instanceof Player){
+            $pos=$event->getEntity()->getPosition();
+            DecayService::spawnCorpse($attacker instanceof Player ? $attacker->getUniqueId()->toString() : "npc:".$attacker->getId(),$event->getEntity()->getWorld()->getFolderName(),(int)floor($pos->x),(int)floor($pos->y),(int)floor($pos->z),$rotLevel,time());
+            $this->notify($attacker,"§2Rotten Corpse spawned");
+        }
+        // A corpse is left even if the victim was the killer's own bleed
+        // victim: clear the victim's bleed state on death so it cannot
+        // tick (or heal a Blood Lust wearer) after respawn.
+        BleedService::remove(BleedService::keyFor($event->getEntity()));
         CosmicEnchantDispatcher::applyAllyDeathProcs($event->getEntity(),$this->plugin);
     }
         public function onPearlUse(PlayerInteractEvent $event) : void{

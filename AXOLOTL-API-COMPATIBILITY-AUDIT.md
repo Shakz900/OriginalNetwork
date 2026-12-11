@@ -637,6 +637,30 @@ features removed. Full detail in docs/CHUNK-2-2026-12-11.md.
 - **F42 — P0 — `BlockPlaceEvent::getBlock()` does not exist in 5.51.3.**
   `SpawnerStackListener::onPlace` used it. Fix: transaction blocks
   (same pattern as gate F23).
+
+## Appendix — in-server behaviour-test finding F43 (2026-12-11, found by the deception/missing-logic run)
+
+- **F43 — P0 — stale `TickBudget` silently disabled the whole chunk-2
+  minute tick on a live server.** `Main.php` built ONE `TickBudget` at
+  enable (line 421) and `tickChunk2()` reused it (`$this->tickBudget ??
+  new TickBudget()`). A `TickBudget` measures elapsed time from its own
+  construction, so 8ms after enable `hasBudget()` is false FOREVER and
+  the per-faction loop breaks before the first faction on every run —
+  no error, no log line, no crash. Consequence: AI jackpot buys, AI
+  production runs and /ah listings NEVER executed on a live server,
+  even though the unit tests (which build a fresh budget per check)
+  passed and the chunk-2 load test measured the tick as "well under
+  5ms" (measured with a fresh budget, not the stored one). Found by
+  the in-server test: after ~8 minutes unpaused the director had
+  gathered real stockpiles (wood 236 / stone 306 / iron 100 / gold 4)
+  but `ai_production.json` had never been written once (mtime still
+  the first run) and `productionLog` was empty. Fix: `tickChunk2()`
+  constructs a fresh `TickBudget` at the start of every run (and
+  refreshes the stored one so `getTickBudget()` stays meaningful).
+  Regression checks added in `tests/chunk2.php` (a budget built at
+  enable has no budget left 60s later; a fresh budget has the full
+  8ms). Suite 1836 PASS after the fix. Re-verified in-server — see
+  docs/MISSING-LOGIC-2026-12-11.md "In-server behaviour test".
 - **Re-verification (chunk 2):** `php -l` clean 297/297 on PHP 8.4.28;
   `tests/run.php` 1158 PASS; PHPUnit 29 tests / 113 assertions OK;
   PHPStan level 5 vs the real phar 277 errors, 0 unknown-class /

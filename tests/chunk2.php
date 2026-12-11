@@ -288,6 +288,16 @@ check($budget->elapsedMs(1005.0) === 5.0 && $budget->remainingMs(1005.0) === 3.0
 check(!$budget->hasBudget(1009.0), "tick budget: over 8ms the budget is exhausted");
 check(TickBudget::thinksPerTick(0.5) === 16, "tick budget: 16 AI can think per tick at 0.5ms each");
 check(TickBudget::budgetShare() === 0.16, "tick budget: the AI budget is 16% of the 50ms tick");
+// REGRESSION (in-server test 2026-12-11, bug F43): Main built ONE
+// TickBudget at enable and reused it in every tickChunk2() run. A
+// TickBudget measures elapsed time from construction, so 8ms after
+// enable hasBudget() is false FOREVER and the per-faction loop breaks
+// before the first faction — AI jackpot buys, AI production and /ah
+// listings never ran on a live server, silently. The fix is a fresh
+// budget per tickChunk2() run; these checks pin why reuse is broken.
+$staleBudget = new TickBudget(1000.0);
+check(!$staleBudget->hasBudget(1000.0 + 60000.0), "tick budget: a budget built at enable has NO budget left 60s later — reusing it starves every faction (F43)");
+check((new TickBudget())->hasBudget(), "tick budget: a fresh budget per tick has the full 8ms (F43 fix)");
 
 // ---- Arcade rules ----
 check(ArcadeRules::canEnterSafeZoneInCombat() && !ArcadeRules::canPearlIntoSafeZone(), "arcade: SafeZone allows combat entry, blocks pearls in");

@@ -64,8 +64,8 @@ final class AiProductionService{
         "brew_potion" => ["inputs" => ["nether_wart" => 1, "gold_ingot" => 1], "output" => "strength_potion", "outputCount" => 2, "value" => 120],
     ];
 
-    /** @var array{version: int, nextProductionId: int, factions: array<string, array<string, mixed>>, productionLog: array<int, array<string, mixed>>} */
-    private array $state = ["version" => 1, "nextProductionId" => 1, "factions" => [], "productionLog" => []];
+    /** @var array{version: int, nextProductionId: int, factions: array<string, array<string, mixed>>, productionLog: array<int, array<string, mixed>>, gatherLog: array<int, array<string, mixed>>} */
+    private array $state = ["version" => 1, "nextProductionId" => 1, "factions" => [], "productionLog" => [], "gatherLog" => []];
     private string $path;
 
     public function __construct(string $path){
@@ -78,7 +78,7 @@ final class AiProductionService{
         $decoded = json_decode((string)file_get_contents($this->path), true);
         if(!is_array($decoded) || ($decoded["version"] ?? null) !== 1 || !is_array($decoded["factions"] ?? null)){
             @copy($this->path, $this->path . ".corrupt-" . time() . ".bak");
-            $this->state = ["version" => 1, "nextProductionId" => 1, "factions" => [], "productionLog" => []];
+            $this->state = ["version" => 1, "nextProductionId" => 1, "factions" => [], "productionLog" => [], "gatherLog" => []];
             $this->save(); return;
         }
         $this->state = array_replace($this->state, $decoded);
@@ -219,6 +219,21 @@ final class AiProductionService{
     }
 
     /**
+     * One player's trade memory summed across ALL AI factions — used by
+     * /network rep's deception warning. A repeat scammer is never treated
+     * as unknown just because the viewer asks a faction that never met them.
+     */
+    public function playerMemoryAcrossFactions(string $playerUuid) : array{
+        $total = ["honoured" => 0, "broken" => 0, "scam" => 0, "scam_attempt" => 0, "helped" => 0];
+        foreach($this->state["factions"] as $faction){
+            $mem = $faction["playerMemory"][$playerUuid] ?? null;
+            if(!is_array($mem)){ continue; }
+            foreach($total as $key => $value){ $total[$key] = $value + (int)($mem[$key] ?? 0); }
+        }
+        return $total;
+    }
+
+    /**
      * Price multiplier the AI offers a player: a trusted trader (3+
      * honoured, no scams) gets 0.95 (5% better); a player who broke a deal
      * pays 1.25; a scammer pays 1.5 and may be refused outright by
@@ -239,5 +254,78 @@ final class AiProductionService{
     /** @return array<int, array<string, mixed>> recent production, newest last. */
     public function productionLog() : array{
         return array_reverse($this->state["productionLog"]);
+    }
+
+    // ---- Gather history (AI physical work, 2026-12-11) ----
+
+    /**
+     * Record a gather event in the production history. $kind is
+     * "physical" (a visible agent broke a real node) or "simulated"
+     * (cheap tick growth far from players). The entry carries the
+     * gatherer, time and location so a player can audit where every
+     * resource came from. Does not itself credit the stockpile —
+     * callers credit via gather() so the history and the stockpile
+     * can never disagree about the amount.
+     */
+    public function recordGather(string $factionId, string $resource, int $amount, string $gatherer, string $location, string $kind, int $now) : array{
+        $entry = [
+            "kind" => $kind === "physical" ? "physical" : "simulated",
+            "faction" => $factionId, "resource" => $resource, "amount" => max(0, $amount),
+            "gatherer" => $gatherer, "location" => $location, "gatheredAt" => $now,
+        ];
+        $this->state["gatherLog"][] = $entry;
+        if(count($this->state["gatherLog"]) > 1000){
+            $this->state["gatherLog"] = array_slice($this->state["gatherLog"], -1000);
+        }
+        $this->save();
+        return $entry;
+    }
+
+    /** @return array<int, array<string, mixed>> recent gathers, newest first. */
+    public function gatherLog() : array{
+        return array_reverse($this->state["gatherLog"] ?? []);
+    }
+
+    /**
+     * Spend faction funds, refusing when the spend would take funds
+     * below the essential reserve. Returns false (spending nothing)
+     * when unaffordable.
+     */
+    public function spendFunds(string $factionId, int $amount) : bool{
+        $f = $this->state["factions"][$factionId] ?? null;
+        if($f === null || $amount < 0){ return false; }
+        if((int)($f["funds"] ?? 0) - $amount < self::ESSENTIAL_RESERVE){ return false; }
+        $f["funds"] -= $amount;
+        $this->state["factions"][$factionId] = $f;
+        $this->save();
+        return true;
+    }
+
+    /**
+     * Craft $count copies of a recipe (AI physical work, 2026-12-11).
+     * Pre-checks the TOTAL inputs for all $count runs and the hourly
+     * rate-cap headroom before consuming anything, so a failed craft
+     * is clean: nothing consumed, nothing produced. Returns the list
+     * of produced items, or null when the recipe is unknown, $count
+     * is invalid, inputs are insufficient, or the rate cap is hit.
+     * Each run goes through produce(), so every item keeps its unique
+     * production id and source history.
+     */
+    public function craftItem(string $factionId, string $recipeId, int $count, int $now) : ?array{
+        $recipe = self::RECIPES[$recipeId] ?? null;
+        if($recipe === null || $count < 1){ return null; }
+        $f = $this->state["factions"][$factionId] ?? null;
+        if($f === null){ return null; }
+        if($this->runsInLastHour($factionId, $now) + $count > self::MAX_RUNS_PER_HOUR){ return null; }
+        foreach($recipe["inputs"] as $res => $need){
+            if(((int)($f["stockpile"][$res] ?? 0)) < $need * $count){ return null; }
+        }
+        $produced = [];
+        for($i = 0; $i < $count; $i++){
+            $item = $this->produce($factionId, $recipeId, $now);
+            if($item === null){ return null; } // Unreachable after the pre-checks; fail closed.
+            $produced[] = $item;
+        }
+        return $produced;
     }
 }

@@ -64,6 +64,7 @@ final class UnifiedReputationService{
         "war_kill" => 1,
         "betrayal" => -15,
         "scam" => -20,
+        "middleman_scam" => -35,
         "scam_attempt" => -8,
         "escrow_disputed" => -5,
         "escrow_cancelled" => -1,

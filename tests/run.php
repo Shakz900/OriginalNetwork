@@ -1874,4 +1874,15 @@ check(DerpTactics::derpFightWorthIt(0.9, 100, 10) && !DerpTactics::derpFightWort
 // End, spawners, strongholds, Stellar Well). Standalone: php tests/chunk2.php
 require_once __DIR__ . '/chunk2.php';
 
+// Deception / middlemen / jackpot cap / parties / missing enchants /
+// AI physical work / base defence (2026-12-11). Each file is standalone
+// runnable too (php tests/<name>.php) and guards its check() helper.
+require_once __DIR__ . '/jackpot-cap.php';
+require_once __DIR__ . '/deception.php';
+require_once __DIR__ . '/middlemen.php';
+require_once __DIR__ . '/parties-teammodes.php';
+require_once __DIR__ . '/enchants-missing.php';
+require_once __DIR__ . '/ai-physical.php';
+require_once __DIR__ . '/base-upgrades.php';
+
 echo "ALL PRACTICE, BOT AND ENCHANTMENT DOMAIN TESTS PASSED" . PHP_EOL;

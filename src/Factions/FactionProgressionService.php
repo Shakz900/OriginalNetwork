@@ -77,7 +77,75 @@ final class FactionProgressionService{
     }
 
     public function upgradeLevel(string $factionId, string $upgrade) : int{
-        return max(0, min(5, (int)($this->entry($factionId)["upgrades"][$upgrade] ?? 0)));
+        return max(0, min(FactionUpgradeCatalog::MAX_LEVEL, (int)($this->entry($factionId)["upgrades"][$upgrade] ?? 0)));
+    }
+
+    /**
+     * Wiki-named "Max Friendly Relations" /f upgrade (Factions Overview
+     * §1.2 / changelog: "increases the faction relations limit to 2").
+     * PLUGIN DECISION: base ally limit is 1, +1 per level (max 5 -> 6).
+     * Level 1 therefore gives a limit of 2, matching the wiki figure.
+     * Consumed by the diplomacy accept path — see
+     * docs/BASE-DEFENCE-UPGRADES-2026-12-11.md for the wiring snippet
+     * (FactionDiplomacyService is outside this piece's area).
+     */
+    public function allyLimit(string $factionId) : int{
+        return FactionUpgradeCatalog::BASE_ALLY_LIMIT + $this->upgradeLevel($factionId, "relations");
+    }
+
+    /**
+     * Pure: count a faction's current allies from a relations map keyed
+     * "factionA|factionB" (sorted ids, FactionDiplomacyService::key())
+     * with ["type" => "ally"|"truce"|"enemy"]. Pass decayed relations —
+     * a lapsed ally (7 days, ALLY_LAPSE_SECONDS) must not count.
+     */
+    public static function countAllies(array $relations, string $factionId) : int{
+        if($factionId === ""){ return 0; }
+        $count = 0;
+        foreach($relations as $key => $relation){
+            if(!is_array($relation) || ($relation["type"] ?? "") !== "ally"){ continue; }
+            $pair = explode("|", (string)$key);
+            if(count($pair) === 2 && in_array($factionId, $pair, true)){ ++$count; }
+        }
+        return $count;
+    }
+
+    /**
+     * Testable purchase path (no Player / Main needed): validate the
+     * upgrade, debit via $debit($cost) (returns false when the bank
+     * cannot pay), record the new level and persist. Returns
+     * ["ok" => bool, "cost" => int, "level" => int, "error" => string]
+     * with error one of "" | "unknown_upgrade" | "max_level" |
+     * "insufficient_funds" | "save_failed". On "save_failed" the state
+     * is restored but the debit is NOT refunded here — the caller must
+     * refund (FactionProgressionService::upgrade() does, via
+     * creditFactionBank).
+     */
+    public function purchaseUpgrade(string $factionId, string $upgrade, callable $debit) : array{
+        if($factionId === "" || !FactionUpgradeCatalog::isUpgrade($upgrade)){
+            return ["ok" => false, "cost" => 0, "level" => 0, "error" => "unknown_upgrade"];
+        }
+        $current = $this->upgradeLevel($factionId, $upgrade);
+        if($current >= FactionUpgradeCatalog::MAX_LEVEL){
+            return ["ok" => false, "cost" => 0, "level" => $current, "error" => "max_level"];
+        }
+        $next = $current + 1;
+        $cost = FactionUpgradeCatalog::costFor($upgrade, $next) ?? 0;
+        if($cost <= 0 || $debit($cost) !== true){
+            return ["ok" => false, "cost" => $cost, "level" => $current, "error" => "insufficient_funds"];
+        }
+        $original = $this->state["factions"][$factionId] ?? null;
+        $before = $this->entry($factionId);
+        $before["upgrades"][$upgrade] = $next;
+        $this->state["factions"][$factionId] = $before;
+        try{
+            $this->save();
+        }catch(\Throwable $exception){
+            if($original === null){ unset($this->state["factions"][$factionId]); }else{ $this->state["factions"][$factionId] = $original; }
+            if(isset($this->plugin)){ $this->plugin->getLogger()->error("Faction upgrade save failed: " . $exception->getMessage()); }
+            return ["ok" => false, "cost" => $cost, "level" => $current, "error" => "save_failed"];
+        }
+        return ["ok" => true, "cost" => $cost, "level" => $next, "error" => ""];
     }
 
     public function bonusPower(string $factionId) : int{
@@ -102,38 +170,28 @@ final class FactionProgressionService{
 
     public function upgrade(Player $player, string $upgrade) : bool{
         $faction = $this->plugin->getDatabase()->getFactionForPlayer($player->getUniqueId()->toString());
-        $allowed = ["territory", "power", "income", "members", "outpost"];
         if($faction === null || !in_array($faction["role"] ?? "", ["leader", "officer"], true)){
             $player->sendMessage("§cOnly faction leaders and officers can purchase upgrades.");
             return false;
         }
-        if(!in_array($upgrade, $allowed, true)){
-            $player->sendMessage("§cUpgrade types: territory, power, income, members, outpost.");
+        if(!FactionUpgradeCatalog::isUpgrade($upgrade)){
+            $player->sendMessage("§cUpgrade types: " . implode(", ", FactionUpgradeCatalog::ids()) . ".");
             return false;
         }
         $id = (string)$faction["faction_id"];
-        $current = $this->upgradeLevel($id, $upgrade);
-        if($current >= 5){ $player->sendMessage("§eThat upgrade is already maximum level."); return false; }
-        $next = $current + 1;
-        $baseCosts = ["territory" => 5000, "power" => 6000, "income" => 8000, "members" => 10000, "outpost" => 7000];
-        $cost = $baseCosts[$upgrade] * $next;
-        if(!$this->plugin->getEconomy()->debitFactionBank($player, $cost, "Faction " . $upgrade . " upgrade to level " . $next)){
+        $result = $this->purchaseUpgrade($id, $upgrade, fn(int $cost) : bool => $this->plugin->getEconomy()->debitFactionBank($player, $cost, "Faction " . $upgrade . " upgrade to level " . ($this->upgradeLevel($id, $upgrade) + 1)));
+        if(!$result["ok"]){
+            if($result["error"] === "max_level"){ $player->sendMessage("§eThat upgrade is already maximum level."); return false; }
+            if($result["error"] === "save_failed"){
+                $this->plugin->getEconomy()->creditFactionBank($id, (int)$result["cost"], "Refund: failed faction upgrade save");
+                $player->sendMessage("§cUpgrade could not be saved; your bank was refunded.");
+                return false;
+            }
             $player->sendMessage("§cUpgrade purchase failed. Check your faction bank balance.");
             return false;
         }
-        $original = $this->state["factions"][$id] ?? null;
-        $before = $this->entry($id);
-        $before["upgrades"][$upgrade] = $next;
-        $this->state["factions"][$id] = $before;
-        try{
-            $this->save();
-        }catch(\Throwable $exception){
-            if($original === null){ unset($this->state["factions"][$id]); }else{ $this->state["factions"][$id] = $original; }
-            $this->plugin->getEconomy()->creditFactionBank($id, $cost, "Refund: failed faction upgrade save");
-            $this->plugin->getLogger()->error("Faction upgrade save failed: " . $exception->getMessage());
-            $player->sendMessage("§cUpgrade could not be saved; your bank was refunded.");
-            return false;
-        }
+        $next = (int)$result["level"];
+        $cost = (int)$result["cost"];
         $player->sendMessage("§a" . ucfirst($upgrade) . " upgrade reached level " . $next . " §7(cost: $" . number_format($cost) . ").");
         $this->plugin->getServer()->broadcastMessage("§6FACTION UPGRADE §8» §f" . $faction["name"] . " §7purchased " . ucfirst($upgrade) . " §elevel " . $next . "§7.");
         return true;
@@ -150,9 +208,9 @@ final class FactionProgressionService{
         for($i = 1; $i < $level; ++$i){ $progress -= $i * 1000; }
         $player->sendMessage("§6§lFACTION PROGRESSION §8» §f" . $faction["name"]);
         $player->sendMessage("§7Level §e" . $level . " §8| §7XP §f" . $progress . "/" . $remaining);
-        $player->sendMessage("§7Upgrades §8| §fTerritory " . $this->upgradeLevel($id, "territory") . "/5 §7Power " . $this->upgradeLevel($id, "power") . "/5 §7Income " . $this->upgradeLevel($id, "income") . "/5 §7Members " . $this->upgradeLevel($id, "members") . "/5 §7Outpost " . $this->upgradeLevel($id, "outpost") . "/5");
-        $player->sendMessage("§7Bonuses: §a+" . $this->bonusPower($id) . " power §8| §a+" . $this->incomePercent($id) . "% income §8| §a+" . $this->memberLimitBonus($id) . " member slots §8| §a+" . $this->captureSpeedPercent($id) . "% outpost capture speed");
-        $player->sendMessage("§7Purchase: §f/f upgrade <territory|power|income|members|outpost>");
+        $player->sendMessage("§7Upgrades §8| §fTerritory " . $this->upgradeLevel($id, "territory") . "/5 §7Power " . $this->upgradeLevel($id, "power") . "/5 §7Income " . $this->upgradeLevel($id, "income") . "/5 §7Members " . $this->upgradeLevel($id, "members") . "/5 §7Outpost " . $this->upgradeLevel($id, "outpost") . "/5 §7Relations " . $this->upgradeLevel($id, "relations") . "/5");
+        $player->sendMessage("§7Bonuses: §a+" . $this->bonusPower($id) . " power §8| §a+" . $this->incomePercent($id) . "% income §8| §a+" . $this->memberLimitBonus($id) . " member slots §8| §a+" . $this->captureSpeedPercent($id) . "% outpost capture speed §8| §a" . $this->allyLimit($id) . " ally slots");
+        $player->sendMessage("§7Purchase: §f/f upgrade <territory|power|income|members|outpost|relations>");
     }
 
     public function purgeFaction(string $factionId) : void{

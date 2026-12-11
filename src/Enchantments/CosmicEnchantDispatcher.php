@@ -203,6 +203,9 @@ final class CosmicEnchantDispatcher{
             "nearbyEnemies" => $nearbyEnemies,
             "nearbyAllies" => $nearbyAllies,
             "victimHasSlowness" => $victimHasSlowness,
+            // Real bleed state (BleedService) when available; falls back
+            // to the slowness proxy in the calculator when absent.
+            "victimBleeding" => BleedService::isBleeding(BleedService::keyFor($victim)),
             "attackerBehindVictim" => $behind,
             "viaBow" => $damager instanceof Arrow,
             "distance" => $attacker->getPosition()->distance($victim->getPosition()),
@@ -499,7 +502,7 @@ final class CosmicEnchantDispatcher{
         $allies = self::nearbyAllies($plugin, $victim, 8.0);
         $ctx = $attacker !== null
             ? self::buildContext($attacker, $victim, null, $armorEnchants, $plugin, count($enemies), count($allies))
-            : ["victimHealthRatio" => $victim->getHealth() / max(1.0, $victim->getMaxHealth()), "selfHealthRatio" => $victim->getHealth() / max(1.0, $victim->getMaxHealth()), "victimIsBoss" => false, "victimHasHeroicArmor" => false, "victimWeaponIsAxe" => false, "victimWeaponIsSword" => false, "nearbyEnemies" => count($enemies), "nearbyAllies" => count($allies), "victimHasSlowness" => false, "attackerBehindVictim" => false, "viaBow" => false, "distance" => 0.0, "missingHpRatio" => 1.0 - ($victim->getHealth() / max(1.0, $victim->getMaxHealth()))];
+            : ["victimHealthRatio" => $victim->getHealth() / max(1.0, $victim->getMaxHealth()), "selfHealthRatio" => $victim->getHealth() / max(1.0, $victim->getMaxHealth()), "victimIsBoss" => false, "victimHasHeroicArmor" => false, "victimWeaponIsAxe" => false, "victimWeaponIsSword" => false, "nearbyEnemies" => count($enemies), "nearbyAllies" => count($allies), "victimHasSlowness" => false, "victimBleeding" => BleedService::isBleeding(BleedService::keyFor($victim)), "attackerBehindVictim" => false, "viaBow" => false, "distance" => 0.0, "missingHpRatio" => 1.0 - ($victim->getHealth() / max(1.0, $victim->getMaxHealth()))];
         $kind = $entry["kind"];
         switch($kind){
             case "dmg_reduction":

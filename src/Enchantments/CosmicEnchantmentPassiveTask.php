@@ -11,13 +11,85 @@ use pocketmine\scheduler\Task;
 final class CosmicEnchantmentPassiveTask extends Task{
     private array $rocketCooldowns=[];
     private array $destructionCooldowns=[];
+    private array $rotDecayCooldowns=[];
     public function __construct(private Main $plugin){}
     public function onRun():void{
+        // The task runs every 20 ticks = 1s, exactly the bleed tick
+        // interval: collect this second's due bleed damage once, then
+        // apply it per player inside the loop below.
+        $now=time();
+        $bleedDue=[];
+        foreach(BleedService::tick($now) as $bleedTick){$bleedDue[$bleedTick["key"]]=$bleedTick;}
         foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
             if(!$player->isAlive()){continue;}
             $enchants=[];
             foreach($player->getArmorInventory()->getContents() as $piece){
                 foreach(CosmicEnchantItemCodec::readItem($piece) as $id=>$level){$enchants[$id]=max((int)($enchants[$id]??0),(int)$level);}
+            }
+            // Bleed damage-over-time (the Blood Lust trigger). Damage goes
+            // through EntityDamageEvent (CAUSE_MAGIC) so protections apply.
+            // NPC bleed entries have no live applier here — the state still
+            // drives Devour / Blood Lust checks (BleedService::isBleeding).
+            $playerKey=$player->getUniqueId()->toString();
+            if(isset($bleedDue[$playerKey])){
+                $bleedTick=$bleedDue[$playerKey];
+                $hit=new EntityDamageEvent($player,EntityDamageEvent::CAUSE_MAGIC,(float)$bleedTick["damage"]);
+                $player->attack($hit);
+                if(!$hit->isCancelled()){
+                    // Blood Lust: every Blood Lust wearer within 7 blocks of
+                    // this bleeding enemy heals (their own level, Deep Bleed
+                    // multiplier from the bleed source). Same-faction,
+                    // allies and truces of the wearer never count as the
+                    // bleeding "enemy".
+                    foreach($this->plugin->getServer()->getOnlinePlayers() as $healer){
+                        if($healer===$player||!$healer->isAlive()){continue;}
+                        if($healer->getPosition()->distance($player->getPosition())>BloodLustRules::radius()){continue;}
+                        $healerEnchants=[];
+                        foreach($healer->getArmorInventory()->getContents() as $piece){foreach(CosmicEnchantItemCodec::readItem($piece) as $hid=>$hlevel){$healerEnchants[$hid]=max((int)($healerEnchants[$hid]??0),(int)$hlevel);}}
+                        $lustLevel=(int)($healerEnchants["blood_lust"]??0);
+                        if($lustLevel<1){continue;}
+                        $healerFaction=$this->plugin->getDatabase()->getFactionForPlayer($healer->getUniqueId()->toString());
+                        $healerFactionId=is_array($healerFaction)?(string)($healerFaction["faction_id"]??""):"";
+                        $victimFaction=$this->plugin->getDatabase()->getFactionForPlayer($playerKey);
+                        $victimFactionId=is_array($victimFaction)?(string)($victimFaction["faction_id"]??""):"";
+                        if($healerFactionId!==""&&$healerFactionId===$victimFactionId){continue;}
+                        $relation=$this->plugin->getFactionDiplomacy()->relation($healerFactionId,$victimFactionId);
+                        if($relation==="ally"||$relation==="truce"){continue;}
+                        $heal=BloodLustRules::healPerTick($lustLevel,(int)$bleedTick["deepBleedLevel"]);
+                        $healer->setHealth(min($healer->getMaxHealth(),$healer->getHealth()+$heal));
+                        $healer->sendTip("§cBlood Lust +".number_format($heal,1)." HP");
+                    }
+                }
+            }
+            // Rot and Decay aura: every 5s decay the ground around the
+            // wearer (radius 3+level, 30s). Decayed ground + Rotten
+            // Corpses damage enemies standing in them (health + armor
+            // durability). Same-faction/allies/truces never targeted.
+            $rotLevel=(int)($enchants['rot_and_decay']??0);
+            if($rotLevel>0&&!CosmicEnchantDispatcher::isSilenced(CosmicEnchantDispatcher::entityKey($player))){
+                if((int)($this->rotDecayCooldowns[$playerKey]??0)<=$now){
+                    $this->rotDecayCooldowns[$playerKey]=$now+RotAndDecayRules::auraIntervalSeconds();
+                    $pos=$player->getPosition();
+                    DecayService::decayAround($player->getWorld()->getFolderName(),(int)floor($pos->x),(int)floor($pos->y)-1,(int)floor($pos->z),$rotLevel,$now,$playerKey);
+                }
+            }
+            $pos=$player->getPosition();
+            foreach(DecayService::tickForPlayer($player->getWorld()->getFolderName(),$pos->x,$pos->y,$pos->z,$now) as $decayHit){
+                $ownerKey=(string)($decayHit["ownerKey"]??"");
+                if($ownerKey!==""&&$ownerKey!==$playerKey){
+                    $ownerFaction=$this->plugin->getDatabase()->getFactionForPlayer($ownerKey);
+                    $ownerFactionId=is_array($ownerFaction)?(string)($ownerFaction["faction_id"]??""):"";
+                    $victimFaction=$this->plugin->getDatabase()->getFactionForPlayer($playerKey);
+                    $victimFactionId=is_array($victimFaction)?(string)($victimFaction["faction_id"]??""):"";
+                    if($ownerFactionId!==""&&$ownerFactionId===$victimFactionId){continue;}
+                    $relation=$this->plugin->getFactionDiplomacy()->relation($ownerFactionId,$victimFactionId);
+                    if($relation==="ally"||$relation==="truce"){continue;}
+                }
+                $decayEvent=new EntityDamageEvent($player,EntityDamageEvent::CAUSE_MAGIC,(float)$decayHit["health"]);
+                $player->attack($decayEvent);
+                if(!$decayEvent->isCancelled()){
+                    CosmicEnchantDispatcher::damageArmor($player,(float)$decayHit["durability"]);
+                }
             }
             // Item Mod / Mask passive sync: +max hearts, Scarecrow infinite
             // food, Reindeer/Terminator SPEED IV, Reindeer flight.

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Network\Core\Economy;
 
+use Network\Core\Enchantments\CosmicEnchantItemCodec;
+use Network\Core\Enchantments\LuckyRules;
 use Network\Core\Main;
 use pocketmine\block\VanillaBlocks;
 use pocketmine\item\Item;
@@ -122,7 +124,15 @@ final class CrateService{
         if($crateId === "cosmic"){
             $this->plugin->getQuests()->recordEvent($player->getUniqueId()->toString(), \Network\Core\Player\QuestService::EVENT_CRATE_COSMIC, 1);
         }
-        $rewards = CrateCatalog::roll($crateId);
+        // Lucky (Ultimate, Armor): the opener's highest worn Lucky level
+        // boosts rare-reward weights in the roll (+10% per level).
+        $armorEnchants = [];
+        foreach($player->getArmorInventory()->getContents() as $piece){
+            foreach(CosmicEnchantItemCodec::readItem($piece) as $eid => $elevel){
+                $armorEnchants[$eid] = max((int)($armorEnchants[$eid] ?? 0), (int)$elevel);
+            }
+        }
+        $rewards = CrateCatalog::roll($crateId, null, LuckyRules::levelFromArmor($armorEnchants));
         $player->sendMessage("§d§l" . strtoupper(CrateCatalog::name($crateId)) . " §r§7— you won:");
         foreach($rewards as $reward){
             $this->grant($player, $reward);

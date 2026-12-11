@@ -11,7 +11,17 @@ use Network\Core\Bots\BotHuman;
 use Network\Core\Bots\TickBudget;
 use Network\Core\Bots\VisibleAiDirector;
 use Network\Core\Economy\AiJackpotRules;
+use Network\Core\Economy\DeceptionConfig;
+use Network\Core\Economy\DeceptionService;
 use Network\Core\Economy\JackpotService;
+use Network\Core\Economy\MiddlemanService;
+use Network\Core\Economy\MiddlemanStore;
+use Network\Core\Economy\ReportService;
+use Network\Core\Factions\AiPhysicalService;
+use Network\Core\Factions\BaseDefenceRegistry;
+use Network\Core\Factions\HallOfFameService;
+use Network\Core\Player\PartyService;
+use Network\Core\Player\SafeTick;
 use Network\Core\Events\ArcadeService;
 use Network\Core\Factions\AiProductionService;
 use Network\Core\Factions\MercenaryService;
@@ -19,6 +29,9 @@ use Network\Core\Factions\RaidStatusService;
 use Network\Core\Factions\SpyService;
 use Network\Core\Player\UnifiedReputationService;
 use Network\Core\World\SpawnerStackStore;
+use Network\Core\Commands\MiddlemanCommand;
+use Network\Core\Commands\PartyCommand;
+use Network\Core\Commands\ReportCommand;
 use Network\Core\Commands\FactionCommand;
 use Network\Core\Commands\JackpotCommand;
 use Network\Core\Commands\NetworkCommand;
@@ -394,6 +407,15 @@ final class Main extends PluginBase{
             $this->spies = new SpyService($this->getDataFolder() . "spies.json");
             $this->mercenaries = new MercenaryService($this->getDataFolder() . "mercenaries.json");
             $this->aiProduction = new AiProductionService($this->getDataFolder() . "ai_production.json");
+            // AI physical work (gather/craft/base upgrades/recruitment/
+            // Engineer) shares the production brain's stockpiles and
+            // histories — one authority, not a second economy.
+            $this->aiPhysical = new AiPhysicalService($this->getDataFolder() . "ai_physical.json", $this->aiProduction);
+            // Base-defence counts (reverse layers / sand walls) and
+            // practice parties + Hall of Fame need no other service.
+            $this->baseDefence = new BaseDefenceRegistry($this->getDataFolder() . "base_defence.json");
+            $this->parties = new PartyService($this->getDataFolder() . "parties.json");
+            $this->hallOfFame = new HallOfFameService($this->getDataFolder());
             $this->spawnerStacks = new SpawnerStackStore($this->getDataFolder() . "spawner_stacks.json");
             $this->arcade = new ArcadeService($this);
             $this->tickBudget = new TickBudget();
@@ -409,13 +431,18 @@ final class Main extends PluginBase{
             );
             // A draw interrupted by a crash/restart replays exactly once.
             $this->jackpot->resumeInterruptedDraw();
+            // SafeTick: one throwing tick fails that tick, not the plugin.
+            // Every ClosureTask tick below is wrapped; named Task
+            // subclasses are not yet wrapped (recorded in
+            // docs/BASE-DEFENCE-UPGRADES-2026-12-11.md).
+            $safeLog = function(string $message) : void{ $this->getLogger()->error($message); };
             // Chunk 2 minute tick: AI jackpot tickets, AI production runs,
             // spy/mercenary upkeep, Raid Status pruning, Arcade scoring.
             // TickBudget caps the AI share of the tick; the work is cheap
             // JSON state, never entity/pathfinding work.
-            $this->getScheduler()->scheduleRepeatingTask(new ClosureTask(function() : void{
+            $this->getScheduler()->scheduleRepeatingTask(new ClosureTask(SafeTick::wrap(function() : void{
                 $this->tickChunk2();
-            }), 1200);
+            }, $safeLog, "tickChunk2")), 1200);
             $this->spawnNpcs = new SpawnNpcService($this);
             $this->aiFactionDirector = new AiFactionDirector($this);
             // Queue the Warzone world build at startup so autonomous faction events run without an admin command.
@@ -455,9 +482,9 @@ final class Main extends PluginBase{
             $this->getScheduler()->scheduleRepeatingTask($this->endService, 1);
             $this->endMobSpawner = new EndMobSpawnerService($this, $this->endService);
             $this->getScheduler()->scheduleRepeatingTask($this->endMobSpawner, 1);
-            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{
+            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(SafeTick::wrap(function() : void{
                 $this->endService->ensureWorld();
-            }), 1200);
+            }, $safeLog, "endWorld")), 1200);
             $this->lmsService = new LmsService($this);
             $this->eventSchedule = new EventScheduleService($this);
             $this->getScheduler()->scheduleRepeatingTask($this->lmsService, 1);
@@ -473,6 +500,37 @@ final class Main extends PluginBase{
                 (int)$this->getConfig()->getNested("escrow.high-value-threshold", 1000000),
                 (int)$this->getConfig()->getNested("escrow.max-open-deals", 5)
             );
+            // Vouched middlemen first (the deception service's middleman
+            // check reads them), then deception + /report. Player escrow
+            // stays safe; AI-vs-AI escrow scams run inside the real
+            // escrow state machine (see docs/AI-DECEPTION-RULES-2026-12-11.md).
+            $this->middlemen = new MiddlemanService(
+                new MiddlemanStore($this->getDataFolder() . "middlemen.json"),
+                $this->unifiedReputation
+            );
+            $this->deception = new DeceptionService(
+                $this->getDataFolder() . "deception.json",
+                DeceptionConfig::fromArray((array)$this->getConfig()->get("deception", [])),
+                $this->unifiedReputation,
+                $this->aiProduction,
+                $this->escrow->store(),
+                fn(string $factionId, int $amount) : bool => $this->factionCampaign->adjustFactionVault($factionId, -$amount),
+                fn(string $factionId, int $amount) : bool => $this->factionCampaign->adjustFactionVault($factionId, $amount),
+                // Grudges are keyed by faction id; an AI faction id works
+                // as the "other faction" key exactly like a player-faction
+                // id, so AI-vs-AI grudges land in the same store.
+                function(string $victim, string $scammer, int $amount) : void{ $this->aiFactionDirector->addGrudge($victim, $scammer, $amount); },
+                // No AI-AI diplomacy-damage call exists yet (the diplomacy
+                // service only handles player factions) — interim: an extra
+                // grudge hit, until a real relation-damage call exists.
+                function(string $victim, string $scammer) : void{ $this->aiFactionDirector->addGrudge($victim, $scammer, 10); },
+                fn(array $deal) : bool => $this->middlemen !== null && isset($deal["id"]) && $this->middlemen->hasVouchedMiddleman((int)$deal["id"])
+            );
+            $this->reports = new ReportService(
+                $this->getDataFolder() . "reports.json",
+                $this->unifiedReputation,
+                $this->deception
+            );
             $this->playerVaults = new PlayerVaultService($this);
             $this->duels = new DuelService($this);
             $this->warps = new WarpService($this);
@@ -480,30 +538,30 @@ final class Main extends PluginBase{
             $this->fixService = new FixService($this);
             $this->emotes = new EmoteService($this);
             $this->homes = new HomeService($this);
-            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{
+            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(SafeTick::wrap(function() : void{
                 $this->auctionHouse->sweepExpired();
                 $this->escrow->sweepExpired();
                 $this->factionTerritory->sweepRaidExpiry();
                 $this->factionTerritory->sweepPremiumRent();
-            }), 6000);
+            }, $safeLog, "sweeps")), 6000);
             // Black Market auctions last 5 minutes: tick them every 5 seconds so
             // batches start and settle on time.
-            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{
+            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(SafeTick::wrap(function() : void{
                 $this->auctionHouse->tickBlackMarket();
-            }), 100);
-            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{
+            }, $safeLog, "blackMarket")), 100);
+            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(SafeTick::wrap(function() : void{
                 if($this->factionCampaign->isReady()){ $this->lmsService->ensureArena(); }
-            }), 1200);
-            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{ $this->aiFactionDirector->tick(); }), 1200);
+            }, $safeLog, "lmsArena")), 1200);
+            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(SafeTick::wrap(function() : void{ $this->aiFactionDirector->tick(); }, $safeLog, "aiFactionDirector")), 1200);
             // Base Building Guide (wiki): Gen Buckets generate 8 blocks/s,
             // so they tick every 5 ticks (2 blocks); chunk busters clear
             // 2048 blocks per tick, so they tick every tick.
-            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{ $this->genBuckets->tick(); }), GenBucketRules::TICK_PERIOD);
-            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{ $this->chunkBusters->tick(); }), 1);
+            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(SafeTick::wrap(function() : void{ $this->genBuckets->tick(); }, $safeLog, "genBuckets")), GenBucketRules::TICK_PERIOD);
+            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(SafeTick::wrap(function() : void{ $this->chunkBusters->tick(); }, $safeLog, "chunkBusters")), 1);
             // Warzone derps tick every 5 ticks (same cadence as the campaign
             // agent update); thinking is staggered inside DerpService so all
             // 9 derps never think on the same tick.
-            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{ $this->derps->tick(); }), 5);
+            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(SafeTick::wrap(function() : void{ $this->derps->tick(); }, $safeLog, "derps")), 5);
             $this->getScheduler()->scheduleRepeatingTask(new CosmicLeatherSetTask($this), 20);
             $this->getScheduler()->scheduleRepeatingTask(new CosmicEnchantmentPassiveTask($this), 20);
 
@@ -596,6 +654,9 @@ final class Main extends PluginBase{
             $commandMap->register("originalnetwork", new PetCommand($this));
             $commandMap->register("originalnetwork", new NearCommand($this));
             $commandMap->register("originalnetwork", new DerpCommand($this));
+            $commandMap->register("originalnetwork", new ReportCommand($this));
+            $commandMap->register("originalnetwork", new MiddlemanCommand($this));
+            $commandMap->register("originalnetwork", new PartyCommand($this));
             $commandMap->register("originalnetwork", new BoosterCommand($this));
             $commandMap->register("originalnetwork", new FilterCommand($this));
             $commandMap->register("originalnetwork", new SmiteCommand($this));
@@ -787,9 +848,24 @@ final class Main extends PluginBase{
     private ?\Network\Core\World\StellarWellService $stellarWell = null;
     private ?\Network\Core\Player\ItemFlipService $itemFlips = null;
     private ?\Network\Core\Economy\VoteService $votes = null;
+    // ---- Deception / middlemen / parties / AI-physical (2026-12-11) ----
+    private ?AiPhysicalService $aiPhysical = null;
+    private ?BaseDefenceRegistry $baseDefence = null;
+    private ?DeceptionService $deception = null;
+    private ?ReportService $reports = null;
+    private ?MiddlemanService $middlemen = null;
+    private ?PartyService $parties = null;
+    private ?HallOfFameService $hallOfFame = null;
 
     public function getJackpot() : ?JackpotService{ return $this->jackpot; }
     public function getAiProduction() : ?AiProductionService{ return $this->aiProduction; }
+    public function getAiPhysical() : ?AiPhysicalService{ return $this->aiPhysical; }
+    public function getBaseDefence() : ?BaseDefenceRegistry{ return $this->baseDefence; }
+    public function getDeception() : ?DeceptionService{ return $this->deception; }
+    public function getReports() : ?ReportService{ return $this->reports; }
+    public function getMiddlemen() : ?MiddlemanService{ return $this->middlemen; }
+    public function getPartyService() : ?PartyService{ return $this->parties; }
+    public function getHallOfFame() : ?HallOfFameService{ return $this->hallOfFame; }
     public function getSpies() : ?SpyService{ return $this->spies; }
     public function getMercenaries() : ?MercenaryService{ return $this->mercenaries; }
     public function getRaidStatus() : ?RaidStatusService{ return $this->raidStatus; }
@@ -832,7 +908,18 @@ final class Main extends PluginBase{
      * are picked up next minute, never run twice in one tick.
      */
     private function tickChunk2() : void{
-        $budget = $this->tickBudget ?? new TickBudget();
+        // The budget is PER TICK: a TickBudget measures elapsed time from
+        // its construction, so reusing the one built at enable would be
+        // stale 8ms later and hasBudget() would be false forever — the
+        // per-faction loop below would break before the first faction on
+        // every run. Found by the in-server test 2026-12-11: after 8
+        // minutes unpaused the director gathered (wood 236 / stone 306 /
+        // iron 100 / gold 4) but ai_production.json was never written once
+        // (mtime still the first run) and no faction ever produced. A
+        // fresh budget each run is the correct semantics; the stored one
+        // is refreshed here so getTickBudget() stays meaningful.
+        $this->tickBudget = new TickBudget();
+        $budget = $this->tickBudget;
         $now = time();
         try{
             // 1. Jackpot: scheduled draw, then AI factions buy in.
@@ -855,6 +942,7 @@ final class Main extends PluginBase{
             $this->raidStatus?->prune($now);
             $this->spies?->prune($now);
             $this->mercenaries?->prune($now);
+            $this->deception?->prune($now);
             // 2. Spies: hourly detection rolls. An exposed spy is a
             // betrayal — recorded in the unified reputation log and as a
             // grudge for the faction that was infiltrated.

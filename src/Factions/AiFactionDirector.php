@@ -83,17 +83,22 @@ final class AiFactionDirector{
         foreach($factions as $index=>$faction){
             $id=(string)$faction["id"];
             $data=&$this->state["factions"][$id];
+            // Runtime recruitment overlay: the effective roster is the base
+            // roster minus removals plus recruits, with role overrides.
+            // The faction set itself never changes here.
+            $physical = $this->plugin->getAiPhysical();
+            $members = $physical !== null ? $physical->effectiveRoster($id, $faction["members"]) : $faction["members"];
             if($now-(int)$data["last_tick"]>=55){
                 $workers=0;$scouts=0;$builders=0;
-                foreach($faction["members"] as $member){
+                foreach($members as $member){
                     $role=(string)($member["role"]??"attacker");
                     if(in_array($role,["attacker","defender","archer"],true)){$workers++;}
                     if($role==="scout"){$scouts++;}
-                    if(in_array($role,["leader","officer","defender"],true)){$builders++;}
+                    if(in_array($role,["leader","officer","defender","engineer"],true)){$builders++;}
                 }
                 $skill=0.0;
-                foreach($faction["members"] as $member){$skill+=(float)($member["skill"]??0.5);}
-                $average=count($faction["members"])>0?$skill/count($faction["members"]):0.5;
+                foreach($members as $member){$skill+=(float)($member["skill"]??0.5);}
+                $average=count($members)>0?$skill/count($members):0.5;
                 // Workers gather a bounded stockpile; better-skilled and larger factions work faster.
                 $efficiency=max(1.0,min(3.0,0.75+$average*1.5));
                 $data["wood"]+=(int)round(max(1,$workers*0.35)*$efficiency);
@@ -126,7 +131,7 @@ final class AiFactionDirector{
             // The brain re-plans once a minute: one goal at a time, from gear,
             // grudges, wars and live events — gear up, then grind, then fight.
             $gearTotal=0.0;$gearCount=0;
-            foreach($faction["members"] as $member){$gearTotal+=(float)($member["gear_tier"]??0);++$gearCount;}
+            foreach($members as $member){$gearTotal+=(float)($member["gear_tier"]??0);++$gearCount;}
             $topGrudge=$this->getTopGrudge($id,1);
             $atWar=false;
             foreach($this->state["active_wars"] as $war){if(in_array($id,[$war["a"],$war["b"]],true)){$atWar=true;break;}}
@@ -140,8 +145,28 @@ final class AiFactionDirector{
                 "vault"=>(int)($faction["vault"]??0),
                 "stockpile_total"=>array_sum($stockpile),
                 "health_ratio"=>1.0,
-                "members"=>count($faction["members"]),
+                "members"=>count($members),
             ]);
+            // Engineer tick + desertion (AI physical work, 2026-12-11):
+            // engineers repair real wall damage at real resource cost,
+            // trap maintenance rebuilds the derp, and a faction whose
+            // loyalty collapsed and whose funds are below the reserve loses
+            // its lowest-skill non-leader member to desertion.
+            if($physical !== null){
+                $stockpileBefore = $this->getStockpile($id);
+                $eng = $physical->engineerTick($id, $members, $stockpileBefore, $now);
+                $spent = [];
+                foreach((array)($eng["resources"] ?? []) as $resource => $after){
+                    $consumed = (int)($stockpileBefore[$resource] ?? 0) - (int)$after;
+                    if($consumed > 0){ $spent[$resource] = $consumed; }
+                }
+                if($spent !== []){ $this->spendResources($id, $spent); }
+                if(($eng["trapMaintenanceDue"] ?? false) === true){
+                    $this->plugin->getDerps()?->rebuild($id);
+                    $physical->recordTrapMaintenance($id, $now);
+                }
+                $physical->desertionCheck($id, $faction["members"], $now);
+            }
             unset($data);
         }
         $this->expandAndBuild($factions);
@@ -745,6 +770,10 @@ final class AiFactionDirector{
             if(!in_array($winnerId,[$war["a"],$war["b"]],true) || !in_array($loserId,[$war["a"],$war["b"]],true)){continue;}
             $this->state["factions"][$winnerId]["war_score"]+=3;
             $this->state["factions"][$loserId]["war_score"]=max(0,(int)$this->state["factions"][$loserId]["war_score"]-1);
+            // Loyalty moves with the result: winners gain faith, losers
+            // lose it (a losing streak can end in desertion — see tick()).
+            $physical = $this->plugin->getAiPhysical();
+            if($physical !== null){ $physical->adjustLoyalty($winnerId, 5); $physical->adjustLoyalty($loserId, -10); }
             // Defensive and trader losers sue for peace instead of nursing a
             // rivalry: a one-hour truce neither side may break with a new war.
             $loserPersonality=AiFactionPersonality::archetype($loserId);

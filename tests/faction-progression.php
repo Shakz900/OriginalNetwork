@@ -6,6 +6,7 @@ namespace pocketmine\scheduler{
 }
 
 namespace{
+    require_once __DIR__ . "/../src/Factions/FactionUpgradeCatalog.php";
     require_once __DIR__ . "/../src/Factions/FactionProgressionService.php";
     require_once __DIR__ . "/../src/Factions/FactionOutpostService.php";
 

@@ -401,6 +401,9 @@ final class EscrowService{
             $unified->recordEvent("escrow_completed", $deal->counterpartyUuid(), $deal->creatorUuid(), "escrow deal #" . $deal->id());
         }
         $this->store->journalAdd("system", "Escrow", "completed", $deal->id(), "Assets released; fee $" . number_format($deal->fee()) . ".");
+        // Vouched middlemen (2026-12-11): a completed middleman deal raises
+        // the middleman's trust and cap; a deal with no middleman is a no-op.
+        $this->plugin->getMiddlemen()?->completeDeal($deal->id(), "completed");
         $this->notify($deal->creatorUuid(), "§6§lESCROW §r§aDeal #" . $deal->id() . " completed — you received §f" . EscrowDeal::describeAssets(EscrowDeal::assetsOf($deal->side("counterparty"))) . "§a.");
         $this->notify($deal->counterpartyUuid(), "§6§lESCROW §r§aDeal #" . $deal->id() . " completed — you received §f" . EscrowDeal::describeAssets(EscrowDeal::assetsOf($deal->side("creator"))) . "§a.");
         return true;
@@ -612,7 +615,25 @@ final class EscrowService{
             $this->notify($deal->counterpartyUuid(), "§6§lESCROW §r§eYour dispute on deal #" . $id . " was resolved by staff: deposits refunded.");
             return true;
         }
-        $staff->sendMessage("§cUsage: /escrow resolve <id> <release|refund>");
+        if($mode === "middleman-fault"){
+            // Staff upheld a dispute against the vouched middleman: refund
+            // the deposits AND record the middleman fault (trust -35, tier
+            // -1, suspension at 2 faults). Without this mode a refund alone
+            // would let a thieving middleman escape consequence.
+            $this->refundDeal($deal, "staff dispute resolution — middleman fault upheld");
+            $raw = $this->store->getDeal($id);
+            if($raw === null){ return false; }
+            $raw["status"] = EscrowDeal::STATUS_CANCELLED;
+            $raw["resolved_by"] = $staff->getName();
+            $this->store->putDeal($raw);
+            $this->store->journalAdd($staff->getUniqueId()->toString(), $staff->getName(), "resolve-middleman-fault", $id, "Staff refunded a disputed deal; middleman fault upheld.");
+            $this->plugin->getMiddlemen()?->completeDeal($id, "fault_upheld");
+            $staff->sendMessage("§aDispute #" . $id . " resolved: all deposits refunded; middleman fault recorded.");
+            $this->notify($deal->creatorUuid(), "§6§lESCROW §r§eYour dispute on deal #" . $id . " was resolved by staff: deposits refunded; middleman fault recorded.");
+            $this->notify($deal->counterpartyUuid(), "§6§lESCROW §r§eYour dispute on deal #" . $id . " was resolved by staff: deposits refunded; middleman fault recorded.");
+            return true;
+        }
+        $staff->sendMessage("§cUsage: /escrow resolve <id> <release|refund|middleman-fault>");
         return false;
     }
 

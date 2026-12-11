@@ -43,6 +43,18 @@ final class NetworkCommand extends Command{
             $score = $this->plugin->unifiedReputationScore($target->getUniqueId()->toString());
             $tier = \Network\Core\Player\UnifiedReputationService::tier($score);
             $sender->sendMessage("§6REPUTATION §8» §f".$target->getName()." §8| §e".$score."/100 §8| ".$tier);
+            // Vouched-middleman status + progression (2026-12-11): who is
+            // vouched, their tier/cap, completed deals and dispute record.
+            $middlemen = $this->plugin->getMiddlemen();
+            if($middlemen !== null){
+                $sender->sendMessage($middlemen->middlemanStatusLine($target->getUniqueId()->toString(), $score));
+                $sender->sendMessage($middlemen->middlemanProgressLine($target->getUniqueId()->toString()));
+            }
+            // Deception warning: low reputation / scam history is visibly
+            // suspect; high reputation is trusted. Memory is summed across
+            // all AI factions (a repeat scammer is never treated as unknown).
+            $memory = $this->plugin->getAiProduction()?->playerMemoryAcrossFactions($target->getUniqueId()->toString()) ?? [];
+            $sender->sendMessage(\Network\Core\Economy\DeceptionService::warningLine($score, $memory));
             return true;
         }
 
@@ -52,6 +64,19 @@ final class NetworkCommand extends Command{
                 $sender->sendMessage("§8[".date("d/m H:i",(int)$event["time"])."] §e".$event["type"]." §7".$event["detail"]);
             }
             if($this->plugin->getHistory()->getEvents(1)===[]){$sender->sendMessage("§7No major events recorded yet.");}
+            // Hall of Fame (2026-12-11): past-season records from the
+            // season archives — top war score, most KOTH, most war kills,
+            // most AI war victories, highest reputation. Top F Top / richest
+            // faction is omitted: the archives record no faction wealth.
+            $hallOfFame = $this->plugin->getHallOfFame();
+            if($hallOfFame !== null){
+                foreach($hallOfFame->formatPage($hallOfFame->hallOfFamePage(
+                    $this->plugin->getHistory()->getEvents(50),
+                    []
+                )) as $line){
+                    $sender->sendMessage($line);
+                }
+            }
             return true;
         }
 

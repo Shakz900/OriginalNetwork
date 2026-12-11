@@ -17,6 +17,9 @@ permissions:
   originalnetwork.derp:
     description: Allows use of /derp to view Warzone-Edge derp status
     default: true
+  originalnetwork.report:
+    description: Allows use of /report to report scammers with evidence
+    default: true
   originalnetwork.admin:
     description: Allows administrative network diagnostics and world management
     default: op

@@ -45,6 +45,16 @@ final class JackpotService{
     public const PRIZE_SHARE = 1.0; // 100% of the pool to the winner
     /** A single buyer may hold at most this many tickets per draw. */
     public const MAX_TICKETS_PER_BUYER = 1000; // Risk-Taker III buys 1,000
+    /**
+     * Shaakir decision 2026-12-11 18:22 GMT (replaces the plugin default
+     * of no spend limit): a single buyer may spend at most $10,000 on
+     * PAID tickets per draw. At the $500 ticket price that is 20 tickets.
+     * Bonus tickets (price 0, Frozen perk) do NOT count toward this cap.
+     * The cap binds long before MAX_TICKETS_PER_BUYER, so buying 1,000
+     * tickets in one draw is impossible — see the Risk-Taker III conflict
+     * in docs/JACKPOT-CAP-2026-12-11.md; the quest was NOT redefined here.
+     */
+    public const MAX_SPEND_PER_BUYER_PER_DRAW = 10000;
 
     /** @var array{version: int, pool: int, nextTicketId: int, tickets: array<int, array<string, mixed>>, draws: array<int, array<string, mixed>>, drawing: ?array<string, mixed>, lastDrawAt: int} */
     private array $state = ["version" => 1, "pool" => 0, "nextTicketId" => 1, "tickets" => [], "draws" => [], "drawing" => null, "lastDrawAt" => 0];
@@ -122,6 +132,31 @@ final class JackpotService{
     }
 
     /**
+     * Dollars of PAID tickets one buyer holds this draw. Bonus tickets
+     * have price 0, so they contribute nothing here and never consume
+     * the spend cap.
+     */
+    public function spentFor(string $buyerKey) : int{
+        $total = 0;
+        foreach($this->state["tickets"] as $t){ if($t["buyer"] === $buyerKey){ $total += (int)$t["price"]; } }
+        return $total;
+    }
+
+    /** Most tickets one buyer may buy in a draw at $price (20 at $500). */
+    public static function maxTicketsPerDraw(int $price) : int{
+        if($price <= 0){ return 0; }
+        return (int)floor(self::MAX_SPEND_PER_BUYER_PER_DRAW / $price);
+    }
+
+    /** How many more tickets at $price this buyer may buy this draw. */
+    public function remainingAllowance(string $buyerKey, int $price) : int{
+        if($price <= 0){ return 0; }
+        $remainingSpend = self::MAX_SPEND_PER_BUYER_PER_DRAW - $this->spentFor($buyerKey);
+        if($remainingSpend < $price){ return 0; }
+        return (int)floor($remainingSpend / $price);
+    }
+
+    /**
      * Grant bonus tickets with no payment and no pool contribution (chunk
      * 2: the Frozen stronghold perk, "+10% bonus /jackpot tickets" — wiki).
      * Bonus tickets are a documented perk, not free money: they add win
@@ -165,6 +200,10 @@ final class JackpotService{
     private function buyTickets(string $buyerKey, string $buyerName, string $kind, int $count, int $price, callable $debit, string $debitKey) : array{
         if($count < 1 || $price < 1){ return []; }
         if($this->ticketsFor($buyerKey) + $count > self::MAX_TICKETS_PER_BUYER){ return []; }
+        // Spend cap (Shaakir 2026-12-11 18:22 GMT): a purchase that would
+        // take this buyer's paid spend for the draw over $10,000 is
+        // rejected entirely — no partial debit, no tickets.
+        if($count > $this->remainingAllowance($buyerKey, $price)){ return []; }
         $total = $count * $price;
         if(!($debit)($debitKey, $total)){ return []; }
         // Debit succeeded: record the tickets and the pool in one save, so

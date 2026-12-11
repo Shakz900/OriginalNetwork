@@ -28,7 +28,7 @@ use pocketmine\player\Player;
  * Staff (originalnetwork.admin):
  * /escrow admin                    — totals + disputed deals
  * /escrow inspect <id>             — same as view, for staff
- * /escrow resolve <id> <release|refund>
+ * /escrow resolve <id> <release|refund|middleman-fault>
  * /escrow journal                  — recent audit log
  *
  * Offer tokens (per side, comma-separated): money (5000, 5k, 1.5m),
@@ -119,7 +119,7 @@ final class EscrowCommand extends Command{
             $id = (int)($args[1] ?? 0);
             $mode = strtolower((string)($args[2] ?? ""));
             if($id <= 0 || !in_array($mode, ["release", "refund"], true)){
-                $sender->sendMessage("§cUsage: /escrow resolve <id> <release|refund>");
+                $sender->sendMessage("§cUsage: /escrow resolve <id> <release|refund|middleman-fault>");
                 return true;
             }
             $escrow->resolve($sender, $id, $mode);

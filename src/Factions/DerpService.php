@@ -399,8 +399,9 @@ final class DerpService{
                 $this->simulateSkirmish($id, $derp);
                 continue;
             }
-            // Defenders first (2), then skirmishers (up to 4) while budget lasts.
-            $wantDefenders = min(DerpRules::DEFENDERS_PER_DERP, $budget);
+            // Defenders first (2 base, more with the sentry-garrison base
+            // upgrade), then skirmishers (up to 4) while budget lasts.
+            $wantDefenders = min($this->plugin->getAiPhysical()?->derpDefendersWanted($id) ?? DerpRules::DEFENDERS_PER_DERP, $budget);
             $this->ensureDefenders($world, $id, $derp, $wantDefenders);
             $budget -= $wantDefenders;
             $wantSkirmishers = min(4, $budget);

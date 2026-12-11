@@ -12,7 +12,7 @@ use pocketmine\player\Player;
 final class PracticeCommand extends Command{
 
     public function __construct(private Main $plugin){
-        parent::__construct("practice", "Bot duels, derp PvP, team battles and Practice matchmaking", "/practice <bot|derp|team|ranked|unranked|leave|status|top>");
+        parent::__construct("practice", "Bot duels, derp PvP, team battles and Practice matchmaking", "/practice <bot|derp|team|ranked|unranked|leave|status|top|party>");
         $this->setPermission("originalnetwork.command");
     }
 
@@ -50,7 +50,16 @@ final class PracticeCommand extends Command{
                     $this->plugin->getBotTeamMatches()->stop($sender);
                     return true;
                 }
-                $this->plugin->getBotTeamMatches()->start($sender, $difficulty);
+                // Optional team size: /practice team <difficulty> [5|6].
+                // 10v10 is not available in the bot arena (see
+                // TeamSizeRules) — the service refuses it with a reason.
+                $teamSize = (int) ($args[2] ?? \Network\Core\Bots\TeamSizeRules::DEFAULT_TEAM_SIZE);
+                $this->plugin->getBotTeamMatches()->start($sender, $difficulty, $teamSize);
+                return true;
+            case "party":
+                // Parties live in PartyCommand (/party); /practice party
+                // is the same command under the practice umbrella.
+                (new PartyCommand($this->plugin))->execute($sender, "party", array_slice($args, 1));
                 return true;
             case "ranked":
                 $this->plugin->getPracticeMatches()->queue($sender, true);
@@ -82,12 +91,12 @@ final class PracticeCommand extends Command{
                 }
                 return true;
             case "status":
-                $sender->sendMessage("§bPractice §7| §fSolo bot duels and 5v5 team battles are ready.");
-                $sender->sendMessage("§7Use §f/practice bot <difficulty> §7for 1v1, §f/practice derp <difficulty> §7for tight-trap PvP, or §f/practice team <difficulty> §7for 5v5.");
-                $sender->sendMessage("§7Use §f/practice bot stop §7or §f/practice team stop §7to leave.");
+                $sender->sendMessage("§bPractice §7| §fSolo bot duels and 5v5/6v6 team battles are ready.");
+                $sender->sendMessage("§7Use §f/practice bot <difficulty> §7for 1v1, §f/practice derp <difficulty> §7for tight-trap PvP, or §f/practice team <difficulty> [5|6] §7for team battles.");
+                $sender->sendMessage("§7Use §f/practice bot stop §7or §f/practice team stop §7to leave. Parties: §f/party create §7then §f/party queue§7 (unranked, same-size party vs party).");
                 return true;
             default:
-                $sender->sendMessage("§cUsage: /practice <bot|derp|team|ranked|unranked|leave|status|top [kit]>");
+                $sender->sendMessage("§cUsage: /practice <bot|derp|team|ranked|unranked|leave|status|top [kit]|party ...>");
                 return true;
         }
     }

@@ -23,7 +23,7 @@ final class CosmicEnchantEffectCalculator{
             "", "none", "weapon" => true,
             "bow" => (bool)($ctx["viaBow"] ?? false),
             "target_low_hp" => (float)($ctx["victimHealthRatio"] ?? 1.0) <= 0.33,
-            "target_bleeding" => (bool)($ctx["victimHasSlowness"] ?? false),
+            "target_bleeding" => (bool)($ctx["victimBleeding"] ?? $ctx["victimHasSlowness"] ?? false),
             "low_hp" => (float)($ctx["selfHealthRatio"] ?? 1.0) <= 0.35,
             "victim_boss" => (bool)($ctx["victimIsBoss"] ?? false),
             "victim_heroic_armor" => (bool)($ctx["victimHasHeroicArmor"] ?? false),

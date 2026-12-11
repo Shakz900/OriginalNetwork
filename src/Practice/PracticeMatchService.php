@@ -281,6 +281,148 @@ final class PracticeMatchService{
         }
     }
 
+    /**
+     * Queue a whole party together (2026-12-11, Wishlist §9). The party
+     * queues UNRANKED only (MatchmakingQueue::enqueueParty refuses a
+     * ranked party entry). When an equal-sized opposing party is
+     * already waiting, both parties are removed from the queue and a
+     * team match starts — the party is never split across matches.
+     * $players are the party's online members, leader first.
+     */
+    public function queueParty(string $partyId, array $players, string $kitId = NoDebuffKit::ID) : void{
+        if($partyId === "" || count($players) < 2){
+            return;
+        }
+        $uuids = [];
+        foreach($players as $player){
+            $uuid = $player->getUniqueId()->toString();
+            if($this->matches->isInMatch($uuid) || $this->queue->isQueued($uuid)){
+                $player->sendMessage("§cA party member is already queued or in a match.");
+                return;
+            }
+            $uuids[] = $uuid;
+        }
+        $leader = $players[0];
+        $leaderUuid = $leader->getUniqueId()->toString();
+        $rating = $this->plugin->getDatabase()->getPracticeRating($leaderUuid, $kitId);
+        $entry = new QueueEntry($leaderUuid, $leader->getName(), $kitId, false, $rating, time(), $partyId, $uuids);
+        if(!$this->queue->enqueueParty($entry)){
+            $leader->sendMessage("§cCould not queue your party (ranked party queue is off, or a member is already queued).");
+            return;
+        }
+        foreach($players as $player){
+            $this->queuedPlayers[$player->getUniqueId()->toString()] = $player;
+        }
+        foreach($players as $player){
+            $player->sendMessage("§aYour party of §f" . count($players) . " §aqueued for unranked NoDebuff. Searching for an opposing party...");
+        }
+        $opponentEntry = $this->queue->findPartyOpponent($entry);
+        if($opponentEntry === null){
+            return;
+        }
+        $opponents = [];
+        foreach($opponentEntry->memberUuids as $memberUuid){
+            $opponent = $this->queuedPlayers[$memberUuid] ?? null;
+            if(!$opponent instanceof Player || !$opponent->isConnected()){
+                // Opposing party is no longer fully online: drop it from
+                // the queue, keep our party queued.
+                $this->removePartyFromQueue($opponentEntry->partyId ?? "");
+                return;
+            }
+            $opponents[] = $opponent;
+        }
+        $this->removePartyFromQueue($partyId);
+        $this->removePartyFromQueue($opponentEntry->partyId ?? "");
+        try{
+            $this->startTeamMatch($players, $opponents, $kitId, false);
+        }catch(Throwable $exception){
+            foreach(array_merge($players, $opponents) as $player){
+                if($player->isConnected()){
+                    $player->sendMessage("§cTeam match could not start. Please try again.");
+                }
+            }
+            $this->plugin->getLogger()->error("Practice team match startup failed: " . $exception->getMessage());
+        }
+    }
+
+    public function isPartyQueued(string $partyId) : bool{
+        return $partyId !== "" && $this->queue->isPartyQueued($partyId);
+    }
+
+    /**
+     * Remove a whole party from the matchmaking queue (party leave /
+     * kick / disband mid-queue). Clears every member's queued-player
+     * record so nobody is left stranded in the queue.
+     */
+    public function removePartyFromQueue(string $partyId) : void{
+        if($partyId === ""){
+            return;
+        }
+        $entry = $this->queue->removeParty($partyId);
+        if($entry === null){
+            return;
+        }
+        foreach($entry->memberUuids as $memberUuid){
+            unset($this->queuedPlayers[$memberUuid]);
+        }
+    }
+
+    /**
+     * Start a team match (party-vs-party). Generalises startDuel to N
+     * players per side: one arena slot, one snapshot + kit per player,
+     * teams spawned on opposite sides of the arena centre with the
+     * same 2-block spawn spread as bot team battles.
+     */
+    private function startTeamMatch(array $teamA, array $teamB, string $kitId, bool $ranked) : void{
+        $all = array_merge($teamA, $teamB);
+        $world = $this->plugin->getWorldRegistry()->ensureLoaded("practice");
+        $worldSpawn = $world->getSafeSpawn();
+        $uuidsA = [];
+        $uuidsB = [];
+        foreach($teamA as $player){ $uuidsA[] = $player->getUniqueId()->toString(); }
+        foreach($teamB as $player){ $uuidsB[] = $player->getUniqueId()->toString(); }
+
+        $match = $this->matches->createTeamMatch($kitId, $uuidsA, $uuidsB, $ranked ? "ranked_team" : "unranked_team");
+        $slot = $this->arenaAllocator->allocate($match->getId());
+        foreach($all as $player){
+            $uuid = $player->getUniqueId()->toString();
+            $this->snapshots[$uuid] = PlayerStateSnapshot::capture($player);
+            $this->matchPlayers[$uuid] = $player;
+        }
+        try{
+            $center = $world->getSafeSpawn(new Vector3(
+                $worldSpawn->getX() + $slot->offsetX,
+                $worldSpawn->getY(),
+                $worldSpawn->getZ() + $slot->offsetZ
+            ));
+            foreach([[$teamA, 4.0], [$teamB, -4.0]] as [$team, $xOffset]){
+                foreach($team as $index => $player){
+                    $zOffset = ($index - (count($team) - 1) / 2.0) * 2.0;
+                    $position = new Position($center->getX() + $xOffset, $center->getY(), $center->getZ() + $zOffset, $world);
+                    $this->noDebuffKit->apply($player);
+                    if(!$player->teleport($position, $xOffset > 0 ? 90.0 : -90.0, 0.0)){
+                        throw new RuntimeException("Could not teleport a team member into the arena");
+                    }
+                }
+            }
+        }catch(Throwable $exception){
+            $this->matches->cancel($match->getId());
+            $this->arenaAllocator->release($match->getId());
+            foreach($all as $player){
+                $this->restorePlayer($player->getUniqueId()->toString());
+            }
+            throw $exception;
+        }
+        $match->start();
+        $label = $ranked ? "Ranked" : "Unranked";
+        foreach($teamA as $player){
+            $player->sendMessage("§bTeam match found! §f" . $label . " NoDebuff " . count($teamA) . "v" . count($teamB) . " against a party of " . count($teamB) . ".");
+        }
+        foreach($teamB as $player){
+            $player->sendMessage("§bTeam match found! §f" . $label . " NoDebuff " . count($teamB) . "v" . count($teamA) . " against a party of " . count($teamA) . ".");
+        }
+    }
+
     public function queue(Player $player, bool $ranked) : void{
         $uuid = $player->getUniqueId()->toString();
         if($this->matches->isInMatch($uuid)){
@@ -375,8 +517,17 @@ final class PracticeMatchService{
     public function leave(Player $player) : void{
         $uuid = $player->getUniqueId()->toString();
         if($this->queue->isQueued($uuid)){
-            $this->queue->remove($uuid);
+            // remove() takes the whole party out when this player is a
+            // queued party member, so the party is never split.
+            $removed = $this->queue->remove($uuid);
             unset($this->queuedPlayers[$uuid]);
+            if($removed !== null && $removed->partyId !== null){
+                foreach($removed->memberUuids as $memberUuid){
+                    unset($this->queuedPlayers[$memberUuid]);
+                }
+                $player->sendMessage("§eYour party left the matchmaking queue.");
+                return;
+            }
             $player->sendMessage("§eYou left the matchmaking queue.");
             return;
         }
@@ -392,13 +543,21 @@ final class PracticeMatchService{
     public function cancelForQuit(Player $player) : void{
         $uuid = $player->getUniqueId()->toString();
         if($this->queue->isQueued($uuid)){
-            $this->queue->remove($uuid);
+            $removed = $this->queue->remove($uuid);
             unset($this->queuedPlayers[$uuid]);
+            if($removed !== null && $removed->partyId !== null){
+                foreach($removed->memberUuids as $memberUuid){
+                    unset($this->queuedPlayers[$memberUuid]);
+                }
+            }
         }
         $match = $this->matches->getForPlayer($uuid);
         if($match !== null){
             // Both players gone = a draw, not a forfeit win: Elo moves via
             // calculateDraw and no win/loss is recorded for either side.
+            // Team matches have no draw path (drawMatch settles exactly
+            // two players), so a team match with everyone gone is a
+            // cancel instead.
             $otherGone = true;
             foreach($match->getParticipants() as $otherUuid => $_team){
                 if($otherUuid === $uuid){ continue; }
@@ -406,6 +565,10 @@ final class PracticeMatchService{
                 if($other instanceof Player && $other->isConnected()){ $otherGone = false; break; }
             }
             if($otherGone && $match->getStatus() === MatchStatus::ACTIVE){
+                if(count($match->getParticipants()) > 2){
+                    $this->cancelMatch($match, "Match cancelled because every player disconnected.");
+                    return;
+                }
                 $this->drawMatch($match);
                 return;
             }

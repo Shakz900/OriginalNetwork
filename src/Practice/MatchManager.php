@@ -39,6 +39,31 @@ final class MatchManager{
         return $match;
     }
 
+    /**
+     * Create a team match (party-vs-party, 2026-12-11). Teams may be any
+     * size >= 1; the queue only pairs equal-sized parties. Mode is the
+     * match mode string, e.g. "unranked_team" (ranked party queue is
+     * off, so ranked team matches are not created by matchmaking).
+     */
+    public function createTeamMatch(string $kitId, array $teamA, array $teamB, string $mode = "unranked_team") : PracticeMatch{
+        if($teamA === [] || $teamB === []){
+            throw new LogicException("A team match requires at least one participant on each team");
+        }
+        foreach(array_merge($teamA, $teamB) as $uuid){
+            if(isset($this->playerMatches[$uuid])){
+                throw new LogicException("A participant is already assigned to a match");
+            }
+        }
+        $matchId = bin2hex(random_bytes(8));
+        $match = new PracticeMatch($matchId, $mode, $kitId, time(), $teamA, $teamB);
+        $match->beginCountdown();
+        $this->matches[$matchId] = $match;
+        foreach(array_merge($teamA, $teamB) as $uuid){
+            $this->playerMatches[$uuid] = $matchId;
+        }
+        return $match;
+    }
+
     public function complete(string $matchId, string $winnerUuid) : PracticeMatch{
         $match = $this->get($matchId);
         $winnerTeam = $match->getTeamOf($winnerUuid);

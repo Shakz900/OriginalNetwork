@@ -163,6 +163,19 @@ final class FactionDiplomacyService implements Listener{
             $player->sendMessage("§cNo valid pending diplomacy request from that faction.");
             return false;
         }
+        // Relations upgrade (2026-12-11): an ally acceptance is refused
+        // when either side is already at its ally limit (base 1, +1 per
+        // "relations" upgrade level). Truces and wars are unaffected.
+        if((string)$request["type"] === "ally"){
+            $progression = $this->plugin->getFactionProgression();
+            $decayed = self::decayedRelations($this->state["relations"], time())["relations"];
+            $sourceId = (string)$source["faction_id"];
+            if(FactionProgressionService::countAllies($decayed, $sourceId) >= $progression->allyLimit($sourceId)
+                || FactionProgressionService::countAllies($decayed, $targetId) >= $progression->allyLimit($targetId)){
+                $player->sendMessage("§cAlly limit reached — upgrade Max Friendly Relations (/f upgrade relations) to ally more factions.");
+                return false;
+            }
+        }
         $this->state["relations"][$key] = ["type" => (string)$request["type"], "since" => time()];
         unset($this->state["requests"][$key]);
         $this->save();

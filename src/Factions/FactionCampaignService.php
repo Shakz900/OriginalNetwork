@@ -4,6 +4,7 @@ namespace Network\Core\Factions;
 use Network\Core\Bots\BotFormation;
 use Network\Core\Bots\BotMatchService;
 use Network\Core\Bots\BotPathfinder;
+use Network\Core\Bots\EventAiCap;
 use Network\Core\Main;
 use Network\Core\Gear\GearService;
 use Network\Core\Gear\CosmicLoadoutService;
@@ -1321,7 +1322,9 @@ final class FactionCampaignService extends Task{
         }
         // Six spaced defensive rings, checker-patterned obsidian/cobblestone.
         // Water source curtains sit on the outside of each ring as blast buffers.
-        $radii=[11,13,15,17,19,21];
+        // Reinforced-walls base upgrades add rings (base 6, +1 per level).
+        $wallRings = $this->plugin->getAiPhysical()?->wallRings((string)$f["id"]) ?? 6;
+        $radii = array_map(static fn(int $i) : int => 11 + $i * 2, range(0, $wallRings - 1));
         foreach($radii as $ringIndex=>$radius){
             for($dy=1;$dy<=13;++$dy){
                 for($offset=-$radius;$offset<=$radius;++$offset){
@@ -1377,7 +1380,9 @@ final class FactionCampaignService extends Task{
         $cx=(int)$f["base_x"];
         $cz=(int)$f["base_z"];
         $vy=max(70,$this->floorY+72);
-        $radii=[11,13,15,17,19,21];
+        // Rings follow the faction's reinforced-walls base upgrade (base 6).
+        $wallRings = $this->plugin->getAiPhysical()?->wallRings((string)$f["id"]) ?? 6;
+        $radii = array_map(static fn(int $i) : int => 11 + $i * 2, range(0, $wallRings - 1));
         foreach($radii as $ringIndex=>$radius){
             for($dy=1;$dy<=13;++$dy){
                 for($offset=-$radius;$offset<=$radius;++$offset){
@@ -3780,6 +3785,20 @@ final class FactionCampaignService extends Task{
             $battleX=($ax+$bx)/2.0;$battleZ=($az+$bz)/2.0;
         }
         $units=[];
+        // Event AI entity cap (2026-12-11, EventAiCap): a war fields 20
+        // fighters (10 per team). At healthy TPS the budget is 24 so a full
+        // war spawns; at degraded TPS the battle shrinks to 6v6; at critical
+        // TPS (<15) it does not start at all — never spawn a 20-fighter war
+        // into a lagging server. The cap is per team so a degraded battle
+        // stays balanced instead of filling one side first.
+        $server = $this->plugin->getServer();
+        $tps = method_exists($server, "getTicksPerSecond") ? (float)$server->getTicksPerSecond() : 20.0;
+        $eventAiBudget = EventAiCap::budgetForTps($tps);
+        if($eventAiBudget === 0){
+            $this->plugin->getLogger()->info("Skirmish skipped: TPS " . $tps . " below the event AI cap floor.");
+            return;
+        }
+        $perTeam = min($perTeam, (int)floor($eventAiBudget / 2));
         foreach([[$a,$fa,0],[$b,$fb,1]] as [$teamIndex,$faction,$team]){
             [$baseFrontX,$baseFrontZ,$baseRightX,$baseRightZ]=$this->getBaseFacing($faction);
             // War armies fight in the faction's current gear tier — a tier-0

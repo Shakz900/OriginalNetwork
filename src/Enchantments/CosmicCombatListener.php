@@ -142,6 +142,15 @@ final class CosmicCombatListener implements Listener{
                     case "trap":
                     case "snare":
                         $victim->getEffects()->add(new EffectInstance(VanillaEffects::SLOWNESS(),$id==="bleed"?80:60,max(0,(int)floor($definition->magnitude*4))));
+                        if($id==="bleed"){
+                            // Bleed DoT (the Blood Lust trigger): 0.5 HP per
+                            // level per second for 5s; re-apply refreshes
+                            // and takes the max level. Deep Bleed on the
+                            // attacker's weapon is captured for the Blood
+                            // Lust heal multiplier (BleedService).
+                            $heldEnchants=CosmicEnchantItemCodec::readItem($held);
+                            BleedService::apply(BleedService::keyFor($victim),$level,$now,BleedService::keyFor($damager),(int)($heldEnchants["deep_bleed"]??0));
+                        }
                         self::procFx($victim,"smoke");
                         break;
                     case "poison":

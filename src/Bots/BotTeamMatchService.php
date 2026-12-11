@@ -61,8 +61,17 @@ final class BotTeamMatchService{
             || isset($this->pendingStarts[$player->getUniqueId()->toString()]);
     }
 
-    public function start(Player $player, string $difficulty) : void{
+    public function start(Player $player, string $difficulty, int $teamSize = TeamSizeRules::DEFAULT_TEAM_SIZE) : void{
         $uuid = $player->getUniqueId()->toString();
+        if(!TeamSizeRules::isSupported($teamSize)){
+            try{
+                TeamSizeRules::requireSupported($teamSize);
+            }catch(\InvalidArgumentException $exception){
+                $player->sendMessage("§c" . $exception->getMessage());
+                return;
+            }
+            return;
+        }
         if($this->match !== null || $this->isBusy($player) || $this->plugin->getBotMatches()->isBusy($player) || $this->plugin->getPracticeMatches()->isInMatch($player) || $this->plugin->getFactionCampaign()->isRaiding($player)){
             $player->sendMessage("§cLeave your current match before starting a team battle.");
             return;
@@ -80,15 +89,15 @@ final class BotTeamMatchService{
             $chunkZ = $spawn->getFloorZ() >> 4;
             if(!$world->isChunkPopulated($chunkX, $chunkZ)){
                 $this->pendingStarts[$uuid] = true;
-                $player->sendMessage("§ePreparing the 5v5 arena... your inventory has not been changed.");
+                $player->sendMessage("§ePreparing the " . $teamSize . "v" . $teamSize . " arena... your inventory has not been changed.");
                 $world->orderChunkPopulation($chunkX, $chunkZ, null)->onCompletion(
-                    function() use ($player, $profile, $snapshot, $world, $uuid) : void{
+                    function() use ($player, $profile, $snapshot, $world, $uuid, $teamSize) : void{
                         if(!isset($this->pendingStarts[$uuid])){
                             return;
                         }
                         unset($this->pendingStarts[$uuid]);
                         if($player->isConnected()){
-                            $this->beginMatch($player, $profile, $snapshot, $world);
+                            $this->beginMatch($player, $profile, $snapshot, $world, $teamSize);
                         }
                     },
                     function() use ($player, $uuid) : void{
@@ -100,7 +109,7 @@ final class BotTeamMatchService{
                 );
                 return;
             }
-            $this->beginMatch($player, $profile, $snapshot, $world);
+            $this->beginMatch($player, $profile, $snapshot, $world, $teamSize);
         }catch(Throwable $exception){
             unset($this->pendingStarts[$uuid]);
             $this->plugin->getLogger()->error("Could not prepare bot team battle: " . $exception->getMessage());
@@ -184,7 +193,7 @@ final class BotTeamMatchService{
         BotMatchService::stockConsumables($bot,16,4,2,16);
         $bot->getInventory()->setItem(BotMatchService::ARROW_SLOT,\Network\Core\Enchantments\CosmicEnchantItemCodec::makeSoulGem(500));
     }
-    private function beginMatch(Player $player, BotProfile $profile, PlayerStateSnapshot $snapshot, World $world) : void{
+    private function beginMatch(Player $player, BotProfile $profile, PlayerStateSnapshot $snapshot, World $world, int $teamSize = TeamSizeRules::DEFAULT_TEAM_SIZE) : void{
         if(!$player->isConnected() || $this->match !== null){
             return;
         }
@@ -197,14 +206,17 @@ final class BotTeamMatchService{
                 throw new RuntimeException("Could not move player into the team arena");
             }
 
-            $allyRoles = [BotRole::ATTACKER, BotRole::DEFENDER, BotRole::SUPPORT, BotRole::TANK];
+            // Rosters + spawn spread scale with team size (TeamSizeRules):
+            // 5v5 keeps the exact original rosters; 6v6 adds an archer
+            // ally and a second attacker enemy.
+            $allyRoles = TeamSizeRules::allyRoles($teamSize);
             foreach($allyRoles as $index => $role){
-                $z = $center->z + (($index - 1.5) * 2.0);
+                $z = $center->z + TeamSizeRules::spawnOffset($index, count($allyRoles));
                 $created[] = $this->spawnBot($world, $center->x + 4.0, $center->y, $z, "§aALLY", "blue", $role, $profile);
             }
-            $enemyRoles = [BotRole::ATTACKER, BotRole::ARCHER, BotRole::DEFENDER, BotRole::SUPPORT, BotRole::TANK];
+            $enemyRoles = TeamSizeRules::enemyRoles($teamSize);
             foreach($enemyRoles as $index => $role){
-                $z = $center->z + (($index - 2.0) * 2.0);
+                $z = $center->z + TeamSizeRules::spawnOffset($index, count($enemyRoles));
                 $created[] = $this->spawnBot($world, $center->x - 4.0, $center->y, $z, "§cENEMY", "red", $role, $profile);
             }
 
@@ -213,11 +225,12 @@ final class BotTeamMatchService{
                 "snapshot" => $snapshot,
                 "world" => $world,
                 "difficulty" => $profile->difficulty,
+                "teamSize" => $teamSize,
                 "nextPlayerHeal" => 0,
                 "focusCalledFor" => null
             ];
             $this->ensureTask();
-            $player->sendMessage("§b5v5 TEAM BATTLE §7| §fYou + §a4 allies §fvs §c5 enemy bots§f.");
+            $player->sendMessage("§b" . $teamSize . "v" . $teamSize . " TEAM BATTLE §7| §fYou + §a" . ($teamSize - 1) . " allies §fvs §c" . $teamSize . " enemy bots§f.");
             $player->sendMessage("§7Your team has attacker, defender, support and tank roles. Win by eliminating the enemy squad.");
         }catch(Throwable $exception){
             foreach($created as $bot){
@@ -980,7 +993,8 @@ final class BotTeamMatchService{
             $this->match["player"]->sendMessage("§c[ENEMY BOT] " . BotTaunts::deathLine());
         }
         if($team === "red" && !$this->hasLivingTeam("red")){
-            $this->finish(true, ($this->match["temporaryFactionWar"]??false) ? "§aFACTION WAR VICTORY! All ten enemy fighters were eliminated." : "§aVICTORY! Your squad eliminated all five enemy bots.");
+            $teamSize = (int) ($this->match["teamSize"] ?? TeamSizeRules::DEFAULT_TEAM_SIZE);
+            $this->finish(true, ($this->match["temporaryFactionWar"] ?? false) ? "§aFACTION WAR VICTORY! All ten enemy fighters were eliminated." : "§aVICTORY! Your squad eliminated all " . $teamSize . " enemy bots.");
         }
     }
 

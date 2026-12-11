@@ -113,9 +113,12 @@ final class CrateCatalog{
      * Weighted roll of one crate's reward slots.
      *
      * @param callable(int $max): int $rng returns an int in [0, $max); defaults to random_int.
+     * @param int $luckyLevel the opener's Lucky level (0 = none). Rare
+     *   rewards (weight <= 15) get +10% weight per Lucky level
+     *   (LuckyRules); with 0 the roll is byte-identical to the old path.
      * @return array<int, array<string, mixed>> resolved reward descriptors.
      */
-    public static function roll(string $crateId, ?callable $rng = null) : array{
+    public static function roll(string $crateId, ?callable $rng = null, int $luckyLevel = 0) : array{
         $crate = self::CRATES[strtolower(trim($crateId))] ?? null;
         if($crate === null){
             return [];
@@ -123,8 +126,16 @@ final class CrateCatalog{
         $rng ??= static fn(int $max) : int => random_int(0, $max - 1);
         $rewards = $crate["rewards"];
         $totalWeight = 0;
-        foreach($rewards as $reward){
-            $totalWeight += (int)$reward["weight"];
+        $weights = [];
+        foreach($rewards as $i => $reward){
+            // Lucky scales rare weights x100 so the weighted pick stays
+            // integer-based (the $rng contract is ints in [0, $max)).
+            $weight = (int)$reward["weight"];
+            if($luckyLevel > 0){
+                $weight = (int)round($weight * \Network\Core\Enchantments\LuckyRules::weightMultiplier($weight, $luckyLevel) * 100);
+            }
+            $weights[$i] = $weight;
+            $totalWeight += $weight;
         }
         if($totalWeight <= 0){
             return [];
@@ -133,8 +144,8 @@ final class CrateCatalog{
         for($i = 0; $i < (int)$crate["rolls"]; ++$i){
             $pick = $rng($totalWeight);
             $cursor = 0;
-            foreach($rewards as $reward){
-                $cursor += (int)$reward["weight"];
+            foreach($rewards as $j => $reward){
+                $cursor += $weights[$j];
                 if($pick < $cursor){
                     $out[] = self::resolve($reward, $rng);
                     break;

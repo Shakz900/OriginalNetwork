@@ -66,3 +66,12 @@ enchantments:
 
 storage:
   database: "network.sqlite"
+
+# Deliberate AI deception (2026-12-11 — plugin design decisions, not wiki
+# canon; see docs/AI-DECEPTION-RULES-2026-12-11.md). Shown values are the
+# defaults when this block is absent.
+deception:
+  enabled: true
+  max-severity: medium
+  max-value-per-deception: 250000
+  new-player-protection-seconds: 3600

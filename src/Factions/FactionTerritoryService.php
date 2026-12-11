@@ -13,7 +13,7 @@ use pocketmine\player\Player;
 use RuntimeException;
 
 final class FactionTerritoryService implements Listener{
-    private array $state = ["version" => 1, "claims" => [], "power" => [], "wealth" => [], "points" => [], "last_breach" => [], "last_ftop_payout" => 0, "last_ftop_weekly_payout" => 0, "eotw" => ["stage" => 0, "next_tick" => 0, "frozen_top" => false]];
+    private array $state = ["version" => 1, "claims" => [], "power" => [], "wealth" => [], "points" => [], "last_breach" => [], "last_ftop_payout" => 0, "last_ftop_weekly_payout" => 0, "base_floor_y" => [], "eotw" => ["stage" => 0, "next_tick" => 0, "frozen_top" => false]];
     private string $path;
 
     /** Daily F Top rewards (legacy, kept): 1st/2nd/3rd. */
@@ -209,6 +209,13 @@ final class FactionTerritoryService implements Listener{
             $player->sendMessage("§6Premium claim purchased for §a$" . number_format((int)$rent["initial"]) . "§6. Weekly rent §a$" . number_format($weeklyRent) . "§6 is due in 7 days — see §f/f showpremiumclaims§6.");
         }
         $this->setClaim($key, $factionId, $type, time(), $rentDue, $weeklyRent);
+        if($isFirst){
+            // Base floor for reverse-layer classification (2026-12-11):
+            // the Y the claimer stood on for the faction's first (core)
+            // claim. Bases claimed before this was recorded have no floor
+            // and are never guessed — enforcement skips them.
+            $this->state["base_floor_y"][$factionId] = $player->getPosition()->getFloorY();
+        }
         $this->reclassify($factionId, $worldName);
         $this->plugin->getFactionProgression()->addXp($factionId, 50, "territory claim");
         $this->save();
@@ -249,6 +256,9 @@ final class FactionTerritoryService implements Listener{
         unset($this->state["claims"][$key]);
         // A base claim that loses its link to the core becomes a raid claim (wiki).
         $this->reclassify((string)$faction["faction_id"], $player->getWorld()->getFolderName());
+        // The chunk's sand wall (if any) is freed with the claim.
+        $parts = explode(":", $key);
+        if(count($parts) === 3){ $this->plugin->getBaseDefence()?->removeSandWall($parts[0], (int)$parts[1], (int)$parts[2]); }
         $this->save();
         $player->sendMessage("§eChunk unclaimed.");
     }
@@ -282,6 +292,10 @@ final class FactionTerritoryService implements Listener{
         foreach(array_keys($this->state["claims"]) as $key){
             if($this->ownerOf((string)$key) === $factionId){ unset($this->state["claims"][$key]); ++$removed; }
         }
+        // The base is gone: defence counts reset and the next claim starts
+        // a new core with a new recorded floor Y.
+        $this->plugin->getBaseDefence()?->releaseFaction($factionId);
+        unset($this->state["base_floor_y"][$factionId]);
         $this->save();
         $player->sendMessage($removed === 0 ? "§7Your faction owns no land." : "§eUnclaimed all " . $removed . " chunk(s). Your base is gone — the next claim will be a new core.");
     }
@@ -514,6 +528,8 @@ final class FactionTerritoryService implements Listener{
         }
         $hadMetadata = isset($this->state["power"][$factionId]) || isset($this->state["wealth"][$factionId]);
         unset($this->state["power"][$factionId], $this->state["wealth"][$factionId]);
+        if(isset($this->state["base_floor_y"][$factionId])){ unset($this->state["base_floor_y"][$factionId]); $changed = true; }
+        $this->plugin->getBaseDefence()?->releaseFaction($factionId);
         if($changed || $hadMetadata){ $this->save(); }
     }
 
@@ -550,6 +566,102 @@ final class FactionTerritoryService implements Listener{
         return self::BLOCK_VALUES[$block->getName()] ?? 0;
     }
 
+    /**
+     * Base floor Y for reverse-layer classification: the Y the claimer
+     * stood on for the faction's first (core) claim. Null for bases
+     * claimed before this was recorded — enforcement skips them rather
+     * than guessing a floor.
+     */
+    private function baseFloorY(string $factionId) : ?int{
+        $y = $this->state["base_floor_y"][$factionId] ?? null;
+        return is_int($y) ? $y : null;
+    }
+
+    /** Does the world already hold a block with this name adjacent to ($x,$y,$z)? $vertical adds up/down (sand walls grow vertically, layers do not). */
+    private function hasNamedNeighbour(\pocketmine\world\World $world, int $x, int $y, int $z, string $name, bool $vertical) : bool{
+        $name = strtolower($name);
+        $offsets = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
+        if($vertical){ $offsets[] = [0, 1, 0]; $offsets[] = [0, -1, 0]; }
+        foreach($offsets as [$dx, $dy, $dz]){
+            if(strtolower($world->getBlockAt($x + $dx, $y + $dy, $z + $dz)->getName()) === $name){ return true; }
+        }
+        return false;
+    }
+
+    /**
+     * Base-defence cap check at placement. Returns the refusal message,
+     * or null when the placement is allowed (and records a new layer/wall
+     * when one starts). Rules (2026-12-11, plugin design decisions):
+     * reverse layer = obsidian at/below the base floor, one layer per Y
+     * level, max 10 per base; sand wall = sand in the buffer (1–20 chunks
+     * past the 15-chunk shell edge), max 1 per chunk, max 20 per faction.
+     * Extending an existing layer/wall is free — only a new Y level or a
+     * new wall in a chunk consumes a slot.
+     */
+    private function checkBaseDefencePlace(Player $player, string $factionId, string $worldName, int $x, int $y, int $z, Block $block) : ?string{
+        $registry = $this->plugin->getBaseDefence();
+        if($registry === null){ return null; }
+        $name = strtolower(trim($block->getName()));
+        $world = $player->getWorld();
+        if($name === "obsidian"){
+            $floorY = $this->baseFloorY($factionId);
+            if($floorY === null){ return null; }
+            if(!BaseDefenceRules::isReverseLayer($block->getName(), $y, $floorY)){ return null; }
+            if(in_array($y, $registry->reverseLayerLevels($worldName, $factionId), true)){ return null; }
+            $error = BaseDefenceRules::reverseLayerError($registry->reverseLayerCount($worldName, $factionId));
+            if($error !== null){ return "§c" . $error; }
+            $registry->recordReverseLayer($worldName, $factionId, $y);
+            return null;
+        }
+        if($name === "sand"){
+            $core = $this->coreChunk($factionId, $worldName);
+            if($core === null){ return null; }
+            $chunkX = $x >> 4;
+            $chunkZ = $z >> 4;
+            $cheb = max(abs($chunkX - $core[0]), abs($chunkZ - $core[1]));
+            $shellDist = max(0, $cheb - (int)(BaseDefenceRules::SHELL_CHUNKS / 2));
+            if(!BaseDefenceRules::isInBuffer($shellDist)){ return null; }
+            if($this->hasNamedNeighbour($world, $x, $y, $z, "sand", true)){ return null; }
+            $error = BaseDefenceRules::sandWallError($registry->sandWallsInChunk($worldName, $chunkX, $chunkZ), $registry->sandWallTotal($factionId));
+            if($error !== null){ return "§c" . $error; }
+            $registry->recordSandWall($worldName, $chunkX, $chunkZ, $factionId);
+            return null;
+        }
+        return null;
+    }
+
+    /** Free a reverse-layer slot / sand-wall slot when its last block is broken. */
+    private function removeBaseDefenceOnBreak(Player $player, string $factionId, Block $block, \pocketmine\world\Position $position) : void{
+        $registry = $this->plugin->getBaseDefence();
+        if($registry === null){ return; }
+        $world = $position->getWorld();
+        $worldName = $world->getFolderName();
+        $x = $position->getFloorX();
+        $y = $position->getFloorY();
+        $z = $position->getFloorZ();
+        $name = strtolower(trim($block->getName()));
+        if($name === "obsidian"){
+            $floorY = $this->baseFloorY($factionId);
+            if($floorY === null || !BaseDefenceRules::isReverseLayer($block->getName(), $y, $floorY)){ return; }
+            if(!$this->hasNamedNeighbour($world, $x, $y, $z, "obsidian", false)){
+                $registry->removeReverseLayer($worldName, $factionId, $y);
+            }
+            return;
+        }
+        if($name === "sand"){
+            $core = $this->coreChunk($factionId, $worldName);
+            if($core === null){ return; }
+            $chunkX = $x >> 4;
+            $chunkZ = $z >> 4;
+            $cheb = max(abs($chunkX - $core[0]), abs($chunkZ - $core[1]));
+            $shellDist = max(0, $cheb - (int)(BaseDefenceRules::SHELL_CHUNKS / 2));
+            if(!BaseDefenceRules::isInBuffer($shellDist)){ return; }
+            if(!$this->hasNamedNeighbour($world, $x, $y, $z, "sand", true)){
+                $registry->removeSandWall($worldName, $chunkX, $chunkZ);
+            }
+        }
+    }
+
     public function onPlace(BlockPlaceEvent $event) : void{
         $player = $event->getPlayer();
         if(!$this->worldAllowed($player)){ return; }
@@ -563,6 +675,16 @@ final class FactionTerritoryService implements Listener{
                 $event->cancel();
                 $player->sendMessage("§cThat chunk belongs to another faction.");
                 return;
+            }
+            if($owner !== null && ($faction["faction_id"] ?? null) === $owner){
+                // Reverse layers (max 10/base) + sand walls (max 1/chunk,
+                // max 20/faction) — caps enforced at placement, not after.
+                $defenceError = $this->checkBaseDefencePlace($player, (string)$faction["faction_id"], $worldName, (int)$x, (int)$y, (int)$z, $block);
+                if($defenceError !== null){
+                    $event->cancel();
+                    $player->sendMessage($defenceError);
+                    return;
+                }
             }
             if($owner !== null){
                 $spawnerType = null;
@@ -594,6 +716,11 @@ final class FactionTerritoryService implements Listener{
             $event->cancel();
             $player->sendMessage("§cThat chunk belongs to another faction.");
             return;
+        }
+        if($owner !== null && ($faction["faction_id"] ?? null) === $owner){
+            // Breaking the last block of a reverse layer / sand wall frees
+            // its slot; breaking part of one does not.
+            $this->removeBaseDefenceOnBreak($player, (string)$owner, $block, $position);
         }
         if($owner !== null && !($this->state["eotw"]["frozen_top"]??false)){
             $spawnerType = null;
