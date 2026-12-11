@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Network\Core\Factions;
 
 use Network\Core\Main;
+use pocketmine\color\Color;
 use pocketmine\entity\effect\EffectInstance;
 use pocketmine\entity\effect\VanillaEffects;
 use pocketmine\entity\Location;
@@ -11,7 +12,8 @@ use pocketmine\event\entity\EntityDamageByEntityEvent;
 use pocketmine\entity\projectile\Projectile;
 use pocketmine\event\Listener;
 use pocketmine\player\Player;
-use pocketmine\utils\Uuid;
+use Ramsey\Uuid\Uuid;
+use pocketmine\world\particle\DustParticle;
 use pocketmine\world\Position;
 use RuntimeException;
 
@@ -275,9 +277,10 @@ final class FactionDiplomacyService implements Listener{
      * "player"|"faction"); re-focusing replaces the previous target (wiki
      * changelog 2024-11-14: "/f focus now unfocuses previous target").
      * The focused target is highlighted for the faction: FactionFocusTask
-     * re-applies GLOWING every 5s (visible through walls — the wiki's
-     * pink floating arrow + "** FOCUSING **" text has no vanilla Bedrock
-     * equivalent; glowing is the closest real in-game highlight).
+     * re-applies a red dust-particle marker above the target every 5s
+     * (the wiki's pink floating arrow + "** FOCUSING **" text has no vanilla
+     * Bedrock equivalent; Axolotl 5.51.3 has no Glowing effect either, so
+     * the dust marker is the closest real in-game highlight).
      * @return array{target_type: string, target_name: string, target_uuid: string, target_faction: string, set_by: string, set_at: int}|null
      */
     public function getFocus(string $factionId) : ?array{
@@ -367,10 +370,13 @@ final class FactionDiplomacyService implements Listener{
     }
 
     /**
-     * Re-apply the focus highlight (GLOWING, visible through walls) to
-     * every focused target and clear it from players who are no longer
-     * focused. Called every 5s by FactionFocusTask; the effect lasts
-     * 10s so a missed tick never leaves a stale glow for long.
+     * Re-apply the focus highlight to every focused target and clear it from
+     * players who are no longer focused. Called every 5s by FactionFocusTask.
+     *
+     * Axolotl 5.51.3 has no Glowing effect (Bedrock has no outline effect),
+     * so the highlight is a red dust-particle marker above the target's head,
+     * re-applied every 5s. Particles are transient, so there is nothing to
+     * remove when a highlight ends — the bookkeeping just stops re-applying.
      */
     public function applyFocusHighlight() : void{
         $wanted = [];
@@ -382,7 +388,7 @@ final class FactionDiplomacyService implements Listener{
                 if($uuid === ""){ continue; }
                 $target = $this->playerByUuid($uuid);
                 if($target !== null && $target->isAlive()){
-                    $target->getEffects()->add(new EffectInstance(VanillaEffects::GLOWING(), 200, 0, false));
+                    $this->markTarget($target);
                     $wanted[$uuid] = true;
                 }
             }else{
@@ -391,7 +397,7 @@ final class FactionDiplomacyService implements Listener{
                 foreach($this->plugin->getServer()->getOnlinePlayers() as $member){
                     $memberFaction = $this->plugin->getDatabase()->getFactionForPlayer($member->getUniqueId()->toString());
                     if(($memberFaction["faction_id"] ?? null) === $targetFactionId && $member->isAlive()){
-                        $member->getEffects()->add(new EffectInstance(VanillaEffects::GLOWING(), 200, 0, false));
+                        $this->markTarget($member);
                         $wanted[$member->getUniqueId()->toString()] = true;
                     }
                 }
@@ -412,9 +418,21 @@ final class FactionDiplomacyService implements Listener{
         return $player instanceof Player ? $player : null;
     }
 
+    /**
+     * Visible focus marker: red dust particles above the target's head.
+     * Replaces the old GLOWING effect, which does not exist on Axolotl 5.51.3.
+     */
+    private function markTarget(Player $target) : void{
+        $pos = $target->getPosition();
+        $world = $target->getWorld();
+        $red = new DustParticle(new Color(255, 0, 0));
+        $world->addParticle($pos->add(0.0, 2.2, 0.0), $red);
+        $world->addParticle($pos->add(0.5, 1.8, 0.0), $red);
+        $world->addParticle($pos->add(-0.5, 1.8, 0.0), $red);
+    }
+
     private function clearHighlightUuid(string $uuid) : void{
-        $player = $this->playerByUuid($uuid);
-        if($player !== null){ $player->getEffects()->remove(VanillaEffects::GLOWING()); }
+        // Particles are transient: nothing to remove, just stop re-applying.
         unset($this->highlighted[$uuid]);
     }
 
@@ -498,7 +516,7 @@ final class FactionDiplomacyService implements Listener{
         $relation = $this->relation((string)$a["faction_id"], (string)$b["faction_id"]);
         if(in_array($relation, ["ally", "truce"], true)){
             $event->cancel();
-            if($attacker->getAttackCooldown() >= 0.9){
+            if($event->getAttackCooldown() >= 0.9){
                 $attacker->sendTip("§eFriendly fire is disabled for " . $relation . " factions.");
             }
         }

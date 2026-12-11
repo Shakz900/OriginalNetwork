@@ -33,7 +33,9 @@ final class CannonCommand extends Command{
             return true;
         }
         if($sub === "give"){
-            if(!$sender->isOp()){
+            // Axolotl 5.51.3: CommandSender has no isOp(); ops are checked
+            // on the server by player name. Console is implicitly an operator.
+            if($sender instanceof Player && !$sender->getServer()->isOp($sender->getName())){
                 $sender->sendMessage("§cOnly operators can grant custom TNT.");
                 return true;
             }

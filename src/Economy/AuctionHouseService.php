@@ -13,7 +13,7 @@ use pocketmine\block\VanillaBlocks;
 use pocketmine\item\Item;
 use pocketmine\item\VanillaItems;
 use pocketmine\player\Player;
-use pocketmine\utils\UUID;
+use Ramsey\Uuid\Uuid;
 use RuntimeException;
 
 /**
@@ -223,7 +223,7 @@ final class AuctionHouseService{
             $buyer->getWorld()->dropItem($buyer->getPosition(), $leftover);
         }
         $buyer->sendMessage("§aYou bought §f" . $item->getName() . " x" . $item->getCount() . " §afor §f$" . number_format($price) . "§a from §f" . (string)($listing["seller_name"] ?? "unknown") . "§a.");
-        $seller = $this->plugin->getServer()->getPlayerByUUID(UUID::fromString($sellerUuid));
+        $seller = $this->plugin->getServer()->getPlayerByUUID(Uuid::fromString($sellerUuid));
         if($seller instanceof Player){
             $seller->sendMessage("§6§lAUCTION HOUSE §r§aYour §f" . $item->getName() . " §asold for §f$" . number_format($price) . " §7(fee $" . number_format($fee) . ", you received $" . number_format($proceeds) . ")§a.");
         }
@@ -417,7 +417,7 @@ final class AuctionHouseService{
             $this->plugin->getDailyChallenges()->record($bidderUuid, $bidderName, \Network\Core\Player\DailyChallengeRules::BAH_ITEMS_BOUGHT, 1);
             $this->plugin->getDailyChallenges()->record($bidderUuid, $bidderName, \Network\Core\Player\DailyChallengeRules::BAH_MONEY_SPENT, (int)$auction["current_bid"]);
             $this->plugin->getServer()->broadcastMessage("§0§lBLACK MARKET §r§a" . $bidderName . " §ewon the Black Market auction for §f$" . number_format((int) $auction["current_bid"]) . "§e! Claim the item with §f/ah collect§e.");
-            $winner = $this->plugin->getServer()->getPlayerByUUID(UUID::fromString($bidderUuid));
+            $winner = $this->plugin->getServer()->getPlayerByUUID(Uuid::fromString($bidderUuid));
             if($winner instanceof Player){
                 $winner->sendMessage("§0§lBLACK MARKET §r§aYou won the auction! Your item is waiting — §f/ah collect§a.");
             }
@@ -482,7 +482,7 @@ final class AuctionHouseService{
         }
         if(is_string($previousUuid) && $previousUuid !== "" && $previousUuid !== $player->getUniqueId()->toString()){
             $this->plugin->getEconomy()->credit($previousUuid, $previousBid, "Black Market outbid refund #" . $id);
-            $previous = $this->plugin->getServer()->getPlayerByUUID(UUID::fromString($previousUuid));
+            $previous = $this->plugin->getServer()->getPlayerByUUID(Uuid::fromString($previousUuid));
             if($previous instanceof Player){
                 $previous->sendMessage("§0§lBLACK MARKET §r§eYou were outbid — §f$" . number_format($previousBid) . " §ewas refunded.");
             }

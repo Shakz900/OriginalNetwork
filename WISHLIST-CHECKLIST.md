@@ -161,3 +161,10 @@ Approach as lead engineer delivering a complete production-ready Minecraft netwo
 6. **Truthful development ledger.** Single authoritative checklist with COMPLETE / PARTIAL / MISSING / BROKEN / BLOCKED BY EXTERNAL REQUIREMENT / CODE COMPLETE / TESTS PASSING / LIVE VERIFIED. Never count the same feature twice under different names. Record exact tests executed + results.
 7. **Final quality gate before declaring complete:** entire automated test suite, static analysis, validate DB migrations, test economic transactions + crash recovery, test every command + permission, test AI faction interactions, test combat + events, test actual Bedrock client, test server performance under realistic load. If live testing cannot be performed, explicitly identify what remains unverified.
 Final instruction: a finished network, not another partially completed milestone. Keep working through outstanding wishlist, integrate systems, test, fix failures, provide evidence. Do not confuse writing code with delivering working gameplay.
+
+## 10. Axolotl 5.51.3 API compatibility gate — 2026-12-11 (COMPLETE)
+
+Gate ordered by Shaakir 2026-12-11 13:26 GMT, between chunk 1 and chunk 2. Audit AND fix — no stubs, no features removed, all 20 AI factions preserved. Full findings (F0–F38), fixes and test evidence in `AXOLOTL-API-COMPATIBILITY-AUDIT.md`.
+
+- [x] GATE COMPLETE 2026-12-11 ~13:54 GMT — php -l 297/297 clean on PHP 8.4.28; tests/run.php PASS; PHPUnit 29/29 (113 assertions); PHPStan level 5 vs the real 5.51.3 phar 409 → 272 with 0 undefined/unknown-class; plugin built and enabled on the real Axolotl 5.51.3 server ("Done (10.89s)", zero CRITICAL/ERROR, clean ticking for several minutes, console smoke tests clean, clean shutdown). Committed locally; NOT pushed (parent verifies and pushes).
+- [ ] Live Bedrock verification: NOT DONE — needs Shaakir's Windows server + Bedrock client. Chunk 2 feature work resumes only after the parent verifies the gate.

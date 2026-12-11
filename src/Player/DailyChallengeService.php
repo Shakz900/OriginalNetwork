@@ -163,7 +163,7 @@ final class DailyChallengeService extends Task{
         }
         $database = $this->plugin->getDatabase();
         foreach($this->timeBuffers as $uuid => $scores){
-            $player = $this->plugin->getServer()->getPlayerByUUID(\pocketmine\utils\UUID::fromString($uuid));
+            $player = $this->plugin->getServer()->getPlayerByUUID(\Ramsey\Uuid\Uuid::fromString($uuid));
             $name = $player !== null ? $player->getName() : $uuid;
             foreach($scores as $challengeId => $seconds){
                 if($seconds > 0){

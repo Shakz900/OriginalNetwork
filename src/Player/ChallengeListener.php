@@ -16,10 +16,12 @@ use pocketmine\event\inventory\InventoryOpenEvent;
 use pocketmine\event\Listener;
 use pocketmine\event\player\PlayerDeathEvent;
 use pocketmine\event\player\PlayerExperienceChangeEvent;
-use pocketmine\event\player\PlayerInteractEntityEvent;
+use pocketmine\event\player\PlayerEntityInteractEvent;
 use pocketmine\event\player\PlayerItemUseEvent;
 use pocketmine\event\player\PlayerJoinEvent;
 use pocketmine\event\player\PlayerQuitEvent;
+use pocketmine\block\utils\MobHeadType;
+use pocketmine\block\VanillaBlocks;
 use pocketmine\item\VanillaItems;
 use pocketmine\player\Player;
 
@@ -193,17 +195,16 @@ final class ChallengeListener implements Listener{
         if(!$picker instanceof Player){
             return;
         }
-        if(!method_exists(VanillaItems::class, "PLAYER_HEAD")){
-            return;
-        }
-        $item = $event->getItem()->getItem();
-        if($item->getTypeId() !== VanillaItems::PLAYER_HEAD()->getTypeId()){
+        // Player heads are MobHead blocks with the PLAYER type in 5.51.3
+        // (there is no VanillaItems::PLAYER_HEAD / VanillaBlocks::PLAYER_HEAD).
+        $item = $event->getItem();
+        if($item->getTypeId() !== VanillaBlocks::MOB_HEAD()->setMobHeadType(MobHeadType::PLAYER)->asItem()->getTypeId()){
             return;
         }
         $this->plugin->getDailyChallenges()->record($picker->getUniqueId()->toString(), $picker->getName(), DailyChallengeRules::PLAYER_HEADS_COLLECTED, 1);
     }
 
-    public function onInteractEntity(PlayerInteractEntityEvent $event) : void{
+    public function onInteractEntity(PlayerEntityInteractEvent $event) : void{
         $player = $event->getPlayer();
         $held = $player->getInventory()->getItemInHand();
         if($held->getCustomName() !== "§eItem Nametag"){
@@ -213,22 +214,23 @@ final class ChallengeListener implements Listener{
     }
 
     public function onExperienceChange(PlayerExperienceChangeEvent $event) : void{
-        // Method names guarded: the XP-change event API is used defensively
-        // so a runtime without these accessors degrades to "no XP quests"
-        // instead of breaking every XP gain on the server.
-        if(!method_exists($event, "getOldExperience") || !method_exists($event, "getNewExperience")){
+        // Axolotl 5.51.3: this event is level/progress based (there is no
+        // getOldExperience/getNewExperience/getPlayer on it); the entity is
+        // a Human. XP boosters double the LEVEL gain, same as before.
+        $entity = $event->getEntity();
+        if(!$entity instanceof Player){
             return;
         }
-        $old = $event->getOldExperience();
-        $new = $event->getNewExperience();
+        $old = $event->getOldLevel();
+        $new = $event->getNewLevel() ?? $old;
         $gain = $new - $old;
         if($gain <= 0){
             return;
         }
-        $player = $event->getPlayer();
+        $player = $entity;
         $uuid = $player->getUniqueId()->toString();
-        if($this->plugin->getBoosters()->isXpBoosted($uuid) && method_exists($event, "setNewExperience")){
-            $event->setNewExperience($old + $gain * 2);
+        if($this->plugin->getBoosters()->isXpBoosted($uuid)){
+            $event->setNewLevel($old + $gain * 2);
             $gain *= 2;
         }
         $this->plugin->getQuests()->addPendingXp($uuid, $gain);

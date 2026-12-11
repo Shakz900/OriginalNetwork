@@ -93,7 +93,7 @@ final class FallenHeroService extends Task{
         $npc->setNameTag("§6" . $definition["name"] . " §7[§cMINI-BOSS§7]");
         $npc->setNameTagVisible(true);
         $npc->setNameTagAlwaysVisible(true);
-        $npc->setMaxHealth(FallenHeroRules::HERO_HP);
+        $npc->setMaxHealth((int)FallenHeroRules::HERO_HP);
         $npc->setHealth($npc->getMaxHealth());
         $npc->getInventory()->setItem(0, VanillaItems::DIAMOND_SWORD());
         $npc->getArmorInventory()->setHelmet(VanillaItems::DIAMOND_HELMET());
@@ -299,7 +299,7 @@ final class FallenHeroService extends Task{
                 $npc->close();
                 $this->stashSpawnItem($entry);
                 unset($this->heroes[$id]);
-                $spawner = $this->plugin->getServer()->getPlayerByUUID(\pocketmine\utils\UUID::fromString((string)$entry["spawner_uuid"]));
+                $spawner = $this->plugin->getServer()->getPlayerByUUID(\Ramsey\Uuid\Uuid::fromString((string)$entry["spawner_uuid"]));
                 if($spawner !== null && $spawner->isOnline()){
                     $spawner->sendMessage("§6FALLEN HERO §8» §fYour " . (FallenHeroRules::HEROES[(string)$entry["type"]]["name"] ?? "hero") . " §7de-spawned after 90s without a fight. Its spawn item is in §e/collect§7.");
                 }

@@ -8,6 +8,7 @@ use Network\Core\Main;
 use Network\Core\World\PracticeArenaBuilder;
 use Network\Core\Practice\NoDebuffKit;
 use Network\Core\Practice\PlayerStateSnapshot;
+use pocketmine\color\Color;
 use pocketmine\entity\Human;
 use pocketmine\entity\Living;
 use pocketmine\entity\Location;
@@ -26,6 +27,7 @@ use pocketmine\math\Vector3;
 use pocketmine\player\Player;
 use pocketmine\scheduler\ClosureTask;
 use pocketmine\scheduler\TaskHandler;
+use pocketmine\world\particle\DustParticle;
 use pocketmine\world\Position;
 use pocketmine\world\World;
 use RuntimeException;
@@ -812,7 +814,7 @@ final class BotTeamMatchService{
         $mx = ($dx / $length) + (random_int(-100, 100) / 100.0) * $spread;
         $my = ($dy / $length) + 0.08 + (random_int(-100, 100) / 100.0) * $spread;
         $mz = ($dz / $length) + (random_int(-100, 100) / 100.0) * $spread;
-        $arrow = new Arrow(new Location($from->x, $from->y, $from->z, $bot->getWorld(), $bot->getLocation()->yaw, $bot->getLocation()->pitch), $bot);
+        $arrow = new Arrow(new Location($from->x, $from->y, $from->z, $bot->getWorld(), $bot->getLocation()->yaw, $bot->getLocation()->pitch), $bot, false);
         $arrow->setMotion(new Vector3($mx * 2.0, $my * 2.0, $mz * 2.0));
         $arrow->spawnToAll();
         return true;
@@ -896,7 +898,7 @@ final class BotTeamMatchService{
                 foreach($targets as $target){$target->setOnFire(4);$target->attack(new EntityDamageEvent($target,EntityDamageEvent::CAUSE_MAGIC,2.5));}
                 break;
             case "ranger":
-                foreach($targets as $target){$target->attack(new EntityDamageEvent($target,EntityDamageEvent::CAUSE_MAGIC,2.0));$target->getEffects()->add(new \pocketmine\entity\effect\EffectInstance(\pocketmine\entity\effect\VanillaEffects::GLOWING(),100,0));$target->getEffects()->add(new \pocketmine\entity\effect\EffectInstance(\pocketmine\entity\effect\VanillaEffects::SLOWNESS(),60,0));}
+                foreach($targets as $target){$target->attack(new EntityDamageEvent($target,EntityDamageEvent::CAUSE_MAGIC,2.0));$target->getWorld()->addParticle($target->getPosition()->add(0.0,2.2,0.0),new DustParticle(new Color(255,0,0)));$target->getEffects()->add(new \pocketmine\entity\effect\EffectInstance(\pocketmine\entity\effect\VanillaEffects::SLOWNESS(),60,0));}
                 $bot->getEffects()->add(new \pocketmine\entity\effect\EffectInstance(\pocketmine\entity\effect\VanillaEffects::SPEED(),100,1));
                 break;
             case "mother_of_yijki":

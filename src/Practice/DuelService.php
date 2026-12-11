@@ -84,7 +84,7 @@ final class DuelService{
             $player->sendMessage("§cNo pending duel challenge" . ($challengerName !== "" ? " from §f" . $challengerName : "") . "§c. Challenges expire after " . self::CHALLENGE_TTL_SECONDS . "s.");
             return;
         }
-        $challenger = $this->plugin->getServer()->getPlayerByUUID(\pocketmine\utils\UUID::fromString($challenge["challenger_uuid"]));
+        $challenger = $this->plugin->getServer()->getPlayerByUUID(\Ramsey\Uuid\Uuid::fromString($challenge["challenger_uuid"]));
         if(!$challenger instanceof Player){
             unset($this->challenges[$player->getUniqueId()->toString()]);
             $player->sendMessage("§cYour challenger is no longer online.");
@@ -107,7 +107,7 @@ final class DuelService{
         }
         unset($this->challenges[$player->getUniqueId()->toString()]);
         $player->sendMessage("§eYou declined the duel from §f" . $challenge["challenger_name"] . "§e.");
-        $challenger = $this->plugin->getServer()->getPlayerByUUID(\pocketmine\utils\UUID::fromString($challenge["challenger_uuid"]));
+        $challenger = $this->plugin->getServer()->getPlayerByUUID(\Ramsey\Uuid\Uuid::fromString($challenge["challenger_uuid"]));
         if($challenger instanceof Player){
             $challenger->sendMessage("§e" . $player->getName() . " declined your duel challenge.");
         }

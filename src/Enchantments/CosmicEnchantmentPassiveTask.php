@@ -40,7 +40,7 @@ final class CosmicEnchantmentPassiveTask extends Task{
                 CosmicEnchantDispatcher::isOverloadSuppressed($player->getUniqueId()->toString())
             );
             if(abs($player->getMaxHealth()-$maxHealth)>0.01){
-                $player->setMaxHealth($maxHealth);
+                $player->setMaxHealth((int)round($maxHealth));
                 if($player->getHealth()>$maxHealth){$player->setHealth($maxHealth);}
             }
             if(in_array("infinite_food",$gearFlags,true)){$player->getHungerManager()->setFood(20.0);}

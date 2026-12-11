@@ -442,7 +442,7 @@ final class EndService extends Task{
         $npc->setNameTag("§5§lThe Timeless Dragon §7[§cBOSS§7]");
         $npc->setNameTagVisible(true);
         $npc->setNameTagAlwaysVisible(true);
-        $npc->setMaxHealth(self::DRAGON_HP);
+        $npc->setMaxHealth((int)self::DRAGON_HP);
         $npc->setHealth(self::DRAGON_HP);
         $npc->getInventory()->setItem(0, VanillaItems::DIAMOND_SWORD());
         $npc->getArmorInventory()->setHelmet(VanillaItems::DIAMOND_HELMET());

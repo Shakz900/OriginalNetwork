@@ -38,7 +38,7 @@ use pocketmine\world\World;
  * FactionCampaignService (spawnSpawnNpcs() at spawn build): construct it
  * with the plugin, call spawnSpawnNpcs() once the spawn world/position
  * is ready, and route EntityDamageByEntityEvent /
- * PlayerInteractEntityEvent hits on the returned NPCs through
+ * PlayerEntityInteractEvent hits on the returned NPCs through
  * handleInteract() from the listener that owns NPC interaction.
  */
 final class SpawnNpcService{

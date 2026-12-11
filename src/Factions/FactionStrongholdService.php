@@ -259,13 +259,17 @@ final class FactionStrongholdService extends Task implements Listener{
 
     /** Wiki: barricade blocks have 15 durability — 15 breaks to destroy one. */
     public function onBlockPlace(BlockPlaceEvent $event) : void{
-        $block = $event->getBlock();
-        foreach($this->points as $point){
-            if($block->getPosition()->getWorld() !== $point->getWorld()){ continue; }
-            if($block->getPosition()->distanceSquared($point) > 24 * 24){ continue; }
-            $key = $block->getPosition()->getWorld()->getFolderName() . ":" . $block->getPosition()->getFloorX() . ":" . $block->getPosition()->getFloorY() . ":" . $block->getPosition()->getFloorZ();
-            $this->walls->placeMature($key, ObsidianDurabilityTracker::STRONGHOLD_WALL_DP, time());
-            return;
+        // Axolotl 5.51.3: BlockPlaceEvent has no getBlock(); the placed
+        // blocks live in the transaction (usually one, more for doors/beds).
+        foreach($event->getTransaction()->getBlocks() as [$x, $y, $z, $block]){
+            $pos = $block->getPosition();
+            foreach($this->points as $point){
+                if($pos->getWorld() !== $point->getWorld()){ continue; }
+                if($pos->distanceSquared($point) > 24 * 24){ continue; }
+                $key = $pos->getWorld()->getFolderName() . ":" . $pos->getFloorX() . ":" . $pos->getFloorY() . ":" . $pos->getFloorZ();
+                $this->walls->placeMature($key, ObsidianDurabilityTracker::STRONGHOLD_WALL_DP, time());
+                return;
+            }
         }
     }
 

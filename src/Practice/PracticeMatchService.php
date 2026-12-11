@@ -251,7 +251,7 @@ final class PracticeMatchService{
     /** Restore every spectator of a match (called when the match ends). */
     private function restoreSpectators(string $matchId) : void{
         foreach($this->spectators[$matchId] ?? [] as $uuid => $snapshot){
-            $spectator = $this->plugin->getServer()->getPlayerByUUID(\pocketmine\utils\UUID::fromString($uuid));
+            $spectator = $this->plugin->getServer()->getPlayerByUUID(\Ramsey\Uuid\Uuid::fromString($uuid));
             if($spectator instanceof Player && $spectator->isConnected()){
                 $snapshot->restore($spectator);
                 $spectator->sendMessage("§eThe duel ended — you have been returned.");

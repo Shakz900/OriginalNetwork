@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Network\Core\World;
 
+use Ramsey\Uuid\Uuid;
 use Network\Core\Main;
 use Network\Core\NPC\NpcChatterService;
 use pocketmine\math\Vector3;
@@ -171,7 +172,7 @@ final class SpawnLifeService extends Task{
             }
         }
         foreach(array_keys($this->lastTipAt) as $uuid){
-            if($this->plugin->getServer()->getPlayerByUUID($uuid) === null){
+            if($this->plugin->getServer()->getPlayerByUUID(Uuid::fromString($uuid)) === null){
                 unset($this->lastTipAt[$uuid]);
             }
         }

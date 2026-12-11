@@ -181,7 +181,7 @@ final class OnboardingService{
             return false;
         }
         if($reward["xp"] > 0){
-            $player->addXpLevels($reward["xp"]);
+            $player->getXpManager()->addXpLevels($reward["xp"]);
         }
         $next = $this->getStep($uuid);
         $player->getWorld()->addSound($player->getPosition(), new XpLevelUpSound());

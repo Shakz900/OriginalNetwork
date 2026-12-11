@@ -45,6 +45,7 @@ require_once __DIR__ . '/../src/Gear/CosmicMaskCatalog.php';
 require_once __DIR__ . '/../src/Gear/CosmicTitanAttributeCatalog.php';
 require_once __DIR__ . '/../src/Gear/CosmicTitanState.php';
 require_once __DIR__ . '/../src/Gear/CosmicSoulTrinketCatalog.php';
+require_once __DIR__ . '/../src/Gear/CosmicTrinketState.php';
 require_once __DIR__ . '/../src/Gear/CosmicGearCombat.php';
 require_once __DIR__ . '/../src/Gear/CosmicArmorSocketService.php';
 
@@ -104,7 +105,9 @@ use Network\Core\Gear\CosmicTitanState;
 use Network\Core\Gear\CosmicTrinketState;
 require_once __DIR__ . '/../src/Factions/CustomTntRegistry.php';
 require_once __DIR__ . '/../src/Factions/ObsidianDurabilityTracker.php';
-require_once __DIR__ . '/../src/Factions/RaidRules.php';
+require_once __DIR__ . '/../src/Factions/TntCapTracker.php';
+require_once __DIR__ . '/../src/Factions/RaidBreachRules.php';
+require_once __DIR__ . '/../src/Factions/CreeperEggRules.php';
 require_once __DIR__ . '/../src/Economy/CrateCatalog.php';
 require_once __DIR__ . '/../src/Economy/AuctionHouseService.php';
 require_once __DIR__ . '/../src/Factions/ClaimTypeRules.php';

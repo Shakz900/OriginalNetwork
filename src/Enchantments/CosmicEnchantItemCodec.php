@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Network\Core\Enchantments;
 
 use pocketmine\item\Item;
+use pocketmine\lang\Translatable;
 use pocketmine\entity\Human;
 use pocketmine\player\Player;
 use pocketmine\nbt\tag\ByteTag;
@@ -327,7 +328,18 @@ final class CosmicEnchantItemCodec{
         $effectiveFlavour = $storedFlavour ?? ($plainName !== null ? CosmicLoreRules::knownFlavour($plainName) : null);
         $vanilla = [];
         foreach($item->getEnchantments() as $instance){
-            $name = $instance->getType()->getName();
+            $rawName = $instance->getType()->getName();
+            // Axolotl 5.51.3: Enchantment::getName() returns
+            // Translatable|string — vanilla enchantments return a
+            // translation key such as "enchantment.minecraft.sharpness".
+            // The lore key is the last segment ("sharpness"), which is
+            // what CosmicLoreRules::VANILLA_NAMES is keyed by.
+            if($rawName instanceof Translatable){
+                $text = $rawName->getText();
+                $name = str_contains($text, ".") ? substr($text, (int)strrpos($text, ".") + 1) : $text;
+            }else{
+                $name = (string)$rawName;
+            }
             $key = strtolower(str_replace(" ", "_", $name));
             $vanilla[$key] = max((int)($vanilla[$key] ?? 0), $instance->getLevel());
         }
@@ -594,7 +606,7 @@ final class CosmicEnchantItemCodec{
      * consumed on failure.
      */
     public static function makeEnchantmentOrb(?int $successRate = null): Item{
-        $item = \pocketmine\item\VanillaItems::ENDER_EYE()->setCustomName("§bEnchantment Orb");
+        $item = \pocketmine\item\VanillaItems::ENDER_PEARL()->setCustomName("§bEnchantment Orb");
         $lore = ["§7Adds one custom enchantment slot to a weapon or armor piece.", "§7Each orb adds one slot, up to 16 (18 on special gear).", "§eDrag the orb onto a weapon or armor piece."];
         if($successRate !== null){
             $successRate = max(0, min(100, $successRate));
@@ -1516,7 +1528,7 @@ final class CosmicEnchantItemCodec{
     public static function makeItemMod(string $id): Item{
         $def = \Network\Core\Gear\CosmicItemModCatalog::get($id);
         if($def === null){ throw new \InvalidArgumentException("Unknown item mod: " . $id); }
-        $item = \pocketmine\item\VanillaItems::ENDER_EYE()->setCustomName("§e" . $def["name"] . " §7Item Mod");
+        $item = \pocketmine\item\VanillaItems::ENDER_PEARL()->setCustomName("§e" . $def["name"] . " §7Item Mod");
         $item->setLore(["§7Slot: §f" . ucfirst(str_replace("_", " ", (string)$def["slot"])), "§7" . (string)$def["desc"], "§8Hold this and use §f/itemmod apply <slot>§8 to apply it."]);
         return self::setOnString($item, "utility", "item_mod:" . $id);
     }
@@ -1575,7 +1587,7 @@ final class CosmicEnchantItemCodec{
     public static function makeMask(string $id): Item{
         $def = \Network\Core\Gear\CosmicMaskCatalog::get($id);
         if($def === null){ throw new \InvalidArgumentException("Unknown mask: " . $id); }
-        $item = \pocketmine\block\VanillaBlocks::PLAYER_HEAD()->asItem()->setCustomName("§d" . $def["name"] . " Mask");
+        $item = \pocketmine\block\VanillaBlocks::MOB_HEAD()->setMobHeadType(\pocketmine\block\utils\MobHeadType::PLAYER)->asItem()->setCustomName("§d" . $def["name"] . " Mask");
         $item->setLore(["§7" . (string)$def["desc"], "§8Hold this and use §f/mask apply§8 to apply it to your helmet."]);
         return self::setOnString($item, "utility", "mask:" . $id);
     }
@@ -1714,7 +1726,7 @@ final class CosmicEnchantItemCodec{
 
     /** Titan Attribute Booster (Ender Eye base, wiki icon). +1 level, max 1 per 24 hours. */
     public static function makeTitanBooster(): Item{
-        $item = \pocketmine\item\VanillaItems::ENDER_EYE()->setCustomName("§5Titan Attribute Booster");
+        $item = \pocketmine\item\VanillaItems::ENDER_PEARL()->setCustomName("§5Titan Attribute Booster");
         $item->setLore(["§7Increases the level of any titan attribute imbued on a weapon by +1.", "§7Only 1 booster is applicable per 24 hours.", "§8Hold this and use §f/titan booster§8."]);
         return self::setOnString($item, "utility", "titan_booster");
     }

@@ -143,7 +143,7 @@ final class CannoningService implements Listener{
     public function spawnCustomTnt(Player $owner, string $type, Position $pos) : ?PrimedTNT{
         if(!CustomTntRegistry::exists($type)){ return null; }
         if(!$this->cap->tryAcquire()){ $owner->sendMessage("§cTNT limit reached (§f500§c). Wait for charges to detonate."); return null; }
-        $tnt = new PrimedTNT(new Location($pos->x, $pos->y, $pos->z, $pos->getWorld(), 0.0, 0.0), $owner);
+        $tnt = new PrimedTNT(new Location($pos->x, $pos->y, $pos->z, $pos->getWorld(), 0.0, 0.0));
         $tnt->setFuse(80);
         $tnt->spawnToAll();
         $this->tracked[$tnt->getId()] = ["type" => $type, "repeats_left" => 0, "owner" => $owner->getName()];
@@ -153,7 +153,7 @@ final class CannoningService implements Listener{
     /** Wiki creeper egg: radius 4, or 6 when charged. */
     public function spawnCreeperEgg(Player $owner, Position $pos, bool $charged = false) : ?PrimedTNT{
         if(!$this->cap->tryAcquire()){ $owner->sendMessage("§cTNT limit reached (§f500§c). Wait for charges to detonate."); return null; }
-        $tnt = new PrimedTNT(new Location($pos->x, $pos->y, $pos->z, $pos->getWorld(), 0.0, 0.0), $owner);
+        $tnt = new PrimedTNT(new Location($pos->x, $pos->y, $pos->z, $pos->getWorld(), 0.0, 0.0));
         // Neutral creeper: it does not blow on spawn. A 5-second fuse stands in
         // for "explodes when attacked" — PocketMine core has no Creeper entity
         // to attack, so the egg detonates shortly after placement.

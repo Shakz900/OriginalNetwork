@@ -7,9 +7,11 @@ use Network\Core\Economy\ShopCatalog;
 use Network\Core\Main;
 use pocketmine\entity\effect\EffectInstance;
 use pocketmine\entity\effect\VanillaEffects;
+use pocketmine\entity\object\ItemEntity;
 use pocketmine\event\entity\EntityItemPickupEvent;
 use pocketmine\event\Listener;
 use pocketmine\event\player\PlayerInteractEvent;
+use pocketmine\item\Durable;
 use pocketmine\player\Player;
 
 /**
@@ -77,21 +79,21 @@ final class InventoryPetListener implements Listener{
                 $effects->add(new EffectInstance(VanillaEffects::STRENGTH(), $duration, 0, false));
                 break;
             case "damage_reduction":
-                $effects->add(new EffectInstance(VanillaEffects::DAMAGE_RESISTANCE(), $duration, 0, false));
+                $effects->add(new EffectInstance(VanillaEffects::RESISTANCE(), $duration, 0, false));
                 break;
             case "knockback_immunity":
             case "unbreakable":
             case "witcher":
             case "skrrt":
-                $effects->add(new EffectInstance(VanillaEffects::DAMAGE_RESISTANCE(), $duration, 0, false));
+                $effects->add(new EffectInstance(VanillaEffects::RESISTANCE(), $duration, 0, false));
                 $effects->add(new EffectInstance(VanillaEffects::SPEED(), $duration, 1, false));
                 break;
             case "repair_all":
                 foreach($player->getInventory()->getContents() as $slot => $held){
-                    if($held->getDamage() > 0){ $held->setDamage(0); $player->getInventory()->setItem($slot, $held); }
+                    if($held instanceof Durable && $held->getDamage() > 0){ $held->setDamage(0); $player->getInventory()->setItem($slot, $held); }
                 }
                 foreach($player->getArmorInventory()->getContents() as $slot => $held){
-                    if($held->getDamage() > 0){ $held->setDamage(0); $player->getArmorInventory()->setItem($slot, $held); }
+                    if($held instanceof Durable && $held->getDamage() > 0){ $held->setDamage(0); $player->getArmorInventory()->setItem($slot, $held); }
                 }
                 break;
             case "bless":
@@ -141,7 +143,7 @@ final class InventoryPetListener implements Listener{
         if(!$entity instanceof Player){ return; }
         $service = $this->plugin->getPets();
         if(!$service->autosellActive($entity->getUniqueId()->toString())){ return; }
-        $item = $event->getItem()->getItem();
+        $item = $event->getItem();
         $catalogId = ShopCatalog::find($item);
         if($catalogId === null){ return; }
         $entry = ShopCatalog::get($catalogId);
@@ -150,7 +152,8 @@ final class InventoryPetListener implements Listener{
         $amount = $sell * $item->getCount();
         if($this->plugin->getEconomy()->credit($entity->getUniqueId()->toString(), $amount, "Sell Bot autosell: " . $catalogId)){
             $event->cancel();
-            $event->getItem()->flagForDespawn();
+            $origin = $event->getOrigin();
+            if($origin instanceof ItemEntity){ $origin->flagForDespawn(); }
         }
     }
 }

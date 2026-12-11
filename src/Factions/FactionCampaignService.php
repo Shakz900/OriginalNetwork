@@ -328,7 +328,7 @@ final class FactionCampaignService extends Task{
         // Gear focus comes from the faction's personality (damage/tank).
         $focus=$factionId!==""?AiFactionPersonality::gearFocus(AiFactionPersonality::archetype($factionId)):"balanced";
         $stats=self::gearTierStats($tier,$focus);
-        $npc->setMaxHealth((float)$stats["health"]);
+        $npc->setMaxHealth((int)round($stats["health"]));
         if($npc->getHealth()>(float)$stats["health"]){$npc->setHealth((float)$stats["health"]);}
     }
 
@@ -413,7 +413,7 @@ final class FactionCampaignService extends Task{
         $npc->getInventory()->setItem(2,VanillaItems::GOLDEN_APPLE()->setCount(4));
         $npc->getInventory()->setItem(3,VanillaItems::SPLASH_POTION()->setType(PotionType::STRONG_HEALING())->setCount(2));
         $stats=self::gearTierStats($tier,$focus);
-        $npc->setMaxHealth((float)$stats["health"]);
+        $npc->setMaxHealth((int)round($stats["health"]));
         $npc->setHealth((float)$stats["health"]);
     }
 
@@ -1798,7 +1798,7 @@ final class FactionCampaignService extends Task{
         try{
             $tile=$world->getTileAt($x,$y,$z);
             if($tile instanceof Sign){
-                $tile->setText(new SignText($line1,$line2,"",""));
+                $tile->setText(new SignText([$line1, $line2, "", ""]));
             }
         }catch(\Throwable){
             // Blank sign: the marker still shows where the entrance is.
@@ -1999,7 +1999,7 @@ final class FactionCampaignService extends Task{
             // Raid defenders fight in their member's gear tier, like the
             // rest of the faction — a tier-4 defender is a God Set defender.
             $defenderStats=self::gearTierStats((int)($member["gear_tier"]??0),AiFactionPersonality::gearFocus(AiFactionPersonality::archetype((string)$f["id"])));
-            $npc->setMaxHealth((float)$defenderStats["health"]);
+            $npc->setMaxHealth((int)round($defenderStats["health"]));
             $npc->setHealth((float)$defenderStats["health"]);
             $npc->spawnToAll();$defenders[]=$npc;$defenderMembers[$npc->getId()]=$member;
         }
@@ -3092,7 +3092,7 @@ final class FactionCampaignService extends Task{
                 $npc->setNameTag("§5Space Demon");
                 $npc->setNameTagVisible(true);
                 $npc->setNameTagAlwaysVisible(true);
-                $npc->setMaxHealth(200.0);
+                $npc->setMaxHealth(200);
                 $npc->setHealth(200.0);
                 $npc->getInventory()->setItem(0,VanillaItems::DIAMOND_SWORD());
                 $npc->spawnToAll();
@@ -3172,7 +3172,7 @@ final class FactionCampaignService extends Task{
         $npc->setNameTag("§4§l".$name." §7[§cBOSS§7]");
         $npc->setNameTagVisible(true);
         $npc->setNameTagAlwaysVisible(true);
-        $npc->setMaxHealth((float)$stats["hp"]);
+        $npc->setMaxHealth((int)round($stats["hp"]));
         $npc->setHealth($npc->getMaxHealth());
         $npc->getInventory()->setItem(0,VanillaItems::DIAMOND_SWORD());
         $npc->getArmorInventory()->setHelmet(VanillaItems::DIAMOND_HELMET());
@@ -3805,7 +3805,7 @@ final class FactionCampaignService extends Task{
                 $npc->getArmorInventory()->setChestplate($armour[1]);
                 $npc->getArmorInventory()->setLeggings($armour[2]);
                 $npc->getArmorInventory()->setBoots($armour[3]);
-                $npc->setMaxHealth((float)$factionStats["health"]);
+                $npc->setMaxHealth((int)round($factionStats["health"]));
                 $npc->setHealth((float)$factionStats["health"]);
                 $npc->spawnToAll();
                 $units[]=[

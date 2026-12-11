@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Network\Core\UI;
 
+use Ramsey\Uuid\Uuid;
 use Network\Core\Main;
 use pocketmine\entity\Entity;
 use pocketmine\math\Vector3;
@@ -15,9 +16,10 @@ use pocketmine\network\mcpe\protocol\SetScorePacket;
 use pocketmine\network\mcpe\protocol\types\entity\EntityMetadataFlags;
 use pocketmine\network\mcpe\protocol\types\entity\EntityMetadataProperties;
 use pocketmine\network\mcpe\protocol\types\entity\LongMetadataProperty;
-use pocketmine\network\mcpe\protocol\types\ScoreboardSlot;
-use pocketmine\network\mcpe\protocol\types\ScoreboardSortOrder;
+use pocketmine\network\mcpe\protocol\types\BossBarColor;
+use pocketmine\network\mcpe\protocol\types\BossBarOverlay;
 use pocketmine\network\mcpe\protocol\types\ScorePacketEntry;
+use pocketmine\network\mcpe\protocol\types\ScorePacketEntryAction;
 use pocketmine\player\Player;
 use pocketmine\scheduler\Task;
 
@@ -157,7 +159,7 @@ final class ScoreboardService extends Task{
         }
         // Prune tracking for players who left without onPlayerQuit firing.
         foreach(array_keys($this->lines) as $uuid){
-            if($this->plugin->getServer()->getPlayerByUUID($uuid) === null){
+            if($this->plugin->getServer()->getPlayerByUUID(Uuid::fromString($uuid)) === null){
                 unset($this->lines[$uuid], $this->warned[$uuid]);
             }
         }
@@ -183,18 +185,18 @@ final class ScoreboardService extends Task{
 
         if($previous === null || $forceFull){
             $session->sendDataPacket(SetDisplayObjectivePacket::create(
-                ScoreboardSlot::SIDEBAR,
+                SetDisplayObjectivePacket::DISPLAY_SLOT_SIDEBAR,
                 self::OBJECTIVE,
                 self::TITLE,
                 "dummy",
-                ScoreboardSortOrder::DESCENDING
+                SetDisplayObjectivePacket::SORT_ORDER_DESCENDING
             ));
             $entries = [];
             foreach($new as $score => $text){
                 $entries[] = $this->entry($score, $text);
             }
             if($entries !== []){
-                $session->sendDataPacket(SetScorePacket::create(SetScorePacket::TYPE_CHANGE, ...$entries));
+                $session->sendDataPacket(SetScorePacket::create($entries));
             }
             $this->lines[$uuid] = $new;
             return;
@@ -213,16 +215,16 @@ final class ScoreboardService extends Task{
                 $entry->scoreboardId = $score;
                 $entry->objectiveName = self::OBJECTIVE;
                 $entry->score = $score;
-                $entry->type = ScorePacketEntry::TYPE_FAKE_PLAYER;
+                $entry->action = ScorePacketEntryAction::REMOVE;
                 $entry->customName = $text;
                 $removals[] = $entry;
             }
         }
         if($changes !== []){
-            $session->sendDataPacket(SetScorePacket::create(SetScorePacket::TYPE_CHANGE, ...$changes));
+            $session->sendDataPacket(SetScorePacket::create($changes));
         }
         if($removals !== []){
-            $session->sendDataPacket(SetScorePacket::create(SetScorePacket::TYPE_REMOVE, ...$removals));
+            $session->sendDataPacket(SetScorePacket::create($removals));
         }
         $this->lines[$uuid] = $new;
     }
@@ -232,7 +234,7 @@ final class ScoreboardService extends Task{
         $entry->scoreboardId = $score;
         $entry->objectiveName = self::OBJECTIVE;
         $entry->score = $score;
-        $entry->type = ScorePacketEntry::TYPE_FAKE_PLAYER;
+        $entry->action = ScorePacketEntryAction::CHANGE_FAKE_PLAYER;
         $entry->customName = $text;
         return $entry;
     }
@@ -260,7 +262,7 @@ final class ScoreboardService extends Task{
             $lines[10] = "§7Balance: §a$" . number_format($this->plugin->getEconomy()->balance($uuid));
         }
         if($show("line_xp")){
-            $lines[9] = "§7XP Level: §b" . $player->getXpLevel();
+            $lines[9] = "§7XP Level: §b" . $player->getXpManager()->getXpLevel();
         }
         $faction = $this->plugin->getDatabase()->getFactionForPlayer($uuid);
         if($show("line_faction")){
@@ -362,29 +364,18 @@ final class ScoreboardService extends Task{
                 ));
                 $this->bossBars[$uuid] = $actorId;
             }
-            $packet = new BossEventPacket();
-            $packet->bossActorUniqueId = $actorId;
-            $packet->eventType = $firstShow ? BossEventPacket::TYPE_SHOW : BossEventPacket::TYPE_HEALTH_PERCENT;
-            $packet->playerActorUniqueId = $player->getId();
-            $packet->healthPercent = $percent;
-            $packet->title = $title;
-            $packet->darkenScreen = 0;
-            $packet->color = 0;
-            $packet->overlay = 0;
+            // BossEventPacket in bedrock-protocol 64 has no playerActorUniqueId
+            // or darkenScreen fields, and color/overlay are BossBarColor /
+            // BossBarOverlay enums (not ints). Use the factory methods with
+            // the same colours the old code used (PINK = 0, PROGRESS = 0).
+            $packet = $firstShow
+                ? BossEventPacket::show($actorId, $title, $percent, BossBarColor::PINK, BossBarOverlay::PROGRESS)
+                : BossEventPacket::healthPercent($actorId, $percent);
             $player->getNetworkSession()->sendDataPacket($packet);
             if($firstShow){
                 // Title is carried by SHOW, but send an explicit TITLE update
                 // too: some clients only refresh the text on TYPE_TITLE.
-                $titlePacket = new BossEventPacket();
-                $titlePacket->bossActorUniqueId = $actorId;
-                $titlePacket->eventType = BossEventPacket::TYPE_TITLE;
-                $titlePacket->playerActorUniqueId = $player->getId();
-                $titlePacket->healthPercent = $percent;
-                $titlePacket->title = $title;
-                $titlePacket->darkenScreen = 0;
-                $titlePacket->color = 0;
-                $titlePacket->overlay = 0;
-                $player->getNetworkSession()->sendDataPacket($titlePacket);
+                $player->getNetworkSession()->sendDataPacket(BossEventPacket::title($actorId, $title));
             }
         }catch(\Throwable $exception){
             $this->warnOnce($player, $exception);
@@ -402,16 +393,7 @@ final class ScoreboardService extends Task{
             return;
         }
         try{
-            $packet = new BossEventPacket();
-            $packet->bossActorUniqueId = $actorId;
-            $packet->eventType = BossEventPacket::TYPE_HIDE;
-            $packet->playerActorUniqueId = $player->getId();
-            $packet->healthPercent = 0.0;
-            $packet->title = "";
-            $packet->darkenScreen = 0;
-            $packet->color = 0;
-            $packet->overlay = 0;
-            $player->getNetworkSession()->sendDataPacket($packet);
+            $player->getNetworkSession()->sendDataPacket(BossEventPacket::hide($actorId));
         }catch(\Throwable){
             // Cosmetic only; never fail the caller over a bossbar hide.
         }

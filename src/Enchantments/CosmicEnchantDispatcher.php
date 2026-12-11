@@ -5,6 +5,8 @@ namespace Network\Core\Enchantments;
 
 use Network\Core\Main;
 use pocketmine\block\BlockTypeIds;
+use pocketmine\block\utils\MobHeadType;
+use pocketmine\block\VanillaBlocks;
 use pocketmine\entity\effect\EffectInstance;
 use pocketmine\entity\effect\VanillaEffects;
 use pocketmine\entity\Entity;
@@ -744,8 +746,10 @@ final class CosmicEnchantDispatcher{
                     }
                     break;
                 case "head_drop":
-                    if($victim instanceof Player && method_exists(VanillaItems::class, "PLAYER_HEAD")){
-                        $victim->getWorld()->dropItem($victim->getPosition(), VanillaItems::PLAYER_HEAD());
+                    // Player heads are MobHead blocks with the PLAYER type
+                    // in 5.51.3 (no VanillaItems::PLAYER_HEAD exists).
+                    if($victim instanceof Player){
+                        $victim->getWorld()->dropItem($victim->getPosition(), VanillaBlocks::MOB_HEAD()->setMobHeadType(MobHeadType::PLAYER)->asItem());
                         self::tip($attacker, "§6Head collected!");
                     }
                     break;

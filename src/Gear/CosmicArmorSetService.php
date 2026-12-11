@@ -3,10 +3,12 @@ declare(strict_types=1);
 
 namespace Network\Core\Gear;
 
+use pocketmine\color\Color;
 use pocketmine\entity\effect\EffectInstance;
 use pocketmine\entity\effect\VanillaEffects;
 use pocketmine\event\entity\EntityDamageEvent;
 use pocketmine\math\Vector3;
+use pocketmine\world\particle\DustParticle;
 use pocketmine\entity\Human;
 use pocketmine\player\Player;
 use pocketmine\item\Item;
@@ -290,7 +292,7 @@ final class CosmicArmorSetService{
                 $player->sendMessage("§cDRAGON'S WRATH §7— flames surge around you.");
                 break;
             case "ranger":
-                foreach($nearby as $target){$target->attack(new EntityDamageEvent($target,EntityDamageEvent::CAUSE_MAGIC,2.0));$target->getEffects()->add(new EffectInstance(VanillaEffects::GLOWING(),100,0));$target->getEffects()->add(new EffectInstance(VanillaEffects::SLOWNESS(),60,0));}
+                foreach($nearby as $target){$target->attack(new EntityDamageEvent($target,EntityDamageEvent::CAUSE_MAGIC,2.0));$target->getWorld()->addParticle($target->getPosition()->add(0.0,2.2,0.0),new DustParticle(new Color(255,0,0)));$target->getEffects()->add(new EffectInstance(VanillaEffects::SLOWNESS(),60,0));}
                 $player->getEffects()->add(new EffectInstance(VanillaEffects::SPEED(),100,1));
                 $player->sendMessage("§aDEADEYE §7— nearby enemies marked.");
                 break;

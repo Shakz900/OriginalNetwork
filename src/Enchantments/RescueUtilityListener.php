@@ -8,25 +8,29 @@ use pocketmine\entity\Location;
 use pocketmine\entity\object\PrimedTNT;
 use pocketmine\event\Listener;
 use pocketmine\event\player\PlayerInteractEvent;
+use pocketmine\event\player\PlayerItemUseEvent;
 use pocketmine\math\Vector3;
 
 final class RescueUtilityListener implements Listener{
     public function __construct(private Main $plugin){}
 
+    /**
+     * Vouchers redeem on right-click in AIR as well as on a block — the lore
+     * says "Right-click to redeem" and redeeming needs no block.
+     * (Axolotl 5.51.3: air clicks fire PlayerItemUseEvent, not
+     * PlayerInteractEvent — this is the air half; the block half is below.)
+     */
+    public function onUseRescueUtilityAir(PlayerItemUseEvent $event):void{
+        $player=$event->getPlayer();
+        if(CosmicEnchantItemCodec::readVoucher($event->getItem())!==null){
+            $event->cancel();
+            $this->plugin->getCosmicEnchantService()->redeem($player);
+        }
+    }
+
     public function onUseRescueUtility(PlayerInteractEvent $event):void{
         $player=$event->getPlayer();
         $eventItem=$event->getItem();
-        // Vouchers redeem on right-click in AIR as well as on a block —
-        // the lore says "Right-click to redeem" and redeeming needs no
-        // block. Rescue charges still need a block (they detonate at it).
-        if($event->getAction()===PlayerInteractEvent::RIGHT_CLICK_AIR){
-            if(CosmicEnchantItemCodec::readVoucher($eventItem)!==null){
-                $event->cancel();
-                $event->setUseItem(false);
-                $this->plugin->getCosmicEnchantService()->redeem($player);
-            }
-            return;
-        }
         if($event->getAction()!==PlayerInteractEvent::RIGHT_CLICK_BLOCK){return;}
         if(CosmicEnchantItemCodec::readVoucher($eventItem)!==null){
             $event->cancel();

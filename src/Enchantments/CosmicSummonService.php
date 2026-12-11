@@ -13,7 +13,7 @@ use pocketmine\event\entity\EntityDamageByEntityEvent;
 use pocketmine\event\entity\EntityDamageEvent;
 use pocketmine\math\Vector3;
 use pocketmine\player\Player;
-use pocketmine\utils\Uuid;
+use Ramsey\Uuid\Uuid;
 
 /**
  * Real CosmicPE summon enchants (wiki: Enchanting — Obsidian Guardians,

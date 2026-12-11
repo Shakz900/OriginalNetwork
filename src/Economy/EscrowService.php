@@ -10,7 +10,7 @@ use Network\Core\UI\MenuForm;
 use pocketmine\item\Item;
 use pocketmine\item\VanillaItems;
 use pocketmine\player\Player;
-use pocketmine\utils\UUID;
+use Ramsey\Uuid\Uuid;
 use Throwable;
 
 /**
@@ -276,7 +276,7 @@ final class EscrowService{
                 }
                 $encodedItems[] = ItemCodec::encode($hand);
                 $itemNames[] = $hand->getName() . " x" . $hand->getCount();
-                $player->getInventory()->setItemInHand(VanillaItems::AIR()->asItem());
+                $player->getInventory()->setItemInHand(VanillaItems::AIR());
             }
             if(($asset["kind"] ?? "") === EscrowDeal::KIND_FACTION){
                 $faction = $this->plugin->getDatabase()->getFactionForPlayer($uuid);
@@ -902,7 +902,7 @@ final class EscrowService{
     private function playerByUuid(string $uuid) : ?Player{
         if($uuid === ""){ return null; }
         try{
-            $player = $this->plugin->getServer()->getPlayerByUUID(UUID::fromString($uuid));
+            $player = $this->plugin->getServer()->getPlayerByUUID(Uuid::fromString($uuid));
         }catch(Throwable){
             return null;
         }

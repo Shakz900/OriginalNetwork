@@ -29,7 +29,7 @@ final class CrateService{
         $crateId = strtolower(trim($crateId));
         return match($crateId){
             "cosmic" => VanillaItems::NETHER_STAR()->setCustomName("§dCosmic Key"),
-            "space" => VanillaItems::TRIPWIRE_HOOK()->setCustomName("§bSpace Key"),
+            "space" => VanillaBlocks::TRIPWIRE_HOOK()->asItem()->setCustomName("§bSpace Key"),
             "lootbox" => VanillaBlocks::ENDER_CHEST()->asItem()->setCustomName("§eLootbox: Starfall"),
             default => null,
         };

@@ -7,9 +7,10 @@ use Network\Core\Main;
 use pocketmine\scheduler\Task;
 
 /**
- * Re-applies the /f focus highlight (GLOWING, visible through walls) and
- * clears it from players who are no longer focused. Runs every 5 seconds;
- * the effect lasts 10s so a missed tick never leaves a stale glow.
+ * Re-applies the /f focus highlight (red dust-particle marker above the
+ * target's head) and clears it from players who are no longer focused.
+ * Runs every 5 seconds; particles are transient, so a missed tick just
+ * means one quiet interval, never a stale marker.
  */
 final class FactionFocusTask extends Task{
     public function __construct(private Main $plugin){}

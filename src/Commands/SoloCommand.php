@@ -221,9 +221,9 @@ final class SoloCommand extends Command{
             $shares = SoloJourneyService::splitMoney($result["money"], count($run["party"]));
             foreach($run["party"] as $index => $memberUuid){
                 $this->plugin->getEconomy()->credit($memberUuid, $shares[$index] ?? 0, "solo dungeon wave " . $result["wave"]);
-                $member = $this->plugin->getServer()->getPlayerByUUID(\pocketmine\utils\UUID::fromString($memberUuid));
+                $member = $this->plugin->getServer()->getPlayerByUUID(\Ramsey\Uuid\Uuid::fromString($memberUuid));
                 if($member !== null){
-                    $member->addXp($result["xp"]);
+                    $member->getXpManager()->addXp($result["xp"]);
                 }
             }
             // Shared journey progress: one call applies the wave to the
@@ -232,12 +232,12 @@ final class SoloCommand extends Command{
             // levels need a live Player, so they are granted here.
             $completed = $this->journey()->recordEvent($uuid, SoloJourneyService::EVENT_DUNGEON_WAVE, 1, $run["party"]);
             foreach($completed as $memberUuid => $done){
-                $member = $this->plugin->getServer()->getPlayerByUUID(\pocketmine\utils\UUID::fromString($memberUuid));
+                $member = $this->plugin->getServer()->getPlayerByUUID(\Ramsey\Uuid\Uuid::fromString($memberUuid));
                 if($member === null){
                     continue;
                 }
                 foreach($done["stages"] as $stage){
-                    $member->addXpLevels((int)(SoloJourneyService::STAGES[$stage]["xp"] ?? 0));
+                    $member->getXpManager()->addXpLevels((int)(SoloJourneyService::STAGES[$stage]["xp"] ?? 0));
                     $member->sendMessage("§a§lJOURNEY §r§aStage complete: §f" . SoloJourneyService::stageName($stage) . "§a!");
                 }
                 foreach($done["goals"] as $goalId){
@@ -245,7 +245,7 @@ final class SoloCommand extends Command{
                 }
             }
             $player->sendMessage("§aWave " . $result["wave"] . " cleared! §7+§a$" . number_format($result["money"]) . " party total §7(§ayour share $" . number_format($shares[0] ?? $result["money"]) . "§7) §7+ §b" . $result["xp"] . " XP each.");
-            $leader = $this->plugin->getServer()->getPlayerByUUID(\pocketmine\utils\UUID::fromString($run["leader"]));
+            $leader = $this->plugin->getServer()->getPlayerByUUID(\Ramsey\Uuid\Uuid::fromString($run["leader"]));
             foreach($result["bonuses"] as $bonus){
                 $player->sendMessage("  §dBonus: §f" . str_replace("_", " ", $bonus) . " §7(leader's reward).");
                 if($leader === null){

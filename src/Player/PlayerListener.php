@@ -11,7 +11,7 @@ use Network\Core\Main;
 use Network\Core\NPC\SpawnNpcService;
 use pocketmine\entity\Human;
 use pocketmine\event\Listener;
-use pocketmine\event\player\PlayerInteractEntityEvent;
+use pocketmine\event\player\PlayerEntityInteractEvent;
 use pocketmine\event\player\PlayerInteractEvent;
 use pocketmine\event\player\PlayerItemUseEvent;
 use pocketmine\event\player\PlayerJoinEvent;
@@ -78,7 +78,7 @@ final class PlayerListener implements Listener{
         }), 10);
     }
 
-    public function onPlayerInteractEntity(PlayerInteractEntityEvent $event) : void{
+    public function onPlayerInteractEntity(PlayerEntityInteractEvent $event) : void{
         $entity = $event->getEntity();
         if(!$entity instanceof Human){
             return;

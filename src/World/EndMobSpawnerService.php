@@ -125,7 +125,7 @@ final class EndMobSpawnerService extends Task implements Listener{
         $npc->setNameTag("§5" . $def["name"] . " §7[§c" . (int) $def["hp"] . " HP§7]");
         $npc->setNameTagVisible(true);
         $npc->setNameTagAlwaysVisible(true);
-        $npc->setMaxHealth((float) $def["hp"]);
+        $npc->setMaxHealth((int)round($def["hp"]));
         $npc->setHealth((float) $def["hp"]);
         $npc->getInventory()->setItem(0, VanillaItems::DIAMOND_SWORD());
         $npc->spawnToAll();

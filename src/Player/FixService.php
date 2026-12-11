@@ -46,7 +46,7 @@ final class FixService{
 
     /** Repair price for one item (0 when it needs no repair). */
     public static function priceFor(Item $item) : int{
-        if(!self::needsRepair($item)){ return 0; }
+        if(!$item instanceof Durable || $item->getDamage() <= 0){ return 0; }
         return FixRules::costFor($item->getDamage(), $item->getMaxDurability());
     }
 
@@ -143,13 +143,13 @@ final class FixService{
             return false;
         }
         foreach($inventory->getContents() as $slot => $item){
-            if(!self::needsRepair($item)){ continue; }
+            if(!$item instanceof Durable || $item->getDamage() <= 0){ continue; }
             $item->setDamage(0);
             $inventory->setItem($slot, $item);
         }
         $guardLevel = 0;
         foreach($armor->getContents() as $slot => $item){
-            if(!self::needsRepair($item)){ continue; }
+            if(!$item instanceof Durable || $item->getDamage() <= 0){ continue; }
             $guardLevel = max($guardLevel, (int)(CosmicEnchantItemCodec::readItem($item)["repair_guard"] ?? 0));
             $item->setDamage(0);
             $armor->setItem($slot, $item);

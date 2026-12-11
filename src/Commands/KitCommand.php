@@ -46,7 +46,7 @@ final class KitCommand extends Command{
     /** @return list<Item> */
     public static function makeStarterKit() : array{
         return [
-            VanillaItems::COOKED_BEEF()->setCount(16),
+            VanillaItems::STEAK()->setCount(16),
             VanillaItems::BREAD()->setCount(32),
             VanillaBlocks::COBBLESTONE()->asItem()->setCount(64),
             VanillaBlocks::OAK_PLANKS()->asItem()->setCount(64),

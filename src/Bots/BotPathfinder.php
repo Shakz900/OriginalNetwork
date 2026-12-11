@@ -24,10 +24,12 @@ final class BotPathfinder{
         if(!isset($walkable[$startKey])){
             $walkable[$startKey] = true;
         }
+        // The start is where the bot stands, so it is always a valid node.
+        // The goal is deliberately NOT force-added: when the goal cell is
+        // not walkable (obstructed / outside the map), A* must fall back
+        // to the closest reachable node (bestNode) instead of pretending
+        // the goal is reachable and routing the bot into a wall.
         $goalKey = self::key($goal[0], $goal[1], $goal[2]);
-        if(!isset($walkable[$goalKey])){
-            $walkable[$goalKey] = true;
-        }
 
         $open = new SplPriorityQueue();
         $open->setExtractFlags(SplPriorityQueue::EXTR_DATA);

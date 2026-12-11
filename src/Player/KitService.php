@@ -6,6 +6,7 @@ namespace Network\Core\Player;
 
 use Network\Core\Storage\Database;
 use pocketmine\item\enchantment\EnchantmentInstance;
+use pocketmine\block\VanillaBlocks;
 use pocketmine\item\enchantment\VanillaEnchantments;
 use pocketmine\item\Item;
 use pocketmine\item\VanillaItems;
@@ -246,10 +247,10 @@ final class KitService{
                 "diamond_boots" => VanillaItems::DIAMOND_BOOTS(),
                 "diamond_sword" => VanillaItems::DIAMOND_SWORD(),
                 "bow" => VanillaItems::BOW(),
-                "cooked_beef" => VanillaItems::COOKED_BEEF(),
+                "cooked_beef" => VanillaItems::STEAK(),
                 "golden_apple" => VanillaItems::GOLDEN_APPLE(),
                 "experience_bottle" => VanillaItems::EXPERIENCE_BOTTLE(),
-                "tnt" => VanillaItems::TNT(),
+                "tnt" => VanillaBlocks::TNT()->asItem(),
                 default => null,
             };
             if($item === null){

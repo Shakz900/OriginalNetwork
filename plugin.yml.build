@@ -11,6 +11,12 @@ permissions:
   originalnetwork.command:
     description: Allows access to network status and profile commands
     default: true
+  originalnetwork.near:
+    description: Allows use of /near to list nearby players
+    default: true
+  originalnetwork.derp:
+    description: Allows use of /derp to view Warzone-Edge derp status
+    default: true
   originalnetwork.admin:
     description: Allows administrative network diagnostics and world management
     default: op

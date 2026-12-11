@@ -6,6 +6,7 @@ namespace Network\Core\Factions;
 use Network\Core\Main;
 use pocketmine\event\Listener;
 use pocketmine\event\player\PlayerInteractEvent;
+use pocketmine\event\player\PlayerItemUseEvent;
 use pocketmine\item\VanillaItems;
 use pocketmine\player\Player;
 
@@ -21,19 +22,34 @@ use pocketmine\player\Player;
 final class ChunkBusterListener implements Listener{
     public function __construct(private Main $plugin){}
 
+    /**
+     * Right-click a block with a Chunk Buster to clear that block's chunk.
+     * (Axolotl 5.51.3: PlayerInteractEvent only fires for block clicks;
+     * air clicks arrive as PlayerItemUseEvent — see onUseAir below.)
+     */
     public function onInteract(PlayerInteractEvent $event) : void{
         $action = $event->getAction();
-        if($action !== PlayerInteractEvent::RIGHT_CLICK_BLOCK && $action !== PlayerInteractEvent::RIGHT_CLICK_AIR){ return; }
+        if($action !== PlayerInteractEvent::RIGHT_CLICK_BLOCK){ return; }
         $player = $event->getPlayer();
         $item = $event->getItem();
         if(!ChunkBusterItems::isChunkBuster($item)){ return; }
         $event->cancel();
-        if($action === PlayerInteractEvent::RIGHT_CLICK_BLOCK){
-            $block = $event->getBlock();
-            [$chunkX, $chunkZ] = ChunkBusterRules::chunkOf($block->getPosition()->getFloorX(), $block->getPosition()->getFloorZ());
-        }else{
-            [$chunkX, $chunkZ] = ChunkBusterRules::chunkOf($player->getPosition()->getFloorX(), $player->getPosition()->getFloorZ());
-        }
+        $block = $event->getBlock();
+        [$chunkX, $chunkZ] = ChunkBusterRules::chunkOf($block->getPosition()->getFloorX(), $block->getPosition()->getFloorZ());
+        $this->useBuster($player, $chunkX, $chunkZ);
+    }
+
+    /** Right-clicking air busts the chunk the player is standing in. */
+    public function onUseAir(PlayerItemUseEvent $event) : void{
+        $player = $event->getPlayer();
+        if(!ChunkBusterItems::isChunkBuster($event->getItem())){ return; }
+        $event->cancel();
+        [$chunkX, $chunkZ] = ChunkBusterRules::chunkOf($player->getPosition()->getFloorX(), $player->getPosition()->getFloorZ());
+        $this->useBuster($player, $chunkX, $chunkZ);
+    }
+
+    /** Queue the chunk and consume the buster, but only on success. */
+    private function useBuster(Player $player, int $chunkX, int $chunkZ) : void{
         if(!$this->bust($player, $chunkX, $chunkZ)){ return; }
         $held = $player->getInventory()->getItemInHand();
         $player->getInventory()->setItemInHand($held->getCount() <= 1 ? VanillaItems::AIR() : $held->setCount($held->getCount() - 1));

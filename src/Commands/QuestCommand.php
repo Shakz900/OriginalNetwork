@@ -10,6 +10,7 @@ use Network\Core\Player\QuestService;
 use Network\Core\Player\RankService;
 use pocketmine\command\Command;
 use pocketmine\command\CommandSender;
+use pocketmine\block\VanillaBlocks;
 use pocketmine\item\VanillaItems;
 use pocketmine\player\Player;
 
@@ -188,7 +189,7 @@ final class QuestCommand extends Command{
         $items = match($itemId){
             "golden_apples" => [VanillaItems::GOLDEN_APPLE()->setCount(16)],
             "xp_bottles" => [VanillaItems::EXPERIENCE_BOTTLE()->setCount(16)],
-            "tnt" => [VanillaItems::TNT()->setCount(64)],
+            "tnt" => [VanillaBlocks::TNT()->asItem()->setCount(64)],
             "fallen_hero_mystery" => [\Network\Core\Player\FallenHeroRules::makeSpawnItem(\Network\Core\Player\FallenHeroRules::TYPE_MYSTERY)],
             "xp_booster" => [\Network\Core\Player\BoosterService::makeXpBooster()],
             "mcmmo_booster" => [\Network\Core\Player\BoosterService::makeMcMMOBooster()],

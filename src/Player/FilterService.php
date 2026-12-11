@@ -6,7 +6,7 @@ namespace Network\Core\Player;
 use Network\Core\Storage\JsonFileStore;
 use Network\Core\UI\MenuForm;
 use pocketmine\block\VanillaBlocks;
-use pocketmine\event\inventory\InventoryPickupItemEvent;
+use pocketmine\event\entity\EntityItemPickupEvent;
 use pocketmine\event\Listener;
 use pocketmine\item\VanillaItems;
 use pocketmine\player\Player;
@@ -22,8 +22,12 @@ use RuntimeException;
  * is a PLUGIN DEFAULT: each player has named filter configurations (default
  * "default"); the active configuration lists item type ids that are never
  * picked up. A blocked drop stays on the ground for everyone else. The
- * filter is enforced in InventoryPickupItemEvent, so it applies to every
+ * filter is enforced in EntityItemPickupEvent, so it applies to every
  * pickup — mining drops, mob drops, envoy chests — not just one source.
+ *
+ * (Axolotl 5.51.3 removed InventoryPickupItemEvent; EntityItemPickupEvent
+ * is its replacement: getEntity() is the collector, getItem() is the Item
+ * itself rather than an ItemEntity.)
  *
  * Persistence: item_filters.json in the data folder (same JsonFileStore
  * pattern as the vaults/AH). The service takes a data folder, not Main,
@@ -233,10 +237,10 @@ final class FilterService implements Listener{
      * on the ground for anyone else. Cancelling the event leaves the item
      * entity in the world.
      */
-    public function onInventoryPickup(InventoryPickupItemEvent $event) : void{
-        $player = $event->getInventory()->getHolder();
+    public function onInventoryPickup(EntityItemPickupEvent $event) : void{
+        $player = $event->getEntity();
         if(!$player instanceof Player){ return; }
-        $item = $event->getItem()->getItem();
+        $item = $event->getItem();
         if($this->isBlocked($player->getUniqueId()->toString(), $item->getTypeId())){
             $event->cancel();
         }

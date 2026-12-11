@@ -11,6 +11,29 @@ declare(strict_types=1);
  * Only the methods services under test actually call are stubbed.
  */
 
+namespace pocketmine\entity{
+    if(!class_exists(ExperienceManager::class, false)){
+        /**
+         * Stub mirroring Axolotl 5.51.3 pocketmine\entity\ExperienceManager:
+         * the real Player has no addXp()/addXpLevels() — XP goes through
+         * $player->getXpManager(). Levels are tracked on the stub Player.
+         */
+        final class ExperienceManager{
+            public function __construct(private \pocketmine\player\Player $player){}
+            public function getXpLevel() : int{ return $this->player->xpLevels; }
+            public function addXpLevels(int $amount, bool $playSound = true) : bool{
+                $this->player->xpLevels += $amount;
+                return true;
+            }
+            public function addXp(int $amount, bool $playSound = true) : bool{
+                // Stub: XP points are not converted to levels here; the
+                // production code only needs the call to succeed.
+                return true;
+            }
+        }
+    }
+}
+
 namespace pocketmine\player{
     if(!class_exists(Player::class, false)){
         final class Player{
@@ -20,6 +43,7 @@ namespace pocketmine\player{
             public array $titles = [];
             public int $xpLevels = 0;
             private \pocketmine\world\World $world;
+            private ?\pocketmine\entity\ExperienceManager $xpManager = null;
 
             public function __construct(private string $uuid, private string $name){
                 $this->world = new \pocketmine\world\World();
@@ -39,7 +63,9 @@ namespace pocketmine\player{
             public function sendTitle(string $title, string $subtitle = "", int $fadeIn = -1, int $stay = -1, int $fadeOut = -1) : void{
                 $this->titles[] = ["title" => $title, "subtitle" => $subtitle];
             }
-            public function addXpLevels(int $amount) : void{ $this->xpLevels += $amount; }
+            public function getXpManager() : \pocketmine\entity\ExperienceManager{
+                return $this->xpManager ??= new \pocketmine\entity\ExperienceManager($this);
+            }
             public function getWorld() : \pocketmine\world\World{ return $this->world; }
             public function getPosition() : \pocketmine\world\Position{ return new \pocketmine\world\Position(); }
         }

@@ -1,0 +1,26 @@
+# PHPStan configuration for the Axolotl 5.51.3 API compatibility gate.
+# The target API is the REAL Axolotl-PM 5.51.3 phar (downloaded from
+# github.com/axolotl-pm/PocketMine-MP/releases/download/5.51.3) extracted
+# to /tmp/axolotl-phar (src/ + generated/ + vendor/). The generated/
+# directory matters: VanillaBlocks, VanillaItems and VanillaEffects are
+# build-time generated classes and do NOT exist in the source tree — a
+# scan of the git clone alone reports ~900 false "unknown class" errors
+# for them. The phar is the exact binary that will run the plugin, so it
+# is the API source of truth. This file is a development-only check: it
+# is NOT packaged into the runtime PHAR.
+#
+# Run with the Axolotl PHP 8.4.28 binary:
+#   /tmp/axolotl-server/bin/php7/bin/php /tmp/phpstan.phar analyse -c phpstan.neon
+parameters:
+    level: 5
+    phpVersion: 80400
+    paths:
+        - src
+    scanDirectories:
+        - /tmp/axolotl-phar/src
+        - /tmp/axolotl-phar/generated
+        - /tmp/axolotl-phar/vendor
+    # The plugin has no runtime dependencies beyond pocketmine itself
+    # (verified: only pocketmine\, Network\Core\ and PHP built-ins are
+    # imported). Unknown-class errors here therefore mean a real API miss.
+    reportUnmatchedIgnoredErrors: false

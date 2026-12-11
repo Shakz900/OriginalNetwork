@@ -12,8 +12,11 @@ use pocketmine\entity\projectile\EnderPearl;
 use pocketmine\event\entity\ProjectileLaunchEvent;
 use pocketmine\event\Listener;
 use pocketmine\event\player\PlayerInteractEvent;
+use pocketmine\event\player\PlayerItemUseEvent;
 use pocketmine\item\Durable;
+use pocketmine\item\Item;
 use pocketmine\player\Player;
+use Closure;
 
 /**
  * Right-click use of soul trinkets (wiki: Utility Items — Trinkets & PvP).
@@ -38,11 +41,30 @@ final class CosmicTrinketListener implements Listener{
         $this->state = $state ?? CosmicTrinketState::shared();
     }
 
+    /**
+     * Right-click a block with a trinket. (Axolotl 5.51.3: PlayerInteractEvent
+     * only fires for block clicks; air clicks arrive as PlayerItemUseEvent
+     * — see onTrinketUseAir. Both halves share handleUse below.)
+     */
     public function onTrinketUse(PlayerInteractEvent $event): void{
         $action = $event->getAction();
-        if($action !== PlayerInteractEvent::RIGHT_CLICK_AIR && $action !== PlayerInteractEvent::RIGHT_CLICK_BLOCK){ return; }
-        $player = $event->getPlayer();
-        $trinket = CosmicEnchantItemCodec::readTrinket($event->getItem());
+        if($action !== PlayerInteractEvent::RIGHT_CLICK_BLOCK){ return; }
+        $this->handleUse($event->getPlayer(), $event->getItem(), static function() use ($event) : void{
+            $event->cancel();
+            $event->setUseItem(false);
+        });
+    }
+
+    /** Right-click air with a trinket (PlayerItemUseEvent in Axolotl 5.51.3). */
+    public function onTrinketUseAir(PlayerItemUseEvent $event): void{
+        $this->handleUse($event->getPlayer(), $event->getItem(), static function() use ($event) : void{
+            $event->cancel();
+        });
+    }
+
+    /** Shared trinket activation. $preventUse stops the vanilla item use. */
+    private function handleUse(Player $player, Item $item, Closure $preventUse): void{
+        $trinket = CosmicEnchantItemCodec::readTrinket($item);
         if($trinket === null){ return; }
         $uuid = $player->getUniqueId()->toString();
         $now = time();
@@ -51,7 +73,7 @@ final class CosmicTrinketListener implements Listener{
         if($trinket === "soul_pearl"){
             $cost = (int)(CosmicSoulTrinketCatalog::get("soul_pearl")["soulCost"] ?? 5);
             if(CosmicEnchantItemCodec::totalSoulCharges($player) < $cost){
-                $event->cancel();
+                $preventUse();
                 $player->sendMessage("§cSoul Pearl needs " . $cost . " souls in a Soul Gem.");
                 return;
             }
@@ -60,8 +82,7 @@ final class CosmicTrinketListener implements Listener{
         }
         if($trinket === "escapist_pearl"){ return; }
 
-        $event->cancel();
-        $event->setUseItem(false);
+        $preventUse();
         $def = CosmicSoulTrinketCatalog::get($trinket);
         if($def === null){ return; }
         $remaining = $this->state->cooldownRemaining($uuid, $trinket, $now);

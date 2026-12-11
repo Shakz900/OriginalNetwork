@@ -3,10 +3,9 @@ declare(strict_types=1);
 
 namespace Network\Core\Factions;
 
+use Ramsey\Uuid\Uuid;
 use Network\Core\Main;
 use pocketmine\entity\Location;
-use pocketmine\entity\Skeleton;
-use pocketmine\entity\Spider;
 use pocketmine\entity\Zombie;
 use pocketmine\event\player\PlayerDeathEvent;
 use pocketmine\player\Player;
@@ -106,6 +105,16 @@ final class FactionOutpostService extends Task{
         $this->path = $plugin->getDataFolder() . "faction_outposts.json";
         $this->load();
         $this->refreshPoints();
+    }
+
+    /** Player lookup by stored uuid string; null when the uuid is not a valid UUID or the player is offline. */
+    private function playerByUuid(string $uuid) : ?Player{
+        try{
+            $player = $this->plugin->getServer()->getPlayerByUUID(Uuid::fromString($uuid));
+        }catch(\Throwable){
+            return null;
+        }
+        return $player instanceof Player ? $player : null;
     }
 
     private function load() : void{
@@ -381,11 +390,11 @@ final class FactionOutpostService extends Task{
         foreach(self::monsterWave(self::MONSTER_WAVE_SIZE - count($this->tieredMonsters)) as $i => $spec){
             $angle = deg2rad($i * 90.0 + 45.0);
             $loc = new Location($point->x + cos($angle) * 4.0, $point->y, $point->z + sin($angle) * 4.0, $world, 0.0, 0.0);
-            $monster = match($spec["type"]){
-                "spider" => new Spider($loc),
-                "skeleton" => new Skeleton($loc),
-                default => new Zombie($loc),
-            };
+            // Axolotl 5.51.3 ships no Skeleton/Spider (or any other hostile
+            // mob) entity class — only Zombie. The wave still spawns with the
+            // wiki type in its name tag and its spec health; only the body
+            // is a zombie.
+            $monster = new Zombie($loc);
             $monster->setMaxHealth($spec["health"]);
             $monster->setHealth((float)$spec["health"]);
             $monster->setNameTag("§cOutpost " . ucfirst($spec["type"]) . " §7(" . $spec["health"] . " HP)");
@@ -616,7 +625,7 @@ final class FactionOutpostService extends Task{
                 // Quest hook: every online member of the capturing faction
                 // progresses the wiki "Outpost Capturer" daily quest.
                 foreach($this->plugin->getDatabase()->getFactionMembers($factionId) as $member){
-                    $memberPlayer = $this->plugin->getServer()->getPlayerByUUID((string)$member["uuid"]);
+                    $memberPlayer = $this->playerByUuid((string)$member["uuid"]);
                     if($memberPlayer !== null && $memberPlayer->isOnline()){
                         $this->plugin->getQuests()->recordEvent((string)$member["uuid"], \Network\Core\Player\QuestService::EVENT_OUTPOST, 1);
                     }

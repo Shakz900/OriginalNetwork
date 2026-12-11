@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Network\Core\Events;
 
+use Ramsey\Uuid\Uuid;
 use Network\Core\Bots\BotMatchService;
 use Network\Core\Factions\FactionCampaignService;
 use Network\Core\Main;
@@ -194,7 +195,7 @@ final class LmsService extends Task{
         $minutes=(int)($ticks/1200);
         if($minutes<=$this->lastPaidMinute){return;}
         $this->lastPaidMinute=$minutes;
-        $player=$this->plugin->getServer()->getPlayerByUUID($this->capturerUuid);
+        $player=$this->plugin->getServer()->getPlayerByUUID(Uuid::fromString($this->capturerUuid));
         if($player===null || !$player->isOnline() || !$player->isAlive()){return;}
         $multiplier=$this->proximityMultiplier($player);
         // Base $100 is a PLUGIN DEFAULT (the wiki gives only the multipliers, no base amounts).
@@ -222,7 +223,7 @@ final class LmsService extends Task{
     private function spawnCapturerChest():void{
         $this->lastChestTick=$this->tick;
         if($this->capturerUuid===null || $this->world===null || $this->arenaCentre===null){return;}
-        $player=$this->plugin->getServer()->getPlayerByUUID($this->capturerUuid);
+        $player=$this->plugin->getServer()->getPlayerByUUID(Uuid::fromString($this->capturerUuid));
         if($player===null || !$player->isOnline() || !$player->isAlive() || !$this->isInArena($player)){return;}
         $tier=self::LMS_CHEST_TIERS[array_rand(self::LMS_CHEST_TIERS)];
         $pos=$player->getPosition();
@@ -287,7 +288,7 @@ final class LmsService extends Task{
         $npc->setNameTag("§4§l".$name." §7[§cBOSS§7]");
         $npc->setNameTagVisible(true);
         $npc->setNameTagAlwaysVisible(true);
-        $npc->setMaxHealth((float)$stats["hp"]);
+        $npc->setMaxHealth((int)round($stats["hp"]));
         $npc->setHealth($npc->getMaxHealth());
         $npc->getInventory()->setItem(0,VanillaItems::DIAMOND_SWORD());
         $npc->getArmorInventory()->setHelmet(VanillaItems::DIAMOND_HELMET());
@@ -326,7 +327,7 @@ final class LmsService extends Task{
         $npc->setNameTag("§4§lHeroic Envoy Boss §7[§cBOSS§7]");
         $npc->setNameTagVisible(true);
         $npc->setNameTagAlwaysVisible(true);
-        $npc->setMaxHealth(400.0);
+        $npc->setMaxHealth(400);
         $npc->setHealth($npc->getMaxHealth());
         $npc->getInventory()->setItem(0,VanillaItems::DIAMOND_SWORD());
         $npc->getArmorInventory()->setHelmet(VanillaItems::DIAMOND_HELMET());
