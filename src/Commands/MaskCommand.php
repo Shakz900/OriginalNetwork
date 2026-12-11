@@ -51,32 +51,7 @@ final class MaskCommand extends Command{
         }
         if($sub === "apply"){
             if(!$sender instanceof Player){ $sender->sendMessage("Run this command in-game."); return true; }
-            $held = $sender->getInventory()->getItemInHand();
-            $maskId = CosmicEnchantItemCodec::readMaskItem($held);
-            if($maskId === null){ $sender->sendMessage("§cHold a Mask item in your hand first."); return true; }
-            $helmet = $sender->getArmorInventory()->getHelmet();
-            if($helmet->isNull() || !$helmet instanceof \pocketmine\item\Armor){ $sender->sendMessage("§cWear a helmet first — masks apply to helmets only."); return true; }
-            $masks = CosmicEnchantItemCodec::readMasks($helmet);
-            if(in_array($maskId, $masks, true)){ $sender->sendMessage("§cThat helmet already has the " . CosmicMaskCatalog::get($maskId)["name"] . " mask."); return true; }
-            // Wiki (Milestones): 1 mask at SOTW, 2 from day 3 (Double
-            // Masks), 3 from day 5 (Triple), 4 from day 7 (Quad), 5 from
-            // day 10 (Penta).
-            $maxMasks = $this->plugin->getMilestones()->getMaxMasks();
-            if(count($masks) >= $maxMasks){
-                $nextId = $maxMasks === 1 ? "double_masks" : ($maxMasks === 2 ? "triple_masks" : ($maxMasks === 3 ? "quad_masks" : ($maxMasks === 4 ? "penta_masks" : null)));
-                $sender->sendMessage("§cThat helmet already has " . $maxMasks . " mask(s) — the current milestone limit." . ($nextId !== null ? " " . $this->plugin->getMilestones()->unlockMessage($nextId) : ""));
-                return true;
-            }
-            $masks[] = $maskId;
-            $helmet = CosmicEnchantItemCodec::writeMasks($helmet, $masks);
-            $sender->getArmorInventory()->setHelmet($helmet);
-            if($held->getCount() <= 1){
-                $sender->getInventory()->setItemInHand(\pocketmine\item\VanillaItems::AIR());
-            }else{
-                $held->setCount($held->getCount() - 1);
-                $sender->getInventory()->setItemInHand($held);
-            }
-            $sender->sendMessage("§dApplied §f" . CosmicMaskCatalog::get($maskId)["name"] . " Mask §dto your helmet.");
+            (new \Network\Core\Gear\MaskApplication($this->plugin))->applyToWorn($sender);
             return true;
         }
         if($sub === "remove"){

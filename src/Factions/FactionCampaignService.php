@@ -424,6 +424,66 @@ final class FactionCampaignService extends Task{
     }
 
     /**
+     * Warzone-Edge derp waypoint for a sentry captain (Shaakir 2026-12-11).
+     * Returns [x, z] when the derp tactics have something to say, else null
+     * (caller falls back to the random patrol).
+     * - OWNER: when a player is fighting within 24 blocks of its own derp,
+     *   the captain fights with its back to the derp (bait position, so
+     *   knockback pushes the enemy toward the funnel); when hurt below its
+     *   personality retreat line or outnumbered, it rallies onto the lip.
+     * - NON-OWNER: when the nearest player is standing on/near an enemy
+     *   derp lip (baiting) and the room is manned, the captain holds its
+     *   position instead of chasing onto the lip (trap-awareness).
+     * Ally counts are the captain alone (it does not know nearby friendly
+     * agents); enemy counts are real players near the target.
+     */
+    private function derpSentryWaypoint(array $sentry, ?Player $nearest): ?array{
+        if($nearest === null){ return null; }
+        $factionId = $this->factionIdForName((string)($sentry["faction"] ?? ""));
+        if($factionId === ""){ return null; }
+        $derps = $this->plugin->getDerps();
+        $npc = $sentry["npc"];
+        $targetPos = $nearest->getPosition();
+        $derp = $derps->derpForFaction($factionId);
+        if($derp !== null && !(bool)($derp["breached"] ?? false)){
+            $distToDerp = DerpRules::distanceToDerp($targetPos->x, $targetPos->z, $derp);
+            if($distToDerp > 24.0){ return null; }
+            $healthRatio = $npc->getHealth() / max(1.0, $npc->getMaxHealth());
+            $enemies = $this->countPlayersNearPosition($targetPos, 16.0);
+            $ownDist = DerpRules::distanceToDerp($npc->getPosition()->x, $npc->getPosition()->z, $derp);
+            if(DerpTactics::shouldRetreatToLip($healthRatio, 1, $enemies, AiFactionPersonality::archetype($factionId), $ownDist)){
+                return DerpTactics::lipRallyPoint($derp);
+            }
+            return DerpTactics::baitPosition($derp, [$targetPos->x, $targetPos->z]);
+        }
+        // Non-owner: is the target standing on/near an enemy derp lip?
+        foreach($derps->derps() as $enemyDerp){
+            if((bool)($enemyDerp["breached"] ?? false)){ continue; }
+            if(DerpRules::distanceToDerp($targetPos->x, $targetPos->z, $enemyDerp) > 8.0){ continue; }
+            $manning = $derps->defendersVisible((string)$enemyDerp["faction_id"]) > 0;
+            $healthRatio = $npc->getHealth() / max(1.0, $npc->getMaxHealth());
+            $targetHealth = $nearest->getHealth() / max(1.0, $nearest->getMaxHealth());
+            $enemies = $this->countPlayersNearPosition($targetPos, 16.0);
+            if(!DerpTactics::shouldChaseIntoDerp($healthRatio, $targetHealth, 1, $enemies, $manning, false, true)){
+                // Hold position: do not advance onto the lip.
+                $pos = $npc->getPosition();
+                return [$pos->x, $pos->z];
+            }
+        }
+        return null;
+    }
+
+    /** Count of real players within $range of a position (for derp fight odds). */
+    private function countPlayersNearPosition(Vector3 $pos, float $range): int{
+        $count = 0;
+        foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
+            if(!$player->isAlive()){ continue; }
+            if($player->getPosition()->distanceSquared($pos) <= $range * $range){ ++$count; }
+        }
+        return $count;
+    }
+
+    /**
      * An NPC uses a consumable like a player would: golden apple first,
      * splash healing when badly hurt. Returns true when something was used.
      */
@@ -1395,7 +1455,22 @@ final class FactionCampaignService extends Task{
                 $dx=$nearest->getPosition()->x-$pos->x;$dz=$nearest->getPosition()->z-$pos->z;
                 if(abs($dx)+abs($dz)>0.01){$npc->setRotation(rad2deg(atan2(-$dx,$dz)),0.0);}
             }
-            if($this->tick>=(int)($sentry["next_patrol"]??0)){
+            // Warzone-Edge derp tactics (Shaakir 2026-12-11): an owner
+            // captain fights with its back to its own derp and retreats
+            // onto the lip when hurt; a non-owner captain does not blindly
+            // chase a baiting target onto an enemy derp lip while its
+            // defenders are manning the room. Checked every 5s; the random
+            // patrol below only runs when the derp hook has nothing to say.
+            if($this->tick>=(int)($sentry["derp_next"]??0)){
+                $derpWaypoint=$this->derpSentryWaypoint($sentry,$nearest);
+                $sentry["derp_next"]=$this->tick+100;
+                if($derpWaypoint!==null){
+                    $sentry["patrol_x"]=$derpWaypoint[0];
+                    $sentry["patrol_z"]=$derpWaypoint[1];
+                    $sentry["next_patrol"]=$this->tick+100;
+                }
+            }
+            if($this->tick>=(int)($sentry["next_patrol"]??0) && ($sentry["derp_next"]??0)>$this->tick){
                 $angle=deg2rad(random_int(0,359));
                 $sentry["patrol_x"]=(float)$sentry["home_x"]+cos($angle)*6.0;
                 $sentry["patrol_z"]=(float)$sentry["home_z"]+sin($angle)*6.0;
@@ -1826,6 +1901,8 @@ final class FactionCampaignService extends Task{
     }
     public function isNearDerp(Player $player):bool{
         if($this->world===null||$player->getWorld()!==$this->world){return false;}
+        // Warzone-Edge derps are derps too: rescue charges work near them.
+        if($this->plugin->getDerps()->isNearDerp($player)){return true;}
         $position=$player->getPosition();
         foreach($this->factions as $f){
             [$fx,$fz,$rx,$rz]=$this->getBaseFacing($f);

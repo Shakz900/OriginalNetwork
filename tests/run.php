@@ -31,12 +31,15 @@ require_once __DIR__ . '/../src/Enchantments/EnchantmentDefinition.php';
 require_once __DIR__ . '/../src/Enchantments/EnchantmentCatalog.php';
 require_once __DIR__ . '/../src/Enchantments/CosmicEnchantEffectRegistry.php';
 require_once __DIR__ . '/../src/Enchantments/CosmicEnchantEffectCalculator.php';
+require_once __DIR__ . '/../src/Enchantments/CosmicEnchantDispatcher.php';
 require_once __DIR__ . '/../src/Enchantments/CosmicMiningRules.php';
 require_once __DIR__ . '/../src/Enchantments/CosmicPassiveRules.php';
 require_once __DIR__ . '/../src/Economy/ShopCatalog.php';
 require_once __DIR__ . '/../src/Enchantments/EnchantmentProcEngine.php';
 require_once __DIR__ . '/../src/Enchantments/CosmicCombatListener.php';
 require_once __DIR__ . '/../src/Gear/CosmicArmorSetService.php';
+require_once __DIR__ . '/../src/Enchantments/AntiMKitRules.php';
+require_once __DIR__ . '/../src/Enchantments/CosmicEnchantItemCodec.php';
 require_once __DIR__ . '/../src/Gear/CosmicItemModCatalog.php';
 require_once __DIR__ . '/../src/Gear/CosmicMaskCatalog.php';
 require_once __DIR__ . '/../src/Gear/CosmicTitanAttributeCatalog.php';
@@ -66,6 +69,9 @@ use Network\Core\Bots\BotFormation;
 use Network\Core\Bots\CombatSnapshot;
 use Network\Core\Bots\PlayerTendencyTracker;
 use Network\Core\Enchantments\CosmicEnchantEffectCalculator;
+use Network\Core\Enchantments\CosmicEnchantDispatcher;
+use Network\Core\Enchantments\AntiMKitRules;
+use Network\Core\Enchantments\CosmicEnchantItemCodec;
 use Network\Core\Enchantments\CosmicEnchantEffectRegistry;
 use Network\Core\Enchantments\EnchantmentCatalog;
 use Network\Core\Enchantments\EnchantmentTier;
@@ -78,6 +84,11 @@ use Network\Core\Economy\ShopCatalog;
 use Network\Core\Economy\CrateCatalog;
 use Network\Core\Economy\AuctionHouseService;
 use Network\Core\Factions\ClaimTypeRules;
+use Network\Core\Factions\FactionShieldRules;
+use Network\Core\Factions\FactionShieldService;
+use Network\Core\Factions\CobbleGenRules;
+use Network\Core\Factions\GenBucketRules;
+use Network\Core\Factions\ChunkBusterRules;
 use Network\Core\Factions\FactionMapRenderer;
 use Network\Core\Player\PlayerVaultService;
 use Network\Core\World\WarpService;
@@ -410,7 +421,7 @@ check(CosmicEnchantEffectCalculator::damageMultiplierForProc("devour",3,["victim
 check(CosmicEnchantEffectCalculator::damageMultiplierForProc("brutal_barbarian",2,["victimWeaponIsAxe"=>true])===1.2, "Brutal Barbarian multiplies damage against axe wielders");
 check(abs(CosmicEnchantEffectCalculator::damageMultiplierForProc("rogue",3,["attackerBehindVictim"=>true]) - 1.5) < 0.001, "Rogue deals 1.5x damage from behind at max level");
 check(CosmicEnchantEffectCalculator::defenseMultiplierForProc("block",2,[])===0.6, "Block reduces an incoming hit by 20% per level");
-check(CosmicEnchantEffectCalculator::defenseMultiplierForProc("aegis",1,["nearbyEnemies"=>4])===0.625, "Aegis reduces damage from extra attackers");
+check(CosmicEnchantEffectCalculator::defenseMultiplierForProc("aegis",1,["nearbyEnemies"=>8])===0.875, "Aegis L1 starts reducing past 7 enemies (wiki: more than 8-level)");
 check(CosmicEnchantEffectCalculator::passiveDefenseMultiplier(["death_pact"=>4],["missingHpRatio"=>0.5])===0.5, "Death Pact scales damage reduction with missing health");
 check(CosmicEnchantEffectCalculator::healAmount("divine_enlighted",2)===6.0, "Divine Enlighted heals 3 HP per level while taking damage");
 check(CosmicEnchantEffectCalculator::allyHealAmount("spirit_link",2)===4.0, "Spirit Link heals nearby allies for 2 HP per level");
@@ -426,7 +437,7 @@ check(CosmicEnchantEffectCalculator::magicDamageAmount("mighty_cleave",4)===8.0,
 $registryPassives=CosmicEnchantEffectCalculator::passiveEffects(["lava_strider"=>1,"ghost"=>1,"godly_overload"=>2,"alien_implants"=>1]);
 check(in_array(["effect"=>"fire_resistance","amplifier"=>0,"duration"=>45],$registryPassives,true), "Lava Strider grants fire resistance while worn");
 check(in_array(["effect"=>"invisibility","amplifier"=>0,"duration"=>45],$registryPassives,true), "Ghost grants invisibility while worn");
-check(in_array(["effect"=>"absorption","amplifier"=>1,"duration"=>45],$registryPassives,true), "Godly Overload grants absorption while worn");
+check(!in_array(["effect"=>"absorption","amplifier"=>1,"duration"=>45],$registryPassives,true), "Godly Overload does NOT grant absorption — absorption is yellow hearts, not max health; it grants real max hearts via CosmicOverloadRules (Godly III = 44 HP)");
 check(CosmicEnchantEffectCalculator::silenceDuration("solitude",3)===180, "Solitude silences for 3 seconds per level plus a base second");
 check($completeCatalog->get("stormcaller")?->baseChance===0.12 && $completeCatalog->get("stormcaller")?->cooldownSeconds===8, "Stormcaller keeps its shared proc-engine chance and cooldown");
 check($completeCatalog->get("snipe")?->referenceOnly===false && $completeCatalog->get("anti_silence")?->referenceOnly===false && $completeCatalog->get("natures_wrath")?->referenceOnly===false, "the three repo-custom enchantments are live, not reference-only");
@@ -1342,5 +1353,517 @@ $partyWave = $dungeon->completeWave($run2, 1796000010);
 check($partyWave !== null && $partyWave["money"] === 338, "a party of 2 earns scaled wave money ($250 x 1.35, rounded)");
 check($dungeon->failRun($run2, 1796000020) && $dungeon->activeRunFor("uuid-dungeon2") === null, "abandoning a run ends it and keeps rewards earned so far");
 @unlink($dungeonFile);
+
+// --- Scamming audit fixes + Inventory Pets catalogue (2026-12-11) ---------
+require_once __DIR__ . '/../src/Economy/EscrowDeal.php';
+require_once __DIR__ . '/../src/Economy/EscrowStore.php';
+require_once __DIR__ . '/../src/Economy/EscrowService.php';
+require_once __DIR__ . '/../src/Player/InventoryPetCatalog.php';
+require_once __DIR__ . '/../src/Player/InventoryPetService.php';
+require_once __DIR__ . '/../src/Enchantments/CosmicEnchantApplyOutcome.php';
+require_once __DIR__ . '/../src/Enchantments/CosmicDragApply.php';
+require_once __DIR__ . '/../src/Enchantments/CosmicOverloadRules.php';
+require_once __DIR__ . '/../src/Enchantments/CringeRules.php';
+require_once __DIR__ . '/../src/Enchantments/ExterminatorRules.php';
+require_once __DIR__ . '/../src/Enchantments/RepairGuardRules.php';
+require_once __DIR__ . '/../src/Enchantments/AntiSilenceRules.php';
+require_once __DIR__ . '/../src/Enchantments/DestructionRules.php';
+require_once __DIR__ . '/../src/Enchantments/ReflectiveBlockRules.php';
+require_once __DIR__ . '/../src/Enchantments/HolyWhiteNegationRules.php';
+require_once __DIR__ . '/../src/Enchantments/CosmicLoreRules.php';
+require_once __DIR__ . '/../src/Player/NearRules.php';
+require_once __DIR__ . '/../src/Factions/FactionShieldRules.php';
+require_once __DIR__ . '/../src/Factions/FactionShieldService.php';
+require_once __DIR__ . '/../src/Factions/CobbleGenRules.php';
+require_once __DIR__ . '/../src/Factions/GenBucketRules.php';
+require_once __DIR__ . '/../src/Factions/ChunkBusterRules.php';
+
+use Network\Core\Economy\EscrowService;
+use Network\Core\Enchantments\CosmicDragApply;
+use Network\Core\Enchantments\CosmicEnchantApplyOutcome;
+use Network\Core\Enchantments\CosmicOverloadRules;
+use Network\Core\Enchantments\CringeRules;
+use Network\Core\Enchantments\ExterminatorRules;
+use Network\Core\Enchantments\RepairGuardRules;
+use Network\Core\Enchantments\AntiSilenceRules;
+use Network\Core\Enchantments\DestructionRules;
+use Network\Core\Enchantments\ReflectiveBlockRules;
+use Network\Core\Enchantments\HolyWhiteNegationRules;
+use Network\Core\Enchantments\CosmicLoreRules;
+use Network\Core\Player\NearRules;
+use Network\Core\Player\InventoryPetCatalog;
+use Network\Core\Player\InventoryPetService;
+
+// Audit fix: opening a dispute marks ONLY the other party, never the
+// disputer, and never an empty uuid (unaccepted public listing).
+check(EscrowService::disputedPartyUuids("uuid-a", "uuid-b", "uuid-a") === ["uuid-b"], "a dispute by the creator marks only the counterparty");
+check(EscrowService::disputedPartyUuids("uuid-a", "uuid-b", "uuid-b") === ["uuid-a"], "a dispute by the counterparty marks only the creator");
+check(EscrowService::disputedPartyUuids("uuid-a", "", "uuid-a") === [], "a dispute on an unaccepted public listing marks nobody");
+check(EscrowService::cancelledPartyUuids("uuid-a", "uuid-b") === ["uuid-a", "uuid-b"], "a cancellation marks both real parties");
+check(EscrowService::cancelledPartyUuids("uuid-a", "") === ["uuid-a"], "a cancellation never records reputation for an empty counterparty uuid");
+// Store-level defence in depth: recordReputation ignores empty uuids.
+$escrowRepFile = sys_get_temp_dir() . "/originalnetwork-escrow-rep-test-" . getmypid() . ".json";
+@unlink($escrowRepFile);
+$escrowRepStore = new \Network\Core\Economy\EscrowStore($escrowRepFile);
+$escrowRepStore->recordReputation("", "Nobody", "disputed");
+check($escrowRepStore->reputationFor("") === ["completed" => 0, "cancelled" => 0, "disputed" => 0, "volume" => 0, "name" => ""], "the escrow store holds no reputation record for an empty uuid");
+$escrowRepStore->recordReputation("uuid-a", "Alice", "completed", 50000);
+check(\Network\Core\Economy\EscrowDeal::reputationScore($escrowRepStore->reputationFor("uuid-a")) >= 10, "one completed $50,000 deal reaches Trusted Trader (score >= 10)");
+@unlink($escrowRepFile);
+
+// Inventory Pets catalogue: all 36 wiki pets, categories, max levels.
+check(InventoryPetCatalog::count() === 38, "the pet catalogue holds all 38 CosmicPE wiki inventory pets");
+check(InventoryPetCatalog::get("aether_fairy")["max_level"] === 5 && InventoryPetCatalog::get("aether_fairy")["effect"]["percent"] === 5, "Aether Fairy is max level 5 with -5% incoming damage (wiki)");
+check(InventoryPetCatalog::get("titan")["max_level"] === 5 && InventoryPetCatalog::get("blacksmith")["max_level"] === 10, "Titan is max level 5, Blacksmith max level 10 (wiki)");
+check(count(InventoryPetCatalog::byCategory(InventoryPetCatalog::CATEGORY_COMBAT)) > 0 && count(InventoryPetCatalog::byCategory(InventoryPetCatalog::CATEGORY_DEFENSIVE)) > 0 && count(InventoryPetCatalog::byCategory(InventoryPetCatalog::CATEGORY_UTILITY)) > 0 && count(InventoryPetCatalog::byCategory(InventoryPetCatalog::CATEGORY_PROGRESSION)) > 0, "pets cover combat, defensive, utility and progression categories");
+check(InventoryPetCatalog::xpForNextLevel(1) === 100 && InventoryPetCatalog::xpForNextLevel(5) === 500, "pet XP to level up is 100 x current level (plugin default)");
+check(InventoryPetCatalog::cooldownFor("aether_fairy", 1) === 90 && InventoryPetCatalog::cooldownFor("aether_fairy", 5) === 70, "pet cooldown shrinks 5s per level, floor 30s (plugin default)");
+check(InventoryPetCatalog::durationFor("aether_fairy", 1) === 30 && InventoryPetCatalog::durationFor("aether_fairy", 3) === 34, "timed pet effects grow 2s per level (plugin default)");
+check(!InventoryPetCatalog::exists("not_a_pet"), "unknown pet ids do not exist in the catalogue");
+
+// --- Inventory Pet service: levels, cooldowns, Rare Candy 24h rule --------
+$petPath = sys_get_temp_dir() . "/on_pets_" . uniqid() . ".json";
+$pets = new InventoryPetService($petPath);
+check($pets->grantPet("player-1", "aether_fairy"), "a pet can be granted once");
+check(!$pets->grantPet("player-1", "aether_fairy"), "the same pet cannot be granted twice");
+check(!$pets->grantPet("player-1", "not_a_pet"), "an unknown pet cannot be granted");
+check($pets->levelOf("player-1", "aether_fairy") === 1, "a new pet starts at level 1");
+$use = $pets->usePet("player-1", "aether_fairy", 1000);
+check($use["ok"] === true && $use["level"] === 1, "using a pet succeeds and grants XP");
+check($pets->cooldownRemaining("player-1", "aether_fairy", 1000) > 0, "a used pet goes on cooldown");
+check($pets->usePet("player-1", "aether_fairy", 1000)["ok"] === false, "a pet on cooldown cannot be used again (no double-XP exploit)");
+check($pets->usePet("player-1", "titan", 1000)["ok"] === false, "a pet the player does not own cannot be used");
+$candy = $pets->applyRareCandy("player-1", "aether_fairy", 2000);
+check($candy["ok"] === true && $candy["level"] === 2, "a Rare Candy adds +1 level");
+check($pets->applyRareCandy("player-1", "aether_fairy", 2001)["ok"] === false, "a second Rare Candy within 24 hours is refused");
+check($pets->applyRareCandy("player-1", "aether_fairy", 2000 + 86400)["ok"] === true, "a Rare Candy works again after 24 hours");
+$pets->grantPet("player-1", "enchanter");
+$pets->usePet("player-1", "enchanter", 3000);
+check($pets->consumePendingBonus("player-1", "next_enchant_bonus") > 0, "the Enchanter pet records a one-shot +1% enchant bonus");
+check($pets->consumePendingBonus("player-1", "next_enchant_bonus") === 0.0, "a pending pet bonus can only be consumed once");
+$pets->grantPet("player-1", "xp_booster");
+$pets->usePet("player-1", "xp_booster", 4000);
+check($pets->xpBoostMultiplier("player-1", 4000) === 1.425, "the XP Booster pet multiplies vanilla XP while active");
+check($pets->xpBoostMultiplier("player-1", 4000 + 3600) === 1.0, "the XP Booster multiplier expires");
+@unlink($petPath);
+
+// --- Drag-apply resolver: book/scroll onto gear, dust onto book ----------
+$drag = static fn(array $moves) : ?array => CosmicDragApply::resolve($moves);
+check($drag([["slot" => 5, "source" => "book", "target" => "gear"], ["slot" => 12, "source" => "gear", "target" => "book"]]) === ["consumable" => "book", "consumableSlot" => 5, "targetSlot" => 12], "dragging a book onto gear resolves to book slot 5, target slot 12");
+check($drag([["slot" => 12, "source" => "gear", "target" => "white_scroll"], ["slot" => 3, "source" => "white_scroll", "target" => "gear"]]) === ["consumable" => "white_scroll", "consumableSlot" => 3, "targetSlot" => 12], "dragging a White Scroll onto gear resolves the same way");
+check($drag([["slot" => 7, "source" => "dust", "target" => "book"], ["slot" => 2, "source" => "book", "target" => "dust"]]) === ["consumable" => "dust", "consumableSlot" => 7, "targetSlot" => 2], "dragging Magic Dust onto a book resolves to the book slot");
+check($drag([["slot" => 5, "source" => "book", "target" => null], ["slot" => 5, "source" => null, "target" => "book"]]) === null, "dragging a book onto an empty slot is a normal move, not an apply");
+check($drag([["slot" => 5, "source" => "book", "target" => "book"], ["slot" => 12, "source" => "book", "target" => "book"]]) === null, "dragging a book onto another book is a normal move, not an apply");
+check($drag([["slot" => 5, "source" => "gear", "target" => "gear"], ["slot" => 12, "source" => "gear", "target" => "gear"]]) === null, "dragging a non-book item does nothing special");
+check($drag([["slot" => 5, "source" => "book", "target" => "gear"]]) === null, "a single action with no matching pair is not a drag-apply");
+check($drag([["slot" => 5, "source" => "dust", "target" => "gear"], ["slot" => 12, "source" => "gear", "target" => "dust"]]) === null, "Magic Dust dragged onto gear (not a book) is not a drag-apply");
+check(CosmicDragApply::CONSUMABLE_TARGETS["book"] === "gear" && CosmicDragApply::CONSUMABLE_TARGETS["dust"] === "book" && !isset(CosmicDragApply::CONSUMABLE_TARGETS["godly_scroll"]), "the drag map covers books/scrolls/orbs/crystals/mods/masks/titan/holy water, and excludes Godly Black Scroll (needs an enchant choice)");
+
+// --- Apply outcome: success / fail / destroy / White Scroll / rank save --
+$resolve = static fn(int $s, int $d, int $sr, int $dr, float $sc, float $srr, bool $p) : string => CosmicEnchantApplyOutcome::resolve($s, $d, $sr, $dr, $sc, $srr, $p);
+check($resolve(80, 20, 42, 99, 0.0, 0.5, false) === "success", "a success roll inside the success chance applies the enchant");
+check($resolve(80, 20, 90, 99, 0.0, 0.5, false) === "failed_survived", "a failed roll with no destroy roll leaves the item intact");
+check($resolve(80, 20, 90, 10, 0.0, 0.5, false) === "destroyed", "a failed roll inside the destroy chance destroys the item");
+check($resolve(80, 20, 90, 10, 0.0, 0.5, true) === "protected", "a White Scroll is consumed instead of destroying the item");
+check($resolve(80, 20, 90, 10, 0.10, 0.05, false) === "rank_saved", "a Heroic rank save beats the destroy roll");
+check($resolve(80, 0, 90, 1, 0.0, 0.5, false) === "failed_survived", "a book with 0% destroy can never destroy the item");
+
+// --- Slot compatibility: same check /ces apply and drag-apply share -------
+check(CosmicEnchantApplyOutcome::isSlotCompatible("Sword", "sword"), "a Sword book fits a sword");
+check(!CosmicEnchantApplyOutcome::isSlotCompatible("Sword", "boots"), "a Sword book is rejected on boots");
+check(CosmicEnchantApplyOutcome::isSlotCompatible("Weapon and Armor", "chestplate"), "a Weapon-and-Armor book fits a chestplate");
+check(CosmicEnchantApplyOutcome::isSlotCompatible("Helmet", "helmet") && !CosmicEnchantApplyOutcome::isSlotCompatible("Helmet", "sword"), "a Helmet book fits only a helmet");
+check(CosmicEnchantApplyOutcome::isSlotCompatible("Tool", "pickaxe"), "a Tool book fits a pickaxe");
+
+// --- Overload / Godly Overload hearts (wiki: permanent increase in hearts; per-level numbers are plugin defaults, anchored on Godly III = 44 HP) ---
+check(CosmicOverloadRules::overloadBonus(["overload" => 1]) === 4.0, "Overload I gives +4 max HP (2 hearts)");
+check(CosmicOverloadRules::overloadBonus(["overload" => 3]) === 12.0, "Overload III gives +12 max HP");
+check(CosmicOverloadRules::overloadBonus(["godly_overload" => 3]) === 24.0, "Godly Overload III gives +24 max HP");
+check(CosmicOverloadRules::maxHealth(["godly_overload" => 3], 0, false, false) === 44.0, "Godly Overload III = 44 HP total (20 base + 24) — the user's anchor");
+check(CosmicOverloadRules::maxHealth(["overload" => 3], 0, false, false) === 32.0, "Overload III = 32 HP total");
+check(CosmicOverloadRules::maxHealth(["godly_overload" => 3, "overload" => 3], 0, false, false) === 44.0, "Godly Overload wins over base Overload when both are present (no double-count)");
+check(CosmicOverloadRules::maxHealth(["godly_overload" => 2], 0, false, false) === 36.0, "stacking is highest level only: Godly II on one piece is +16, not summed across pieces");
+check(CosmicOverloadRules::maxHealth([], 0, false, false) === 20.0, "no Overload means 20 HP — removing the armor reverts max health");
+check(CosmicOverloadRules::maxHealth(["godly_overload" => 3], 0, false, true) === 20.0, "Mortal Coil suppression zeroes the Overload bonus while active");
+check(CosmicOverloadRules::maxHealth(["godly_overload" => 3], 0, true, false) === 44.0, "the 5v5 flat 44 HP is a floor, not an addition — Godly III stays 44, it does not become 68");
+check(CosmicOverloadRules::maxHealth(["overload" => 1], 0, true, false) === 44.0, "in 5v5 a player with only Overload I still gets the flat 44 HP floor");
+check(CosmicOverloadRules::maxHealth([], 3, false, false) === 26.0, "item-mod/mask hearts still add +2 HP per heart on top of base");
+check(CosmicOverloadRules::mortalCoilSuppressionSeconds(3) === 4 && CosmicOverloadRules::mortalCoilSuppressionSeconds(1) === 2, "Mortal Coil suppression lasts up to 4s by level (wiki: up to 4s)");
+
+// --- Cringe Bow: replacement only with Cringe, enlarged hitbox, null-safe burst ---
+check(CringeRules::shouldReplace(["cringe" => 1]), "a bow with Cringe I replaces the vanilla arrow with a firework arrow");
+check(!CringeRules::shouldReplace([]), "a normal bow without Cringe is unaffected");
+check(!CringeRules::shouldReplace(["cringe" => 0]), "Cringe level 0 does not replace the arrow");
+check(!CringeRules::shouldReplace(["snipe" => 5]), "a bow with other enchants but no Cringe is unaffected");
+check(CringeRules::hitboxSize() === [0.75, 0.75], "the Cringe arrow hitbox is enlarged to 0.75 x 0.75 (vanilla arrow is 0.25 x 0.25)");
+check(CringeRules::burstPosition([1.0, 2.0, 3.0], [9.0, 9.0, 9.0]) === [1.0, 2.0, 3.0], "the burst spawns at the ray-trace hit point when one exists");
+check(CringeRules::burstPosition(null, [9.0, 9.0, 9.0]) === [9.0, 9.0, 9.0], "a null ray trace falls back to the arrow position instead of crashing");
+
+// --- Enchant verification fixes 2026-12-11: Mark of the Beast, Sniper caps, Death God, Aegis ---
+// Mark of the Beast: a real 2x incoming-damage mark state, not Weakness.
+CosmicEnchantDispatcher::clearMark("test-uuid");
+check(!CosmicEnchantDispatcher::isMarked("test-uuid"), "an unmarked player is not marked");
+CosmicEnchantDispatcher::mark("test-uuid", 5);
+check(CosmicEnchantDispatcher::isMarked("test-uuid"), "a marked player is marked for 5s");
+CosmicEnchantDispatcher::clearMark("test-uuid");
+check(!CosmicEnchantDispatcher::isMarked("test-uuid"), "clearMark removes the mark");
+// Wiki damage caps: Sniper up to 3.5x, Lethal Sniper 3.5x-4.0x, Planetary Deathbringer 2.5x.
+check(CosmicEnchantEffectCalculator::maxBonusFor("sniper") === 2.5, "sniper bonus cap is 2.5 (3.5x total)");
+check(CosmicEnchantEffectCalculator::maxBonusFor("lethal_sniper") === 3.0, "lethal sniper bonus cap is 3.0 (4.0x total)");
+check(CosmicEnchantEffectCalculator::maxBonusFor("planetary_deathbringer") === 1.5, "planetary deathbringer bonus cap is 1.5 (2.5x total)");
+check(CosmicEnchantEffectCalculator::damageMultiplierForProc("sniper", 5, ["viaBow" => true]) === 3.5, "sniper L5 bow hit deals 3.5x");
+check(CosmicEnchantEffectCalculator::damageMultiplierForProc("sniper", 5, ["viaBow" => false]) === 1.0, "sniper does not proc without a bow hit");
+check(CosmicEnchantEffectCalculator::damageMultiplierForProc("lethal_sniper", 1, ["viaBow" => true]) === 3.5, "lethal sniper L1 deals 3.5x");
+check(CosmicEnchantEffectCalculator::damageMultiplierForProc("lethal_sniper", 5, ["viaBow" => true]) === 4.0, "lethal sniper L5 deals 4.0x");
+check(CosmicEnchantEffectCalculator::damageMultiplierForProc("planetary_deathbringer", 3, []) === 2.5, "planetary deathbringer L3 deals 2.5x");
+// Death God: heals (level+5) hearts, gates when the attack brings HP to (level+4) hearts or lower.
+check(CosmicEnchantEffectCalculator::healAmount("death_god", 3) === 16.0, "death god L3 heals 8 hearts = 16 HP");
+check(CosmicEnchantEffectCalculator::healAmount("death_god", 1) === 12.0, "death god L1 heals 6 hearts = 12 HP");
+check(CosmicEnchantEffectCalculator::lowHealthGate("death_god", 3, 20.0, 14.0, 20.0), "death god L3 gates at 7 hearts post-hit");
+check(!CosmicEnchantEffectCalculator::lowHealthGate("death_god", 3, 20.0, 15.0, 20.0), "death god L3 does not gate above 7 hearts post-hit");
+check(CosmicEnchantEffectCalculator::lowHealthGate("second_wind", 1, 7.0, 7.0, 20.0), "generic low-health gate is still 40% of max");
+check(!CosmicEnchantEffectCalculator::lowHealthGate("second_wind", 1, 9.0, 9.0, 20.0), "generic low-health gate blocks above 40%");
+// Soul Master: soul-enchant application costs +10% per Soul Master level.
+check(CosmicEnchantEffectCalculator::soulApplyCost(2, 0) === 100, "soul enchant application costs 50 souls per book level with no Soul Master");
+check(CosmicEnchantEffectCalculator::soulApplyCost(2, 5) === 150, "soul enchant application costs +50% with Soul Master V");
+check(CosmicEnchantEffectCalculator::soulApplyCost(1, 1) === 55, "soul enchant application costs +10% with Soul Master I");
+// --- Crystals 2026-12-11 (wiki: Crystals): exact set bonuses, anti-MKit, Death Pact, extractor lore ---
+// Wiki per-set crystal bonuses (Crystals page).
+check(CosmicArmorSetService::CRYSTAL_BONUS["phantom"]["outgoing"] === 0.125, "phantom crystal grants +12.5% outgoing (2025-02-07 buff)");
+check(CosmicArmorSetService::CRYSTAL_BONUS["engineer"]["incoming"] === 0.09 && CosmicArmorSetService::CRYSTAL_BONUS["engineer"]["proc_bonus"] === 0.20, "engineer crystal grants -9% incoming + 20% B-2 Bomber");
+check(CosmicArmorSetService::CRYSTAL_BONUS["dimensional_traveler"]["outgoing"] === 0.075 && CosmicArmorSetService::CRYSTAL_BONUS["dimensional_traveler"]["proc_bonus"] === 0.20, "dimensional traveler crystal grants +7.5% outgoing + 20% Dimensional Shift");
+check(CosmicArmorSetService::CRYSTAL_BONUS["dragon_slayer"]["silence_immunity"] === 0.10 && CosmicArmorSetService::CRYSTAL_BONUS["dragon_slayer"]["freeze_immunity"] === 0.10, "dragon slayer crystal grants +10% silence and freeze immunity");
+check(CosmicArmorSetService::CRYSTAL_BONUS["ranger"]["teleblock_immunity"] === 0.10, "ranger crystal grants +10% teleblock immunity");
+check(CosmicArmorSetService::CRYSTAL_BONUS["yeti"]["proc_bonus"] === 0.02, "yeti crystal grants +2% Sugar Burst ability");
+check(CosmicArmorSetService::CRYSTAL_BONUS["mother_of_yijki"]["proc_bonus"] === 0.20, "mother of yijki crystal grants +20% Revenge of Yijki");
+check(CosmicArmorSetService::CRYSTAL_BONUS["koth"]["pve"] === 0.125, "koth crystal grants +12.5% PvE damage");
+// Anti M-Kit rules: each type negates its four mastery enchants, triple negates all twelve.
+check(AntiMKitRules::negates("ghost", "mark_of_the_beast"), "ghost crystal negates Mark of the Beast");
+check(AntiMKitRules::negates("ghost", "horrify") && AntiMKitRules::negates("ghost", "feign_death"), "ghost crystal negates Horrify and Feign Death");
+check(!AntiMKitRules::negates("ghost", "mortal_coil"), "ghost crystal does not negate Mortal Coil (necromancer does)");
+check(AntiMKitRules::negates("necromancer", "mortal_coil") && AntiMKitRules::negates("necromancer", "demonic_gateway"), "necromancer crystal negates Mortal Coil and Demonic Gateway");
+check(AntiMKitRules::negates("death_knight", "death_pact") && AntiMKitRules::negates("death_knight", "tombstone"), "death knight crystal negates Death Pact and Tombstone");
+check(AntiMKitRules::negates("triple", "permafrost") && AntiMKitRules::negates("triple", "soul_siphon") && count(AntiMKitRules::ALL) === 12, "triple crystal negates all twelve mastery enchants");
+check(!AntiMKitRules::isAntiMKitEnchant("sniper"), "sniper is not a mastery enchant negated by anti-mkit crystals");
+// Death Pact: less damage taken per 10% missing HP, slightly less damage dealt.
+check(CosmicEnchantEffectCalculator::deathPactIncoming(4, 0.5) === 0.5, "death pact L4 at 50% missing HP halves incoming damage");
+check(CosmicEnchantEffectCalculator::deathPactIncoming(1, 0.1) === 0.95, "death pact L1 at 10% missing HP reduces incoming by 5%");
+check(CosmicEnchantEffectCalculator::deathPactIncoming(0, 0.9) === 1.0, "no death pact means no reduction");
+check(CosmicEnchantEffectCalculator::deathPactOutgoing(4) === 0.8, "death pact L4 deals 20% less damage");
+check(CosmicEnchantEffectCalculator::deathPactOutgoing(0) === 1.0, "no death pact means no outgoing penalty");
+// Crystal Extractor lore strip (2025-02-13 Perfect KADP DADY bug: lore persisted after extraction).
+check(CosmicEnchantItemCodec::stripCrystalLore(["§7Keep this", "§bArmor Set Crystal Applied §7(Phantom)", "§0[ONCRYSTAL]", "§5Anti M-Kit Crystal §7(Ghost)"]) === ["§7Keep this"], "extraction strips armor-set, anti-mkit and legacy crystal lore lines and keeps the rest");
+check(CosmicEnchantItemCodec::stripCrystalLore([]) === [], "stripping lore from an item with no lore is a no-op");
+// Crystal Golem pet: +0.5% per level, consumed once on the next crystal application.
+$pets->grantPet("player-2", "crystal_golem");
+$pets->usePet("player-2", "crystal_golem", 5000);
+check($pets->consumePendingBonus("player-2", "next_crystal_bonus") === 0.5, "crystal golem L1 records a +0.5% crystal bonus");
+$pets->applyRareCandy("player-2", "crystal_golem", 6000);
+$pets->usePet("player-2", "crystal_golem", 7000);
+check($pets->consumePendingBonus("player-2", "next_crystal_bonus") === 1.0, "crystal golem L2 records a +1.0% crystal bonus (0.5% per level)");
+// Aegis: reduction only starts past (8-level) enemies.
+check(CosmicEnchantEffectCalculator::defenseMultiplierForProc("aegis", 6, ["nearbyEnemies" => 2]) === 1.0, "aegis L6 ignores 2 enemies (threshold 2)");
+check(CosmicEnchantEffectCalculator::defenseMultiplierForProc("aegis", 6, ["nearbyEnemies" => 5]) === 0.625, "aegis L6 reduces to 0.625x at 5 enemies (3 over threshold)");
+check(CosmicEnchantEffectCalculator::defenseMultiplierForProc("aegis", 1, ["nearbyEnemies" => 7]) === 1.0, "aegis L1 ignores 7 enemies (threshold 7)");
+
+// Exterminator (wiki: Enchanting table; changelog 2026-03-28 inversion bug).
+// It disables ONLY the three summon types, and NOTHING else.
+check(ExterminatorRules::isSuppressedEnchant("guardians"), "exterminator suppresses Guardians");
+check(ExterminatorRules::isSuppressedEnchant("spirits"), "exterminator suppresses Spirits");
+check(ExterminatorRules::isSuppressedEnchant("undead_ruse"), "exterminator suppresses Undead Ruse Zombies");
+check(!ExterminatorRules::isSuppressedEnchant("robots"), "exterminator does NOT suppress Robots");
+check(!ExterminatorRules::isSuppressedEnchant("creepers"), "exterminator does NOT suppress Creepers");
+check(!ExterminatorRules::isSuppressedEnchant("golems"), "exterminator does NOT suppress Golems");
+check(!ExterminatorRules::isSuppressedEnchant("death_pact"), "exterminator does NOT silence Death Pact or any other enchant");
+check(count(ExterminatorRules::SUPPRESSED_ENCHANTS) === 3, "exterminator suppresses exactly 3 summon types");
+check(ExterminatorRules::procChancePerLevel() === 0.10, "exterminator 10% proc chance per level");
+check(ExterminatorRules::suppressionSeconds() === 10, "exterminator suppression lasts 10s");
+// Summon suppression state: set then expiry (uses real time, so only the
+// set-then-read path is asserted here; expiry is a > time() comparison).
+CosmicEnchantDispatcher::suppressSummons("test-uuid-exterminator", 3600);
+check(CosmicEnchantDispatcher::isSummonSuppressed("test-uuid-exterminator"), "summon suppression is active after suppressSummons");
+check(!CosmicEnchantDispatcher::isSummonSuppressed("test-uuid-never-suppressed"), "unsuppressed player can still summon");
+
+// Repair Guard (wiki: Enchanting table — up to 10 absorption hearts by level).
+check(RepairGuardRules::absorptionHearts(0) === 0, "repair guard L0 grants nothing");
+check(RepairGuardRules::absorptionHearts(1) === 4, "repair guard L1 grants 4 absorption hearts");
+check(RepairGuardRules::absorptionHearts(2) === 7, "repair guard L2 grants 7 absorption hearts");
+check(RepairGuardRules::absorptionHearts(3) === 10, "repair guard L3 grants 10 absorption hearts");
+check(RepairGuardRules::absorptionHearts(99) === 10, "repair guard caps at 10 hearts above max level");
+check(RepairGuardRules::durationSeconds() === 60, "repair guard absorption lasts 60s");
+
+// Anti Silence (catalogue: prevent silence effects on the wearer).
+check(AntiSilenceRules::prevents(["anti_silence" => 1]), "anti silence L1 prevents silence");
+check(!AntiSilenceRules::prevents([]), "no anti silence means silence applies");
+check(!AntiSilenceRules::prevents(["anti_silence" => 0]), "anti silence L0 prevents nothing");
+
+// Destruction (wiki: Enchanting table — damages and debuffs nearby enemies).
+check(DestructionRules::intervalSeconds() === 10, "destruction fires every 10s");
+check(DestructionRules::radius() === 6.0, "destruction radius 6 blocks");
+check(DestructionRules::damage() === 1.0, "destruction deals 1 HP");
+check(DestructionRules::debuffSeconds() === 3, "destruction slowness lasts 3s");
+check(DestructionRules::ready(0, 10), "destruction ready after 10s");
+check(!DestructionRules::ready(5, 10), "destruction not ready 5s after firing");
+
+// Reflective Block (wiki 2026-03-28: higher proc rate while sneaking;
+// the CosmicPE bug — only worked while sneaking — is absent: the
+// dispatcher reflect branch has no sneak gate).
+check(ReflectiveBlockRules::sneakChanceBonus(0) === 0.0, "reflective block L0 sneak bonus is 0");
+check(ReflectiveBlockRules::sneakChanceBonus(1) === 0.05, "reflective block L1 sneak bonus +5%");
+check(ReflectiveBlockRules::sneakChanceBonus(2) === 0.10, "reflective block L2 sneak bonus +10%");
+check(ReflectiveBlockRules::sneakChanceBonus(3) === 0.10, "reflective block L3 sneak bonus capped at +10%");
+
+// CosmicPE item lore (wiki Enchanting screenshots, docs/wiki/01 §1.6/§5.5).
+check(CosmicLoreRules::roman(1) === "I", "roman I");
+check(CosmicLoreRules::roman(2) === "II", "roman II");
+check(CosmicLoreRules::roman(3) === "III", "roman III");
+check(CosmicLoreRules::roman(4) === "IV", "roman IV");
+check(CosmicLoreRules::roman(5) === "V", "roman V");
+check(CosmicLoreRules::roman(7) === "VII", "roman VII");
+check(CosmicLoreRules::roman(10) === "X", "roman X");
+check(CosmicLoreRules::roman(16) === "XVI", "roman XVI");
+check(EnchantmentCatalog::tierColor("legendary") === "§6", "legendary lore colour is gold (screenshot: Clarity/Overload/Death God)");
+check(EnchantmentCatalog::tierColor("ultimate") === "§e", "ultimate lore colour is yellow (screenshot: Guardians VII)");
+check(EnchantmentCatalog::tierColor("elite") === "§b", "elite lore colour is aqua (screenshot: Trickster/Smoke Bomb/Tank/Shockwave)");
+check(EnchantmentCatalog::tierColor("simple") === "§7", "simple lore colour is grey");
+$sorted = CosmicLoreRules::sortByRarity(["trickster" => 7, "clarity" => 2, "smoke_bomb" => 5], ["trickster" => "elite", "clarity" => "legendary", "smoke_bomb" => "elite"]);
+check(array_keys($sorted) === ["clarity", "smoke_bomb", "trickster"], "lore sorts highest rarity first (legendary before elite), ties by name");
+check(CosmicLoreRules::vanillaDisplayName("protection") === "Protection", "vanilla display name Protection");
+check(CosmicLoreRules::vanillaLoreLine("protection", 4) === "§fProtection IV", "vanilla lore line uses Roman numerals");
+check(CosmicLoreRules::customLoreLine("clarity", 2, "legendary") === "§6Clarity II", "custom lore line: gold + Roman numeral");
+check(CosmicLoreRules::cosmicName("Heroic Hyper Helmet of Hermes", 7) === "§6Heroic Hyper Helmet of Hermes §b[7]", "cosmic name: gold name + aqua [count]");
+check(CosmicLoreRules::cosmicName("G-Set Helmet", 0) === "§6G-Set Helmet", "cosmic name with 0 enchants has no [count]");
+check(CosmicLoreRules::knownFlavour("Heroic Hyper Helmet of Hermes") === "A legendary agile helmet.", "wiki flavour line for the Hermes helmet");
+check(CosmicLoreRules::knownFlavour("Heroic Hyper Chestplate of Mercury") === "An extremely light chestpiece.", "wiki flavour line for the Mercury chestplate");
+check(CosmicLoreRules::knownFlavour("Phantom Helmet") === null, "no invented flavour line for set gear");
+check(CosmicLoreRules::modLine("amulet", "Icicle Amulet") === "§b+ AMULET [Icicle Amulet]", "item mod lore line matches the wiki screenshot");
+check(CosmicLoreRules::crystalName("phantom") === "Phantom Crystal (P)", "armor crystal name uses the wiki set code");
+check(CosmicLoreRules::crystalName("mother_of_yijki") === "Mother Of Yijki Crystal (M)", "crystal name for Mother of Yijki");
+check(CosmicLoreRules::stripCodes("§6§lG-BOW §fRANGER") === "G-BOW RANGER", "stripCodes removes colour codes for flavour lookup");
+// buildGearLore: Equipment line, vanilla Roman, customs sorted by rarity,
+// flavour last, old lines stripped, other lore preserved.
+$built = CosmicEnchantItemCodec::buildGearLore(
+    ["§7Cosmic Custom G-Set", "§8Cosmic Enchantments", "§6Clarity §f2", "§9Equipment", "§fProtection IV"],
+    ["protection" => 4, "unbreaking" => 3],
+    ["trickster" => 7, "clarity" => 2],
+    ["trickster" => "elite", "clarity" => "legendary"],
+    "A legendary agile helmet."
+);
+check($built === ["§7Cosmic Custom G-Set", "§9Equipment", "§fProtection IV", "§fUnbreaking III", "§6Clarity II", "§bTrickster VII", "§o§6A legendary agile helmet."], "gear lore matches the wiki screenshot layout (Equipment, vanilla, customs by rarity, flavour) and strips the old header/Arabic lines");
+// stripCrystalLore handles the new crystal lore formats too.
+check(CosmicEnchantItemCodec::stripCrystalLore(["§7Keep this", "§bPhantom Crystal (P) Applied", "§5Multi Anti M-Kit Crystal (G, N, D)"]) === ["§7Keep this"], "extraction strips the new crystal lore formats");
+
+// G-Set Creation (wiki): caps 9/16/18, orb/black-scroll/socket rates,
+// tiered randomization scrolls, Holy White Scroll negations.
+// --- Holy White Scroll negation rules (pure) -------------------------
+check(HolyWhiteNegationRules::maskNegationChance(["holy_scroll_negation_33"]) === 0.33, "Monopoly mask negates Holy White Scrolls 33% (wiki: Masks)");
+check(HolyWhiteNegationRules::maskNegationChance(["holy_scroll_negation_6_66"]) === 0.0666, "Thanos mask negates Holy White Scrolls 6.66% (wiki: Masks)");
+check(HolyWhiteNegationRules::maskNegationChance(["holy_scroll_negation_33", "holy_scroll_negation_6_66"]) === 0.33, "strongest mask negation wins when several flags are present");
+check(HolyWhiteNegationRules::maskNegationChance([]) === 0.0, "no mask flag means no Holy White Scroll negation");
+check(HolyWhiteNegationRules::negatedByMask(0.33, 0.329) === true, "mask roll below the chance negates the piece");
+check(HolyWhiteNegationRules::negatedByMask(0.33, 0.33) === false, "mask roll equal to the chance does not negate");
+check(HolyWhiteNegationRules::negatedByMask(0.0, 0.0) === false, "0% mask chance never negates");
+check(HolyWhiteNegationRules::phantomDropSlot(["inv:5", "armor:2", "offhand"], 1) === "armor:2", "Phantom set drops exactly one protected piece (the picked one)");
+check(HolyWhiteNegationRules::phantomDropSlot(["inv:5", "armor:2"], 5) === "armor:2", "Phantom pick wraps around the protected list");
+check(HolyWhiteNegationRules::phantomDropSlot([], 0) === null, "Phantom drops nothing when nothing is protected");
+check(HolyWhiteNegationRules::bansheeActive(10, 1000, 1004) === true, "Banshee level 10 negates Holy White Scrolls for 5s");
+check(HolyWhiteNegationRules::bansheeActive(10, 1000, 1005) === false, "Banshee negation window ends after 5s");
+check(HolyWhiteNegationRules::bansheeActive(9, 1000, 1001) === false, "Banshee below level 10 does not negate Holy White Scrolls");
+check(HolyWhiteNegationRules::bansheeActive(10, 0, 1001) === false, "Banshee never used means no negation window");
+// --- Codec pure parsers (orb / black scroll / randomization / socket) --
+check(CosmicEnchantItemCodec::parseEnchantmentOrbRate("enchant_orb:75") === 75, "rated orb parses its success rate");
+check(CosmicEnchantItemCodec::parseEnchantmentOrbRate("enchant_orb") === null, "unrated orb has no stored rate (100%)");
+check(CosmicEnchantItemCodec::parseEnchantmentOrbRate("enchant_orb:150") === 100, "orb rate is clamped to 100");
+check(CosmicEnchantItemCodec::parseEnchantmentOrbRate("not_an_orb") === null, "non-orb utility string parses to no rate");
+check(CosmicEnchantItemCodec::parseBlackScrollRate("black_scroll:60") === 60, "black scroll parses its stated success rate");
+check(CosmicEnchantItemCodec::parseBlackScrollRate("black_scroll") === 100, "legacy unrated black scroll defaults to 100%");
+check(CosmicEnchantItemCodec::parseBlackScrollRate(null) === 100, "missing black scroll rate defaults to 100%");
+check(CosmicEnchantItemCodec::parseRandomizationScrollTier("randomization_scroll:legendary") === "legendary", "tiered randomization scroll parses its tier");
+check(CosmicEnchantItemCodec::parseRandomizationScrollTier("randomization_scroll:godly") === "godly", "godly randomization scroll parses as godly (all tiers)");
+check(CosmicEnchantItemCodec::parseRandomizationScrollTier("randomization_scroll") === null, "legacy untiered randomization scroll has no tier");
+check(CosmicEnchantItemCodec::parseArmorSocket("armor_socket:amulet:2:80") === ["type" => "amulet", "slots" => 2, "rate" => 80], "rated armor socket parses type/slots/rate");
+check(CosmicEnchantItemCodec::parseArmorSocket("armor_socket:belt:1") === ["type" => "belt", "slots" => 1, "rate" => null], "unrated armor socket has no stored rate (100%)");
+check(CosmicEnchantItemCodec::parseArmorSocket("armor_socket:amulet:4") === null, "armor socket with 4 slots is invalid");
+check(CosmicEnchantItemCodec::parseArmorSocket("armor_socket:wrong:1") === null, "armor socket with an unknown type is invalid");
+check(CosmicEnchantItemCodec::isSpecialGearLore(["§7Cosmic Custom G-Set"]) === true, "G-Set loadout armour is special gear (max 18 enchants)");
+check(CosmicEnchantItemCodec::isSpecialGearLore(["§7Cosmic God Weapon"]) === true, "God Weapon loadout is special gear (max 18 enchants)");
+check(CosmicEnchantItemCodec::isSpecialGearLore(["§7Cosmic Custom Armor Set"]) === false, "set lore alone does not make gear special (set pieces are special via their NBT set marker)");
+// --- Banshee pet Holy White Scroll negation window (service) ----------
+check($pets->grantPet("player-2", "banshee"), "banshee pet can be granted");
+$lowUse = $pets->usePet("player-2", "banshee", 1000);
+check($lowUse["ok"] === true && $lowUse["level"] === 1, "banshee at level 1 can be used");
+check($pets->holyNegationActive("player-2", 1001) === false, "banshee below level 10 does not open a Holy White Scroll negation window");
+for($i = 0; $i < 9; $i++){
+    $candy = $pets->applyRareCandy("player-2", "banshee", 2000 + $i * 86400);
+    check($candy["ok"] === true, "rare candy levels banshee to " . ($i + 2));
+}
+check($pets->levelOf("player-2", "banshee") === 10, "banshee reaches level 10 after 9 rare candies");
+$highUse = $pets->usePet("player-2", "banshee", 2000 + 9 * 86400);
+check($highUse["ok"] === true && $highUse["level"] === 10, "banshee at level 10 can be used");
+check($pets->holyNegationActive("player-2", 2000 + 9 * 86400 + 4) === true, "level-10 banshee opens a 5s Holy White Scroll negation window");
+check($pets->holyNegationActive("player-2", 2000 + 9 * 86400 + 5) === false, "banshee negation window closes after 5s");
+// /near + Discombobulate/Ghost hiding (wiki: changelog 2020-07-31,
+// Enchanting table — Discombobulate hides from enemy/neutral /near).
+$nearEntries = [
+    ["uuid" => "a", "name" => "Alice", "distance" => 50.0, "faction_id" => "f1", "hidden" => false],
+    ["uuid" => "b", "name" => "Bob", "distance" => 10.0, "faction_id" => "f2", "hidden" => true],
+    ["uuid" => "c", "name" => "Cara", "distance" => 30.0, "faction_id" => "f1", "hidden" => true],
+    ["uuid" => "d", "name" => "Dan", "distance" => 200.0, "faction_id" => null, "hidden" => false],
+];
+$nearVisible = NearRules::visible($nearEntries, "f1");
+check(count($nearVisible) === 2, "near hides hidden enemy but keeps hidden ally + visible enemy");
+check($nearVisible[0]["name"] === "Cara", "near sorts nearest first (hidden ally Cara at 30)");
+check($nearVisible[1]["name"] === "Alice", "near keeps visible player Alice at 50");
+$nearEnemyView = NearRules::visible($nearEntries, "f2");
+check(count($nearEnemyView) === 2 && $nearEnemyView[0]["name"] === "Bob", "near: hidden player visible to own faction, hidden enemy stays hidden");
+
+// --- Base Building Guide (wiki) — Faction Shield, cobble-gen, Gen Buckets, Chunk Busters ---
+// Shield window: 8 hours daily, default midnight.
+check(FactionShieldRules::SHIELD_SECONDS === 8 * 3600, "shield window is 8 hours");
+$day = 1780000000 - (1780000000 % 86400); // a UTC midnight boundary
+check(FactionShieldRules::isShieldActive(0, $day + 3600) === true, "shield active 1h into the midnight window");
+check(FactionShieldRules::isShieldActive(0, $day + 8 * 3600) === false, "shield inactive at the exact end of the window");
+check(FactionShieldRules::isShieldActive(0, $day + 9 * 3600) === false, "shield inactive 1h after the window");
+// Midnight rollover: window starting 22:00 is active at 01:00 the next day.
+check(FactionShieldRules::isShieldActive(22 * 60, $day + 25 * 3600) === true, "shield starting 22:00 rolls over midnight (active 01:00)");
+check(FactionShieldRules::isShieldActive(22 * 60, $day + 30 * 3600) === false, "shield starting 22:00 ends 06:00 (inactive 06:00)");
+// Lockout: cannot reconfigure from 1h before until 1h after the window.
+check(FactionShieldRules::isInLockout(20 * 60, $day + 19 * 3600) === true, "shield lockout starts 1h before the window");
+check(FactionShieldRules::isInLockout(20 * 60, $day + 28 * 3600 + 1800) === true, "shield lockout runs 1h after the window ends");
+check(FactionShieldRules::isInLockout(20 * 60, $day + 29 * 3600) === false, "shield lockout ends exactly 1h after the window");
+check(FactionShieldRules::canReconfigure(20 * 60, $day + 12 * 3600) === true, "shield can be reconfigured midday");
+// Only base/core claims are shieldable; raid/premium never are.
+check(FactionShieldRules::isShieldableClaim("base") === true && FactionShieldRules::isShieldableClaim("core") === true, "base and core claims are shieldable");
+check(FactionShieldRules::isShieldableClaim("raid") === false && FactionShieldRules::isShieldableClaim("premium") === false, "raid and premium claims are never shield-protected");
+// Claims created during an active shield are NOT protected.
+check(FactionShieldRules::isClaimProtected("base", $day - 86400, 0, $day + 3600) === true, "claim from yesterday is protected during the shield window");
+check(FactionShieldRules::isClaimProtected("base", $day + 1800, 0, $day + 3600) === false, "claim created during an active shield is not protected");
+check(FactionShieldRules::isClaimProtected("raid", $day - 86400, 0, $day + 3600) === false, "raid claim is never protected even during the window");
+// Valuable blocks/spawners: protected from 1h before until 1h after the window.
+check(FactionShieldRules::isValuableProtected("base", $day - 86400, 20 * 60, $day + 19 * 3600) === true, "custom blocks protected 1h before the shield window");
+check(FactionShieldRules::isValuableProtected("base", $day - 86400, 20 * 60, $day + 28 * 3600 + 1800) === true, "custom blocks protected 1h after the shield window ends");
+check(FactionShieldRules::isValuableProtected("base", $day - 86400, 20 * 60, $day + 29 * 3600) === false, "custom block protection ends exactly 1h after the window");
+check(FactionShieldRules::isValuableProtected("base", $day - 86400, 20 * 60, $day + 18 * 3600) === false, "custom blocks not protected 2h before the shield window");
+// Time parsing/formatting.
+check(FactionShieldRules::parseStartTime("20:00") === 1200, "shield start time parses HH:MM");
+check(FactionShieldRules::parseStartTime("9:05") === 545, "shield start time parses single-digit hour");
+check(FactionShieldRules::parseStartTime("25:00") === null && FactionShieldRules::parseStartTime("nope") === null, "shield start time rejects invalid input");
+check(FactionShieldRules::formatStartMinute(1200) === "20:00", "shield start minute formats HH:MM");
+// Shield service (pure-path): config, lockout refusal, persistence.
+$shieldFile = sys_get_temp_dir() . "/test-shield-" . getmypid() . ".json";
+@unlink($shieldFile);
+$shieldSvc = new FactionShieldService($shieldFile);
+check($shieldSvc->isConfigured("f1") === false && $shieldSvc->getStartMinute("f1") === 0, "unconfigured faction defaults to the midnight shield");
+check($shieldSvc->setStartMinute("f1", 1200, $day + 12 * 3600) === true, "shield can be configured midday");
+check($shieldSvc->isConfigured("f1") === true && $shieldSvc->getStartMinute("f1") === 1200, "shield start minute is stored");
+check($shieldSvc->setStartMinute("f1", 600, $day + 19 * 3600) === false, "shield cannot be reconfigured inside the lockout");
+check($shieldSvc->getStartMinute("f1") === 1200, "failed reconfigure keeps the old shield start");
+$shieldStatus = $shieldSvc->status("f1", $day + 21 * 3600);
+check($shieldStatus["active"] === true && $shieldStatus["configured"] === true, "shield status reports active during the window");
+$shieldSvc2 = new FactionShieldService($shieldFile);
+check($shieldSvc2->getStartMinute("f1") === 1200, "shield configuration persists across reloads");
+@unlink($shieldFile);
+// Cobble-gen: lava+water cobblestone/stone formation disabled, obsidian formation kept.
+check(CobbleGenRules::isDisabledFormation(1001, 1001, 1002) === true, "cobblestone formation from lava+water is disabled");
+check(CobbleGenRules::isDisabledFormation(1002, 1001, 1002) === true, "stone formation from lava+water is disabled");
+check(CobbleGenRules::isDisabledFormation(1003, 1001, 1002) === false, "obsidian formation from lava+water is NOT disabled");
+// Gen Buckets: 8 blocks/second, 2 blocks per 5-tick period, 6 directions.
+check(GenBucketRules::BLOCKS_PER_SECOND === 8, "gen buckets generate 8 blocks/second");
+check(GenBucketRules::blocksForTicks(5) === 2, "gen bucket places 2 blocks per 5-tick period");
+check(GenBucketRules::blocksForTicks(20) === 8, "gen bucket places 8 blocks per second");
+check(GenBucketRules::directionVector("up") === [0, 1, 0] && GenBucketRules::directionVector("north") === [0, 0, -1], "gen bucket direction vectors are correct");
+check(GenBucketRules::directionVector("sideways") === null, "gen bucket rejects unknown directions");
+check(GenBucketRules::step([10, 64, 10], [0, 1, 0]) === [10, 65, 10], "gen bucket step advances the head");
+// Chunk Busters: one chunk, Y:0-256, 65,536 blocks.
+check(ChunkBusterRules::blocksInChunk() === 16 * 16 * 256, "chunk buster clears 65,536 blocks per chunk");
+check(ChunkBusterRules::chunkOf(33, -17) === [2, -2], "chunk buster chunk coords handle negative positions");
+
+// Warzone-Edge derps (Shaakir 2026-12-11 spec + clarifications: 9 derps,
+// other factions can PvP in enemy derps, visible PvP hotspots).
+require_once __DIR__ . '/../src/Factions/AiFactionPersonality.php';
+require_once __DIR__ . '/../src/Factions/AiFactionBrain.php';
+require_once __DIR__ . '/../src/Factions/DerpRules.php';
+require_once __DIR__ . '/../src/Factions/DerpBuilder.php';
+require_once __DIR__ . '/../src/Factions/DerpTactics.php';
+require_once __DIR__ . '/../src/Factions/DerpService.php';
+use Network\Core\Factions\AiFactionPersonality;
+use Network\Core\Factions\AiFactionBrain;
+use Network\Core\Factions\DerpRules;
+use Network\Core\Factions\DerpBuilder;
+use Network\Core\Factions\DerpTactics;
+use Network\Core\Factions\DerpService;
+
+// DerpRules: geometry is relative to the warzone floor G (spec Y=63-81
+// assumes vanilla ground; campaign floor is runtime-derived, ~28-35).
+check(DerpRules::SHELL_SIZE === 11 && DerpRules::SHAFT_SIZE === 5 && DerpRules::TOWER_HEIGHT === 18 && DerpRules::SHAFT_DEPTH === 68, "derp geometry is 11x11 shell, 5x5 shaft, 18 high, 68 deep");
+check(DerpRules::roofY(30) === 48 && DerpRules::waterY(30) === -20 && DerpRules::signY(30) === -21, "derp roof/water/sign Y are relative to the floor (G=30 -> roof 48, water -20, signs -21)");
+check(DerpRules::tripwireY(30) === -12 && DerpRules::fenceY(30) === -8, "derp tripwire is 8 above the water and fence gates 12 above it");
+check(DerpRules::derpCentre(140, 0, -1, 0) === [114, 0] && DerpRules::derpCentre(0, 140, 0, -1) === [0, 114], "derp centre is base centre + facing x 26 toward the Warzone");
+$derp = ["cx" => 114, "cz" => 0, "fx" => -1, "fz" => 0, "ground_y" => 30];
+check(DerpRules::shaftBounds(114, 0, 30) === [112, 116, -20, 48, -2, 2], "derp shaft bounds are 5x5 from the water to the roof");
+check(DerpRules::isInShaft(114, 0, 0, $derp) && DerpRules::isInShaft(114, 48, 0, $derp) && !DerpRules::isInShaft(114, 49, 0, $derp) && !DerpRules::isInShaft(120, 0, 0, $derp), "shaft membership is the 5x5 column from water to roof");
+check(DerpRules::isInChamber(114, -20, 0, $derp) && DerpRules::isInChamber(114, -12, 0, $derp) && !DerpRules::isInChamber(114, -11, 0, $derp) && !DerpRules::isInChamber(114, 40, 0, $derp), "kill chamber is the shaft at or below tripwire level");
+check(DerpRules::isInSafeRoom(122, -19, 0, $derp) && !DerpRules::isInSafeRoom(122, -17, 0, $derp) && !DerpRules::isInSafeRoom(114, -19, 0, $derp), "defender safe-room is 5x3x3 on the base side at water level");
+check(count(DerpRules::slitCells(114, 0, -1, 0, 30)) === 12, "slit is 12 cells (1 high x 3 wide x 4 deep)");
+$slit = DerpRules::slitCells(114, 0, -1, 0, 30);
+$slitOk = true;
+foreach($slit as [$sx, $sy, $sz]){ if($sy !== -20 || $sx < 117 || $sx > 120 || $sz < -1 || $sz > 1){ $slitOk = false; } }
+check($slitOk, "slit cells sit at water level through the shared wall (x 117-120, z -1..1)");
+check(DerpRules::structureBounds(114, 0, -1, 0, 30) === [109, 123, -21, 48, -5, 5], "structure bounds cover tower shell + safe-room + sign level");
+check(DerpRules::isInDerp(114, 0, 0, $derp) && DerpRules::isInDerp(122, -19, 0, $derp) && DerpRules::isInDerp(114, -21, 0, $derp) && !DerpRules::isInDerp(130, 0, 0, $derp) && !DerpRules::isInDerp(114, -22, 0, $derp), "derp membership covers tower, room and sign level but nothing outside");
+check(DerpRules::pearlBlocked([114, -19, 0], [130, 0, 0], $derp) && DerpRules::pearlBlocked([130, 0, 0], [114, -19, 0], $derp), "pearls cannot cross the shaft boundary in either direction");
+check(!DerpRules::pearlBlocked([130, 0, 0], [140, 0, 0], $derp) && !DerpRules::pearlBlocked([114, -19, 0], [114, 40, 0], $derp), "pearls inside the shaft or entirely outside it are unaffected");
+check(DerpRules::visibilityMode(20.0) === "normal" && DerpRules::visibilityMode(18.0) === "normal" && DerpRules::visibilityMode(17.9) === "degraded" && DerpRules::visibilityMode(15.0) === "degraded" && DerpRules::visibilityMode(14.9) === "critical", "TPS guard modes switch at 18 (degraded) and 15 (critical)");
+check(DerpRules::visibleDefenderCap("normal") === 24 && DerpRules::visibleDefenderCap("degraded") === 12 && DerpRules::visibleDefenderCap("critical") === 0, "visible derp entity caps are 24 normal / 12 degraded / 0 critical");
+
+// DerpBuilder: the WorldEdit reference translated into a pure plan.
+$plan = DerpBuilder::plan(114, 0, -1, 0, 30, 2);
+check(DerpBuilder::countBlocks($plan, "water") === 25 && DerpBuilder::blockAt($plan, 114, -20, 0) === "water", "builder lays a 5x5 water layer at the bottom of the shaft");
+check(DerpBuilder::countBlocks($plan, "sign") === 25 && DerpBuilder::blockAt($plan, 114, -21, 0) === "sign", "builder lays 25 signs directly under the water");
+check(DerpBuilder::countBlocks($plan, "tripwire") === 25 && DerpBuilder::blockAt($plan, 114, -12, 0) === "tripwire", "builder lays a full tripwire layer 8 above the water");
+check(DerpBuilder::countBlocks($plan, "fence_gate_open") === 25 && DerpBuilder::blockAt($plan, 114, -8, 0) === "fence_gate_open", "builder lays open fence gates 12 above the water");
+check(DerpBuilder::countBlocks($plan, "cobweb") === 16 && DerpBuilder::blockAt($plan, 112, 47, 0) === "cobweb" && DerpBuilder::blockAt($plan, 114, 47, 0) === "air", "builder lays cobwebs only in the lip outer ring, centre 3x3 stays open");
+$shaftClear = true;
+for($y = -19; $y <= 48; ++$y){
+    if($y === -12 || $y === -8 || $y === 47){ continue; }
+    if(DerpBuilder::blockAt($plan, 114, $y, 0) !== "air"){ $shaftClear = false; }
+}
+check($shaftClear, "shaft is clear air from the water to the roof except the obstacle layers");
+check(DerpBuilder::blockAt($plan, 109, 30, 0) === "obsidian" && DerpBuilder::blockAt($plan, 119, 30, 0) === "obsidian" && DerpBuilder::blockAt($plan, 114, 48, -5) === "obsidian" && DerpBuilder::blockAt($plan, 114, 48, 0) === "air", "shell is obsidian with an open 5x5 roof funnel");
+check(DerpBuilder::blockAt($plan, 122, -19, 0) === "air" && DerpBuilder::blockAt($plan, 122, -19, 3) === "obsidian", "safe-room interior is hollow with obsidian walls");
+check(DerpBuilder::blockAt($plan, 118, -20, 0) === "air" && DerpBuilder::blockAt($plan, 118, -19, 0) === "obsidian", "slit is open at foot level and walled above it");
+check(DerpBuilder::countBlocks($plan, "glass:2") === 4 && DerpBuilder::blockAt($plan, 109, 49, -5) === "glass:2", "derp carries its faction's coloured glass caps on the four roof corners");
+check(DerpBuilder::countBlocks($plan, "wool:2") === 3 && DerpBuilder::blockAt($plan, 108, 31, 0) === "wool:2", "derp carries its faction's wool doormat on the Warzone side");
+$planOther = DerpBuilder::plan(114, 0, -1, 0, 30, 5);
+check(DerpBuilder::countBlocks($planOther, "glass:5") === 4 && DerpBuilder::countBlocks($planOther, "glass:2") === 0, "different factions get different derp dressing colours");
+
+// DerpService: exactly 9 derp factions (every aggressive + every raider).
+$rosterNames = ["VoidLegion","SolarOrder","NebulaKings","Eclipse","Starfall","IronComets","NightRaid","AstralWolves","NovaGuard","DarkMatter","SkyReapers","Obsidian","RiftWalkers","CosmicForge","Frostborn","CrimsonOrbit","PhantomCore","Celestial","RogueGalaxy","TitanForge"];
+$roster = [];
+foreach($rosterNames as $name){ $roster[] = ["id" => strtolower($name), "name" => $name]; }
+$derpIds = DerpService::derpFactionIds($roster);
+sort($derpIds);
+check($derpIds === ["crimsonorbit","darkmatter","frostborn","nebulakings","novaguard","obsidian","phantomcore","riftwalkers","solarorder"], "exactly 9 factions own derps: the 5 aggressive + 4 raider factions");
+$allAggressiveOrRaider = true;
+foreach($derpIds as $id){ $a = AiFactionPersonality::archetype($id); if($a !== "aggressive" && $a !== "raider"){ $allAggressiveOrRaider = false; } }
+check($allAggressiveOrRaider, "every derp-owning faction is aggressive or raider by its deterministic archetype");
+check(!in_array("voidlegion", $derpIds, true) && !in_array("eclipse", $derpIds, true) && !in_array("starfall", $derpIds, true), "trader, opportunistic and defensive factions get no derp");
+check(count($roster) === 20, "all 20 factions are kept — the derp count never reduces the roster");
+
+// DerpTactics: human-like decisions, real state, no bare random rolls.
+check(DerpTactics::baitPosition($derp, [100, 0]) === [109.0, 0.0], "owner baiting position is on the derp edge between the enemy and the centre");
+check(DerpTactics::lipRallyPoint($derp) === [114.5, 0.5], "retreat rally point is the roof centre");
+check(DerpTactics::shouldRetreatToLip(0.10, 1, 1, "aggressive", 10.0) === true, "owner retreats to the lip when hurt below its aggressive retreat line (0.15)");
+check(DerpTactics::shouldRetreatToLip(0.50, 1, 3, "aggressive", 10.0) === true, "owner retreats to the lip when outnumbered 1v3 even at half health");
+check(DerpTactics::shouldRetreatToLip(0.90, 1, 1, "aggressive", 10.0) === false, "healthy owner in an even fight does not retreat");
+check(DerpTactics::shouldRetreatToLip(0.10, 1, 1, "aggressive", 30.0) === false, "owner does not retreat to a derp more than 24 blocks away");
+check(DerpTactics::shouldChaseIntoDerp(0.8, 0.5, 1, 1, true, false, true) === false, "enemy AI refuses to chase onto a manned derp lip after a healthy baiting target");
+check(DerpTactics::shouldChaseIntoDerp(0.8, 0.1, 2, 1, true, false, true) === true, "enemy AI chases in when the target is nearly dead, the room is manned but we outnumber them");
+check(DerpTactics::shouldChaseIntoDerp(0.8, 0.5, 1, 1, false, true, true) === false, "enemy AI that died in this derp before refuses to chase a healthy target onto the lip");
+check(DerpTactics::shouldChaseIntoDerp(0.8, 0.5, 1, 1, false, false, false) === true, "enemy AI chases freely when the target is not on the lip at all");
+check(DerpTactics::shouldAmbush(1, 1) && !DerpTactics::shouldAmbush(0, 1) && !DerpTactics::shouldAmbush(1, 0), "defenders ambush only when someone is trapped and defenders are ready");
+check(DerpTactics::slitTarget(["a" => ["health_ratio" => 0.8, "distance" => 2.0], "b" => ["health_ratio" => 0.2, "distance" => 5.0]]) === "b", "slit focus is the trapped player with the lowest health");
+check(DerpTactics::slitTarget([]) === null, "no trapped players means no slit target");
+check(DerpTactics::derpFightWorthIt(0.9, 100, 10) && !DerpTactics::derpFightWorthIt(0.1, 10, 100), "derp fight expected value follows the same win-chance/loot/risk rule as other AI decisions");
 
 echo "ALL PRACTICE, BOT AND ENCHANTMENT DOMAIN TESTS PASSED" . PHP_EOL;

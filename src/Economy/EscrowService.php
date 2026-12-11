@@ -49,6 +49,30 @@ final class EscrowService{
 
     public const MAX_MONEY_PER_SIDE = 100000000; // EconomyService wallet cap
 
+    /**
+     * Pure reputation rule (scamming audit, 2026-12-11): opening a dispute
+     * marks ONLY the other party — never the disputer, never an empty uuid
+     * (a public listing with no counterparty yet has nobody to mark).
+     * @return array<int, string> uuids to mark "disputed" (0 or 1 entries).
+     */
+    public static function disputedPartyUuids(string $creatorUuid, string $counterpartyUuid, string $disputerUuid) : array{
+        $other = $disputerUuid === $creatorUuid ? $counterpartyUuid : $creatorUuid;
+        return $other === "" ? [] : [$other];
+    }
+
+    /**
+     * Pure reputation rule (scamming audit, 2026-12-11): a cancellation marks
+     * only real parties — the empty counterparty of an unaccepted public
+     * listing is never recorded.
+     * @return array<int, string> uuids to mark "cancelled".
+     */
+    public static function cancelledPartyUuids(string $creatorUuid, string $counterpartyUuid) : array{
+        $uuids = [];
+        if($creatorUuid !== ""){ $uuids[] = $creatorUuid; }
+        if($counterpartyUuid !== "" && $counterpartyUuid !== $creatorUuid){ $uuids[] = $counterpartyUuid; }
+        return $uuids;
+    }
+
     public function __construct(
         private Main $plugin,
         private EscrowStore $store,
@@ -494,8 +518,12 @@ final class EscrowService{
         $raw["status"] = EscrowDeal::STATUS_CANCELLED;
         $this->store->putDeal($raw);
         $this->store->journalAdd($player->getUniqueId()->toString(), $player->getName(), "cancel", $id, "Deal cancelled; deposits refunded.");
-        $this->store->recordReputation($deal->creatorUuid(), $deal->creatorName(), "cancelled");
-        $this->store->recordReputation($deal->counterpartyUuid(), $deal->counterpartyName(), "cancelled");
+        // Scamming-audit fix (2026-12-11): never record reputation for an
+        // empty uuid (unaccepted public listing has no counterparty).
+        foreach(self::cancelledPartyUuids($deal->creatorUuid(), $deal->counterpartyUuid()) as $partyUuid){
+            $partyName = $partyUuid === $deal->creatorUuid() ? $deal->creatorName() : $deal->counterpartyName();
+            $this->store->recordReputation($partyUuid, $partyName, "cancelled");
+        }
         $player->sendMessage("§eEscrow #" . $id . " cancelled. Deposits were refunded.");
         $other = $player->getUniqueId()->toString() === $deal->creatorUuid() ? $deal->counterpartyUuid() : $deal->creatorUuid();
         $this->notify($other, "§6§lESCROW §r§eDeal #" . $id . " was cancelled by " . $player->getName() . ". Your deposit was refunded.");
@@ -516,8 +544,13 @@ final class EscrowService{
         $raw["disputed_by"] = $player->getName();
         $this->store->putDeal($raw);
         $this->store->journalAdd($player->getUniqueId()->toString(), $player->getName(), "dispute", $id, (string)$raw["dispute_reason"]);
-        $this->store->recordReputation($deal->creatorUuid(), $deal->creatorName(), "disputed");
-        $this->store->recordReputation($deal->counterpartyUuid(), $deal->counterpartyName(), "disputed");
+        // Scamming-audit fix (2026-12-11): a dispute marks the OTHER party —
+        // the one being disputed against — never the player who opened it.
+        // Penalising the victim for reporting would punish honest players.
+        foreach(self::disputedPartyUuids($deal->creatorUuid(), $deal->counterpartyUuid(), $player->getUniqueId()->toString()) as $otherUuid){
+            $otherName = $otherUuid === $deal->creatorUuid() ? $deal->creatorName() : $deal->counterpartyName();
+            $this->store->recordReputation($otherUuid, $otherName, "disputed");
+        }
         $player->sendMessage("§cEscrow #" . $id . " is now frozen as a dispute. Staff will review it — deposits stay locked until then.");
         $other = $player->getUniqueId()->toString() === $deal->creatorUuid() ? $deal->counterpartyUuid() : $deal->creatorUuid();
         $this->notify($other, "§6§lESCROW §r§cDeal #" . $id . " was disputed by " . $player->getName() . ". It is frozen until staff resolve it.");

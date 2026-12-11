@@ -38,6 +38,9 @@ use Network\Core\Commands\BlackMarketCommand;
 use Network\Core\Commands\EndCommand;
 use Network\Core\Commands\FilterCommand;
 use Network\Core\Commands\FixCommand;
+use Network\Core\Commands\PetCommand;
+use Network\Core\Commands\NearCommand;
+use Network\Core\Commands\DerpCommand;
 use Network\Core\Commands\SmiteCommand;
 use Network\Core\Commands\HomeCommand;
 use Network\Core\Commands\ItemModCommand;
@@ -80,6 +83,7 @@ use Network\Core\Enchantments\CringeBowListener;
 use Network\Core\Enchantments\HolyWhiteScrollListener;
 use Network\Core\Enchantments\RescueUtilityListener;
 use Network\Core\Enchantments\CosmicGearCombatListener;
+use Network\Core\Enchantments\CosmicDragApplyListener;
 use Network\Core\Enchantments\CosmicTrinketListener;
 use Network\Core\Factions\FactionService;
 use Network\Core\Factions\FactionRecruitmentService;
@@ -106,6 +110,15 @@ use Network\Core\Factions\AdminControlService;
 use Network\Core\Factions\RivalLadderService;
 use Network\Core\Factions\SocialSimulationService;
 use Network\Core\Factions\SocialSimulationListener;
+use Network\Core\Factions\FactionShieldService;
+use Network\Core\Factions\GenBucketRules;
+use Network\Core\Factions\GenBucketService;
+use Network\Core\Factions\GenBucketListener;
+use Network\Core\Factions\ChunkBusterService;
+use Network\Core\Factions\ChunkBusterListener;
+use Network\Core\Factions\CobbleGenListener;
+use Network\Core\Factions\DerpService;
+use Network\Core\Factions\DerpListener;
 use Network\Core\Gear\CosmicLeatherSetTask;
 use Network\Core\Player\FilterService;
 use Network\Core\Player\FixService;
@@ -127,6 +140,8 @@ use Network\Core\Player\SoloDungeonService;
 use Network\Core\Player\SoloJourneyService;
 use Network\Core\Player\FallenHeroService;
 use Network\Core\Player\CoinFlipService;
+use Network\Core\Player\InventoryPetListener;
+use Network\Core\Player\InventoryPetService;
 use Network\Core\Player\BoosterService;
 use Network\Core\Player\KitService;
 use Network\Core\Player\RankService;
@@ -180,6 +195,10 @@ final class Main extends PluginBase{
     private FactionCampaignService $factionCampaign;
     private AiFactionDirector $aiFactionDirector;
     private FactionTerritoryService $factionTerritory;
+    private FactionShieldService $factionShield;
+    private GenBucketService $genBuckets;
+    private ChunkBusterService $chunkBusters;
+    private DerpService $derps;
     private ServerHistoryService $history;
     private AdminControlService $adminControls;
     private SocialSimulationService $socialSimulation;
@@ -208,6 +227,7 @@ final class Main extends PluginBase{
     private SoloDungeonService $soloDungeon;
     private FallenHeroService $fallenHeroes;
     private CoinFlipService $coinFlips;
+    private InventoryPetService $pets;
     private BoosterService $boosters;
     private KitService $kits;
     private CrateService $crates;
@@ -317,6 +337,7 @@ final class Main extends PluginBase{
             $this->soloDungeon = new SoloDungeonService($this->getDataFolder() . "solo-dungeon.json");
             $this->fallenHeroes = new FallenHeroService($this);
             $this->coinFlips = new CoinFlipService($this);
+            $this->pets = new InventoryPetService($this->getDataFolder() . "inventory_pets.json");
             $this->boosters = new BoosterService($this);
             $this->getScheduler()->scheduleRepeatingTask($this->dailyChallenges, 20);
             $this->getScheduler()->scheduleRepeatingTask($this->fallenHeroes, 5);
@@ -332,6 +353,18 @@ final class Main extends PluginBase{
             $this->factionProgression = new FactionProgressionService($this);
             $this->factionWars = new FactionWarService($this);
             $this->factionTerritory = new FactionTerritoryService($this);
+            // Base Building Guide (wiki): Faction Shield, Gen Buckets,
+            // Chunk Busters. The shield must exist before any claim
+            // mutation can consult it (territory/cannoning call getShield()
+            // at runtime, so construction order is not load-bearing, but
+            // it is created here next to the territory service it guards).
+            $this->factionShield = new FactionShieldService($this->getDataFolder() . "faction_shields.json");
+            $this->genBuckets = new GenBucketService($this);
+            $this->chunkBusters = new ChunkBusterService($this);
+            // Warzone-Edge derps (Shaakir 2026-12-11): 9 aggressive/raider
+            // factions, built once the campaign map is ready (lazy in
+            // DerpService::ensureDerps, called from its tick).
+            $this->derps = new DerpService($this);
             $this->playerPower = new PlayerPowerService($this);
             $this->history = new ServerHistoryService($this);
             $this->adminControls = new AdminControlService($this);
@@ -416,6 +449,15 @@ final class Main extends PluginBase{
                 if($this->factionCampaign->isReady()){ $this->lmsService->ensureArena(); }
             }), 1200);
             $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{ $this->aiFactionDirector->tick(); }), 1200);
+            // Base Building Guide (wiki): Gen Buckets generate 8 blocks/s,
+            // so they tick every 5 ticks (2 blocks); chunk busters clear
+            // 2048 blocks per tick, so they tick every tick.
+            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{ $this->genBuckets->tick(); }), GenBucketRules::TICK_PERIOD);
+            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{ $this->chunkBusters->tick(); }), 1);
+            // Warzone derps tick every 5 ticks (same cadence as the campaign
+            // agent update); thinking is staggered inside DerpService so all
+            // 9 derps never think on the same tick.
+            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(function() : void{ $this->derps->tick(); }), 5);
             $this->getScheduler()->scheduleRepeatingTask(new CosmicLeatherSetTask($this), 20);
             $this->getScheduler()->scheduleRepeatingTask(new CosmicEnchantmentPassiveTask($this), 20);
 
@@ -434,8 +476,10 @@ final class Main extends PluginBase{
             $this->gsetProcListener = new CosmicGSetProcListener($this);
             $manager->registerEvents($this->gsetProcListener, $this);
             $manager->registerEvents(new CringeBowListener(), $this);
-            $manager->registerEvents(new HolyWhiteScrollListener(), $this);
+            $manager->registerEvents(new HolyWhiteScrollListener($this), $this);
             $manager->registerEvents(new RescueUtilityListener($this), $this);
+            $manager->registerEvents(new CosmicDragApplyListener($this), $this);
+            $manager->registerEvents(new InventoryPetListener($this), $this);
             $manager->registerEvents(new QuestListener($this), $this);
             $manager->registerEvents(new EscrowListener($this), $this);
             $manager->registerEvents(new ChallengeListener($this), $this);
@@ -443,6 +487,10 @@ final class Main extends PluginBase{
             $manager->registerEvents($this->filterService, $this);
             $manager->registerEvents(new EndPortalListener($this), $this);
             $manager->registerEvents($this->cannoning, $this);
+            $manager->registerEvents(new GenBucketListener($this), $this);
+            $manager->registerEvents(new ChunkBusterListener($this), $this);
+            $manager->registerEvents(new CobbleGenListener(), $this);
+            $manager->registerEvents(new DerpListener($this), $this);
             $manager->registerEvents($this->factionStrongholds, $this);
             $manager->registerEvents(new CosmicGearCombatListener($this), $this);
             $manager->registerEvents(new CosmicTrinketListener($this), $this);
@@ -493,6 +541,9 @@ final class Main extends PluginBase{
             $commandMap->register("originalnetwork", new SoloCommand($this));
             $commandMap->register("originalnetwork", new FallenHeroCommand($this));
             $commandMap->register("originalnetwork", new CoinFlipCommand($this));
+            $commandMap->register("originalnetwork", new PetCommand($this));
+            $commandMap->register("originalnetwork", new NearCommand($this));
+            $commandMap->register("originalnetwork", new DerpCommand($this));
             $commandMap->register("originalnetwork", new BoosterCommand($this));
             $commandMap->register("originalnetwork", new FilterCommand($this));
             $commandMap->register("originalnetwork", new SmiteCommand($this));
@@ -626,6 +677,10 @@ final class Main extends PluginBase{
     public function getFactionCampaign() : FactionCampaignService{ return $this->factionCampaign; }
     public function getAiFactionDirector() : AiFactionDirector{ return $this->aiFactionDirector; }
     public function getFactionTerritory() : FactionTerritoryService{ return $this->factionTerritory; }
+    public function getShield() : FactionShieldService{ return $this->factionShield; }
+    public function getGenBuckets() : GenBucketService{ return $this->genBuckets; }
+    public function getChunkBusters() : ChunkBusterService{ return $this->chunkBusters; }
+    public function getDerps() : DerpService{ return $this->derps; }
     public function getHistory() : ServerHistoryService{ return $this->history; }
     public function getAdminControls() : AdminControlService{ return $this->adminControls; }
     public function getSocialSimulation() : SocialSimulationService{ return $this->socialSimulation; }
@@ -653,6 +708,7 @@ final class Main extends PluginBase{
     public function getSoloDungeon() : SoloDungeonService{ return $this->soloDungeon; }
     public function getFallenHeroes() : FallenHeroService{ return $this->fallenHeroes; }
     public function getCoinFlips() : CoinFlipService{ return $this->coinFlips; }
+    public function getPets() : InventoryPetService{ return $this->pets; }
     public function getBoosters() : BoosterService{ return $this->boosters; }
     public function getKits() : KitService{ return $this->kits; }
     public function getPlayerSettings() : PlayerSettingsService{ return $this->playerSettings; }

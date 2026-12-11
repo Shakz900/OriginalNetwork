@@ -278,4 +278,22 @@ final class FactionSpawnerService extends Task{
         }
         $this->save();
     }
+
+    /**
+     * Forget the registered spawner at the given block coords (used by
+     * the Chunk Buster, which clears spawner blocks without a
+     * BlockBreakEvent). True when an entry was removed.
+     */
+    public function unregisterAt(int $x, int $y, int $z) : bool{
+        $removed = false;
+        foreach($this->state["spawners"] as $key => $entry){
+            $parts = explode(":", (string)$key);
+            if(count($parts) === 4 && (int)$parts[1] === $x && (int)$parts[2] === $y && (int)$parts[3] === $z){
+                unset($this->state["spawners"][$key]);
+                $removed = true;
+            }
+        }
+        if($removed){ $this->save(); }
+        return $removed;
+    }
 }

@@ -59,23 +59,7 @@ final class TitanCommand extends Command{
         }
         if(!$sender instanceof Player){ $sender->sendMessage("Run this command in-game."); return true; }
         if($sub === "apply"){
-            // Wiki (Milestones): Titan Attributes unlock on day 7.
-            if(!$this->plugin->getMilestones()->isUnlocked("titan_attributes")){
-                $sender->sendMessage("§cTitan Attributes are not unlocked yet. " . $this->plugin->getMilestones()->unlockMessage("titan_attributes"));
-                return true;
-            }
-            $held = $sender->getInventory()->getItemInHand();
-            $orbId = CosmicEnchantItemCodec::readTitanOrb($held);
-            if($orbId === null){ $sender->sendMessage("§cHold a Titan Attribute orb in your hand first."); return true; }
-            $slot = $args[1] ?? "";
-            $sword = $slot === "" ? null : GearTargetResolver::resolve($sender, $slot);
-            if($sword === null){ $sender->sendMessage("§cUsage: /titan apply <inventory slot 0-35 of your Heroic Sword>."); return true; }
-            if(!CosmicEnchantItemCodec::isHeroicSword($sword)){ $sender->sendMessage("§cTitan Attributes can only be applied to Heroic Swords (golden swords)."); return true; }
-            if(CosmicEnchantItemCodec::readTitan($sword) !== null){ $sender->sendMessage("§cThat sword already has a Titan Attribute. Extract it first with a Titan Attribute Extractor."); return true; }
-            $sword = CosmicEnchantItemCodec::writeTitan($sword, ["id" => $orbId, "level" => 1, "xp" => 0]);
-            GearTargetResolver::store($sender, $slot, $sword);
-            $this->consumeHeld($sender);
-            $sender->sendMessage("§5Applied Titan Attribute: " . CosmicTitanAttributeCatalog::get($orbId)["name"] . " §7[Lv 1].");
+            (new \Network\Core\Gear\TitanAttributeApplication($this->plugin))->applyOrb($sender, (string)($args[1] ?? ""));
             return true;
         }
         if($sub === "xp"){
@@ -95,55 +79,15 @@ final class TitanCommand extends Command{
             return true;
         }
         if($sub === "booster"){
-            $held = $sender->getInventory()->getItemInHand();
-            if(!CosmicEnchantItemCodec::isTitanBooster($held)){ $sender->sendMessage("§cHold a Titan Attribute Booster in your hand first."); return true; }
-            $slot = $args[1] ?? "";
-            $sword = $slot === "" ? null : GearTargetResolver::resolve($sender, $slot);
-            if($sword === null){ $sender->sendMessage("§cUsage: /titan booster <inventory slot 0-35 of your Heroic Sword>."); return true; }
-            $titan = CosmicEnchantItemCodec::readTitan($sword);
-            if($titan === null){ $sender->sendMessage("§cThat sword has no Titan Attribute."); return true; }
-            if((int)$titan["level"] >= CosmicTitanAttributeCatalog::MAX_LEVEL){ $sender->sendMessage("§cThat Titan Attribute is already at max level 10."); return true; }
-            $lastUsed = CosmicEnchantItemCodec::readTitanBoosterAt($sword);
-            if(time() - $lastUsed < CosmicTitanAttributeCatalog::BOOSTER_COOLDOWN_SECONDS){
-                $sender->sendMessage("§cOnly 1 booster is applicable per 24 hours. Wait " . ceil((CosmicTitanAttributeCatalog::BOOSTER_COOLDOWN_SECONDS - (time() - $lastUsed)) / 3600) . "h.");
-                return true;
-            }
-            $sword = CosmicEnchantItemCodec::writeTitan($sword, ["id" => $titan["id"], "level" => (int)$titan["level"] + 1, "xp" => 0]);
-            $sword = CosmicEnchantItemCodec::writeTitanBoosterAt($sword, time());
-            GearTargetResolver::store($sender, $slot, $sword);
-            $this->consumeHeld($sender);
-            // Daily Challenge: Most Titan Attributes Levelled.
-            $this->plugin->getDailyChallenges()->record($sender->getUniqueId()->toString(), $sender->getName(), \Network\Core\Player\DailyChallengeRules::TITAN_ATTRIBUTES_LEVELLED, 1);
-            $sender->sendMessage("§5Titan Attribute Booster: " . CosmicTitanAttributeCatalog::get($titan["id"])["name"] . " §7is now Lv " . ((int)$titan["level"] + 1) . ".");
+            (new \Network\Core\Gear\TitanAttributeApplication($this->plugin))->applyBooster($sender, (string)($args[1] ?? ""));
             return true;
         }
         if($sub === "extract"){
-            $held = $sender->getInventory()->getItemInHand();
-            if(!CosmicEnchantItemCodec::isTitanExtractor($held)){ $sender->sendMessage("§cHold a Titan Attribute Extractor in your hand first."); return true; }
-            $slot = $args[1] ?? "";
-            $sword = $slot === "" ? null : GearTargetResolver::resolve($sender, $slot);
-            if($sword === null){ $sender->sendMessage("§cUsage: /titan extract <inventory slot 0-35 of your Heroic Sword>."); return true; }
-            $titan = CosmicEnchantItemCodec::readTitan($sword);
-            if($titan === null){ $sender->sendMessage("§cThat sword has no Titan Attribute to extract."); return true; }
-            $orb = CosmicEnchantItemCodec::makeTitanOrb($titan["id"]);
-            $sword = CosmicEnchantItemCodec::removeTitan($sword);
-            GearTargetResolver::store($sender, $slot, $sword);
-            $this->consumeHeld($sender);
-            foreach($sender->getInventory()->addItem($orb) as $leftover){ $sender->getWorld()->dropItem($sender->getPosition(), $leftover); }
-            $sender->sendMessage("§5Extracted Titan Attribute: " . CosmicTitanAttributeCatalog::get($titan["id"])["name"] . " §7orb (level reset to 1, 100% success).");
+            (new \Network\Core\Gear\TitanAttributeApplication($this->plugin))->extract($sender, (string)($args[1] ?? ""));
             return true;
         }
         $sender->sendMessage("§7Usage: /titan <list|give <attr|booster|extractor>|apply <slot>|xp <amount>|booster <slot>|extract <slot>>");
         return true;
     }
 
-    private function consumeHeld(Player $player): void{
-        $held = $player->getInventory()->getItemInHand();
-        if($held->getCount() <= 1){
-            $player->getInventory()->setItemInHand(\pocketmine\item\VanillaItems::AIR());
-        }else{
-            $held->setCount($held->getCount() - 1);
-            $player->getInventory()->setItemInHand($held);
-        }
-    }
 }

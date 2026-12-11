@@ -219,24 +219,123 @@ final class CosmicEnchantItemCodec{
     }
 
     /**
+     * Pure lore composition for enchanted gear (no Item needed — tested in
+     * tests/run.php via CosmicEnchantItemCodec::buildGearLore).
+     *
+     * CosmicPE layout (wiki Enchanting screenshots, docs/wiki/01 §1.6):
+     * "Equipment" (blue), vanilla enchants (white, Roman numerals), custom
+     * enchants (rarity colour, Roman numerals, highest rarity first),
+     * flavour line (italic gold) — then everything else the item already
+     * carried (set info, PROTECTED, item mods, sockets, crystal lines,
+     * kill tracker) in its original order, appended after the block.
+     * Lines this method owns (and therefore strips before rebuilding):
+     * the old "§8Cosmic Enchantments" header, "§8[C] " lines, legacy
+     * §0[ON... markers, the Equipment line, vanilla-enchant lines and
+     * custom-enchant lines in either the old Arabic or the new Roman
+     * format, and italic-gold flavour lines.
+     *
+     * @param string[] $lore existing lore lines
+     * @param array<string, int> $vanilla id => level (PocketMine vanilla enchantments)
+     * @param array<string, int> $customs id => level
+     * @param array<string, string> $tiers id => tier
+     * @return string[]
+     */
+    public static function buildGearLore(array $lore, array $vanilla, array $customs, array $tiers, ?string $flavour): array{
+        $vanillaNames = array_values(CosmicLoreRules::VANILLA_NAMES);
+        $kept = [];
+        foreach($lore as $line){
+            if($line === "§8Cosmic Enchantments" || $line === CosmicLoreRules::EQUIPMENT_LINE){ continue; }
+            if(str_starts_with($line, self::ITEM_PREFIX) || str_starts_with($line, "§8[C] ") || str_starts_with($line, "§0[ON")){ continue; }
+            if(str_starts_with($line, CosmicLoreRules::FLAVOUR_COLOR)){ continue; }
+            // Vanilla line: "§fProtection IV" (white + known name + Roman).
+            if(preg_match('/^§f([A-Za-z ]+) ([IVX]+)$/', $line, $m) === 1 && in_array($m[1], $vanillaNames, true)){ continue; }
+            // Custom line, old Arabic ("§6Clarity §f2") or new Roman ("§6Clarity II").
+            if(preg_match('/^§[0-9a-f][A-Z][A-Za-z ]+ (?:§f[0-9]+|[IVX]+)$/', $line) === 1){ continue; }
+            $kept[] = $line;
+        }
+        $block = [];
+        if($customs !== [] || $vanilla !== []){
+            $block[] = CosmicLoreRules::EQUIPMENT_LINE;
+            ksort($vanilla);
+            foreach($vanilla as $id => $level){
+                $block[] = CosmicLoreRules::vanillaLoreLine((string)$id, (int)$level);
+            }
+            foreach(CosmicLoreRules::sortByRarity($customs, $tiers) as $id => $level){
+                $block[] = CosmicLoreRules::customLoreLine((string)$id, (int)$level, $tiers[$id] ?? "");
+            }
+        }
+        if($flavour !== null && $flavour !== ""){
+            $block[] = CosmicLoreRules::flavourLine($flavour);
+        }
+        return array_merge($kept, $block);
+    }
+
+    /** CosmicPE display name stored on this item (NBT "cosmic_name"), or null. */
+    public static function readCosmicName(Item $item): ?string{
+        return self::getOnString($item, "cosmic_name");
+    }
+
+    /** Flavour text stored on this item (NBT "cosmic_flavour"), or null. */
+    public static function readCosmicFlavour(Item $item): ?string{
+        return self::getOnString($item, "cosmic_flavour");
+    }
+
+    /**
+     * Write custom enchants onto gear, CosmicPE display (wiki Enchanting
+     * screenshots).
+     *
+     * - Lore: "Equipment", vanilla enchants (Roman numerals), custom
+     *   enchants sorted by rarity (Roman numerals), flavour line.
+     * - Name: only CosmicPE gear gets the gold name + aqua [count].
+     *   Pass $cosmicName (the plain base name, e.g. "G-Set Helmet") for
+     *   gear our code creates (kits, G-Sets, loot); a plain vanilla item
+     *   the player brings in keeps its own name — only the lore changes.
+     *   Once a cosmic name is stored (NBT), later writeItem calls keep
+     *   it and update the [count] as enchants change; at 0 enchants the
+     *   plain base name is restored.
+     * - Flavour: $flavour wins; otherwise the wiki-known flavour for the
+     *   item's plain name (CosmicLoreRules::KNOWN_FLAVOURS); otherwise
+     *   none — flavour text is never invented.
+     * - NBT enchant data is untouched by the display change; readItem()
+     *   still parses the item, and legacy §0[ON... lore markers still
+     *   migrate (migrateLegacyMarkers).
+     *
+     * Live Bedrock caveat: vanilla enchantments are written into the lore
+     * AND still live in the item's standard NBT enchantments, so the
+     * Bedrock client may also render them below the lore (a duplicate).
+     * If Shaakir reports duplicates on his client, move vanilla
+     * enchantments to lore-only display (mechanics preserved in our own
+     * damage code) — do not do that blind here.
+     *
      * @param array<string, int> $enchantments
      * @param array<string, string> $tiers optional id => tier name, used to
      *        colour each lore line by rarity like CosmicPE does.
      */
-    public static function writeItem(Item $item, array $enchantments, array $tiers = []): Item{
+    public static function writeItem(Item $item, array $enchantments, array $tiers = [], ?string $cosmicName = null, ?string $flavour = null): Item{
         self::migrateLegacyMarkers($item);
-        $lore = [];
-        foreach($item->getLore() as $line){
-            if(!str_starts_with($line, self::ITEM_PREFIX) && !str_starts_with($line, "§8[C] ") && $line !== "§8Cosmic Enchantments" && !str_starts_with($line, "§0[ON")){
-                $lore[] = $line;
-            }
+        $storedName = self::readCosmicName($item);
+        if($cosmicName !== null && $cosmicName !== ""){
+            $item = self::setOnString($item, "cosmic_name", $cosmicName);
+            $storedName = $cosmicName;
         }
-        $lore[] = "§8Cosmic Enchantments";
-        foreach($enchantments as $id => $level){
-            $color = EnchantmentCatalog::tierColor($tiers[$id] ?? "");
-            $lore[] = $color . ucwords(str_replace("_", " ", $id)) . " §f" . $level;
+        $storedFlavour = self::readCosmicFlavour($item);
+        if($flavour !== null && $flavour !== ""){
+            $item = self::setOnString($item, "cosmic_flavour", $flavour);
+            $storedFlavour = $flavour;
         }
-        $item->setLore($lore);
+        $plainName = $storedName !== null ? CosmicLoreRules::stripCodes($storedName) : null;
+        $effectiveFlavour = $storedFlavour ?? ($plainName !== null ? CosmicLoreRules::knownFlavour($plainName) : null);
+        $vanilla = [];
+        foreach($item->getEnchantments() as $instance){
+            $name = $instance->getType()->getName();
+            $key = strtolower(str_replace(" ", "_", $name));
+            $vanilla[$key] = max((int)($vanilla[$key] ?? 0), $instance->getLevel());
+        }
+        $item->setLore(self::buildGearLore($item->getLore(), $vanilla, $enchantments, $tiers, $effectiveFlavour));
+        if($storedName !== null){
+            $count = count($enchantments);
+            $item->setCustomName(CosmicLoreRules::NAME_COLOR . CosmicLoreRules::stripCodes($storedName) . ($count > 0 ? CosmicLoreRules::countSuffix($count) : ""));
+        }
         return self::writeEnchantsNbt($item, $enchantments);
     }
 
@@ -262,18 +361,32 @@ final class CosmicEnchantItemCodec{
 
     // --------------------------------------------------------------- books ---
 
-    public static function makeBook(string $id, int $level, int $success, int $destroy, string $name, string $tier, ?int $maxLevel = null): Item{
+    /**
+     * Enchanted book, CosmicPE tooltip (wiki EnchantedBookRarityColor.png):
+     * title "{tier colour}{Name} {Roman level}" (e.g. orange "Death God
+     * II"), lore "86% Success Rate" (green), "29% Destroy Rate" (red),
+     * the enchantment description (yellow), "{Slot} Enchantment, Max
+     * Level: {Roman}" (white), "Drag n' Drop onto item to enchant."
+     * (white). $slot / $description come from the catalogue definition
+     * (CosmicEnchantService passes them); when absent the lines that need
+     * them are omitted rather than invented.
+     */
+    public static function makeBook(string $id, int $level, int $success, int $destroy, string $name, string $tier, ?int $maxLevel = null, ?string $slot = null, ?string $description = null): Item{
         $color = EnchantmentCatalog::tierColor($tier);
-        $item = \pocketmine\item\VanillaItems::ENCHANTED_BOOK()->setCustomName($color . $name . " §7Enchanted Book");
-        $item->setLore([
-            "§7Rarity: " . $color . strtoupper($tier),
-            "§7Level: §f" . $level,
+        $item = \pocketmine\item\VanillaItems::ENCHANTED_BOOK()->setCustomName($color . $name . " " . CosmicLoreRules::roman($level));
+        $lore = [
+            "§a" . $success . "% Success Rate",
+            "§c" . $destroy . "% Destroy Rate",
+        ];
+        if($description !== null && $description !== ""){ $lore[] = "§e" . $description; }
+        if($slot !== null && $slot !== ""){
             // Wiki timeline 2024-11-07: "Enchanted Books now display their Max Level in lore".
-            "§7Max Level: §f" . ($maxLevel ?? $level),
-            "§aSuccess rate: §f" . $success . "%",
-            "§cDestroy rate: §f" . $destroy . "%",
-            "§8Use /ces apply <slot> while holding this book.",
-        ]);
+            $lore[] = "§f" . ucwords(str_replace("_", " ", $slot)) . " Enchantment, Max Level: " . CosmicLoreRules::roman($maxLevel ?? $level);
+        }else{
+            $lore[] = "§fMax Level: " . CosmicLoreRules::roman($maxLevel ?? $level);
+        }
+        $lore[] = "§fDrag n' Drop onto item to enchant.";
+        $item->setLore($lore);
         return self::setOnString($item, "book", $id . ":" . $level . ":" . $success . ":" . $destroy);
     }
 
@@ -431,8 +544,36 @@ final class CosmicEnchantItemCodec{
         return $default;
     }
 
+    /**
+     * "Rare special equipment" (wiki: G-Set Creation) — the gear that may
+     * hold up to 18 enchantments instead of 16. The wiki never defines
+     * "special", so the plugin interpretation is: a named Custom Armor
+     * Set piece (set marker in NBT) or a G-Set loadout piece (G-Set
+     * armour / God Weapon lore). Everything else caps at 16.
+     */
+    public static function isSpecialGear(Item $item): bool{
+        if(self::readSetId($item) !== null){ return true; }
+        return self::isSpecialGearLore($item->getLore());
+    }
+
+    /** Pure lore half of isSpecialGear: G-Set loadout pieces carry this lore line. */
+    public static function isSpecialGearLore(array $lore): bool{
+        foreach($lore as $line){
+            if($line === "§7Cosmic Custom G-Set" || $line === "§7Cosmic God Weapon"){ return true; }
+        }
+        return false;
+    }
+
+    /** Max custom enchantment slots: 16 normally, 18 on special gear (wiki: G-Set Creation). */
+    public static function maxEnchantCapacity(Item $item): int{
+        return self::isSpecialGear($item) ? 18 : 16;
+    }
+
     public static function applyCapacityOrb(Item $item, int $newCapacity): Item{
         self::migrateLegacyMarkers($item);
+        // Never let any path push a piece past its cap (16, or 18 on
+        // special gear) — a stored over-cap value is corrected here.
+        $newCapacity = max(0, min(self::maxEnchantCapacity($item), $newCapacity));
         $lore = [];
         foreach($item->getLore() as $line){
             if(!str_starts_with($line, "§0[ONCAP:") && !str_starts_with($line, "§7Enchant Slots:")){ $lore[] = $line; }
@@ -444,11 +585,40 @@ final class CosmicEnchantItemCodec{
 
     // --------------------------------------------------------- utility items ---
 
-    public static function makeEnchantmentOrb(): Item{
-        // Wiki (Utility Items): the Enchantment Orb is an Ender Eye.
+    /**
+     * Enchantment Orb (wiki: G-Set Creation / Utility Items, Ender Eye):
+     * adds one slot, up to 16 (18 on special gear). The wiki says orbs
+     * have a % success rate but publishes no number — $successRate is
+     * optional; an orb with no stored rate applies at 100% (admin-issued
+     * orbs), a rated orb rolls in CosmicEnchantService::applyOrb and is
+     * consumed on failure.
+     */
+    public static function makeEnchantmentOrb(?int $successRate = null): Item{
         $item = \pocketmine\item\VanillaItems::ENDER_EYE()->setCustomName("§bEnchantment Orb");
-        $item->setLore(["§7Adds one custom enchantment slot to a weapon or armor piece.", "§7Each orb adds one slot, up to 16."]);
-        return self::setOnString($item, "utility", "enchant_orb");
+        $lore = ["§7Adds one custom enchantment slot to a weapon or armor piece.", "§7Each orb adds one slot, up to 16 (18 on special gear).", "§eDrag the orb onto a weapon or armor piece."];
+        if($successRate !== null){
+            $successRate = max(0, min(100, $successRate));
+            $lore[] = "§7Success Rate: §f" . $successRate . "%";
+        }
+        $item->setLore($lore);
+        return self::setOnString($item, "utility", $successRate === null ? "enchant_orb" : "enchant_orb:" . $successRate);
+    }
+
+    public static function isEnchantmentOrb(Item $item): bool{
+        $utility = self::getOnString($item, "utility");
+        if($utility !== null && preg_match('/^enchant_orb(?::[0-9]{1,3})?$/', $utility) === 1){ return true; }
+        return in_array("§0[ONUTILITY:enchant_orb]", $item->getLore(), true);
+    }
+
+    /** Success rate stored on a rated orb, or null for an unrated (100%) orb. */
+    public static function readEnchantmentOrbRate(Item $item): ?int{
+        return self::parseEnchantmentOrbRate(self::getOnString($item, "utility"));
+    }
+
+    /** Pure parser for the orb utility string ("enchant_orb" / "enchant_orb:<rate>"). */
+    public static function parseEnchantmentOrbRate(?string $utility): ?int{
+        if($utility !== null && preg_match('/^enchant_orb:([0-9]{1,3})$/', $utility, $m) === 1){ return max(0, min(100, (int)$m[1])); }
+        return null;
     }
 
     /**
@@ -460,7 +630,7 @@ final class CosmicEnchantItemCodec{
     public static function makeMagicDust(int $bonus = 10, string $tier = "unique"): Item{
         $name = $bonus >= 10 ? "§ePrimal Dust +" . $bonus . "%" : "§eMagic Dust +" . $bonus . "%";
         $item = \pocketmine\item\VanillaItems::GLOWSTONE_DUST()->setCustomName($name);
-        $item->setLore(["§7Increases an enchanted book's success rate by " . $bonus . "%.", "§7Tier: §f" . ucfirst(strtolower(trim($tier)))]);
+        $item->setLore(["§7Increases an enchanted book's success rate by " . $bonus . "%.", "§7Tier: §f" . ucfirst(strtolower(trim($tier))) . "", "§eDrag the dust onto an enchanted book."]);
         return self::setOnString($item, "utility", "magic_dust:" . $bonus . ":" . strtolower(trim($tier)));
     }
 
@@ -478,19 +648,57 @@ final class CosmicEnchantItemCodec{
         return "unique";
     }
 
-    public static function makeRandomizationScroll(): Item{
-        $item = \pocketmine\item\VanillaItems::PAPER()->setCustomName("§dRandomization Scroll");
-        $item->setLore(["§7Rerolls the success and destruction rates of an enchanted book."]);
-        return self::setOnString($item, "utility", "randomization_scroll");
+    /**
+     * Randomization Scroll (wiki: G-Set Creation, Paper): rerolls the
+     * success and destroy rates of a book. "Each enchantment tier has its
+     * own scroll" — $tier is the tier value this scroll works on
+     * (simple/unique/elite/ultimate/legendary/soul/heroic/mastery); a
+     * scroll with no tier is a legacy untiered scroll that works on any
+     * book. A Godly Randomization Scroll works on all tiers.
+     */
+    public static function makeRandomizationScroll(?string $tier = null): Item{
+        $tier = $tier === null ? null : strtolower(trim($tier));
+        if($tier !== null && $tier !== "godly" && EnchantmentTier::tryFrom($tier) === null){
+            throw new \InvalidArgumentException("Unknown enchantment tier: " . $tier);
+        }
+        $name = $tier === "godly" ? "§6Godly Randomization Scroll" : "§dRandomization Scroll";
+        $lore = ["§7Rerolls the success and destruction rates of an enchanted book."];
+        if($tier === "godly"){
+            $lore[] = "§7Works on books of every tier.";
+        }elseif($tier !== null){
+            $lore[] = "§7Works only on §f" . ucfirst($tier) . "§7 books.";
+        }
+        $lore[] = "§eDrag the scroll onto an enchanted book.";
+        $item = \pocketmine\item\VanillaItems::PAPER()->setCustomName($name);
+        $item->setLore($lore);
+        return self::setOnString($item, "utility", $tier === null ? "randomization_scroll" : "randomization_scroll:" . $tier);
+    }
+
+    /** Godly Randomization Scroll: works on books of every tier (wiki). */
+    public static function makeGodlyRandomizationScroll(): Item{
+        return self::makeRandomizationScroll("godly");
     }
 
     public static function isRandomizationScroll(Item $item): bool{
-        return self::getOnString($item, "utility") === "randomization_scroll" || in_array("§0[ONUTILITY:randomization_scroll]", $item->getLore(), true);
+        $utility = self::getOnString($item, "utility");
+        if($utility !== null && preg_match('/^randomization_scroll(?::[a-z_]+)?$/', $utility) === 1){ return true; }
+        return in_array("§0[ONUTILITY:randomization_scroll]", $item->getLore(), true);
+    }
+
+    /** Tier this scroll works on ("godly" = every tier), or null for a legacy untiered scroll. */
+    public static function readRandomizationScrollTier(Item $item): ?string{
+        return self::parseRandomizationScrollTier(self::getOnString($item, "utility"));
+    }
+
+    /** Pure parser for the randomization scroll utility string. */
+    public static function parseRandomizationScrollTier(?string $utility): ?string{
+        if($utility !== null && preg_match('/^randomization_scroll:([a-z_]+)$/', $utility, $m) === 1){ return $m[1]; }
+        return null;
     }
 
     public static function makeTransmogScroll(): Item{
         $item = \pocketmine\item\VanillaItems::PAPER()->setCustomName("§dTransmog Scroll");
-        $item->setLore(["§7Sorts custom enchantments by Cosmic rarity and adds an enchantment count."]);
+        $item->setLore(["§7Sorts custom enchantments by Cosmic rarity and adds an enchantment count.", "§eDrag the scroll onto a piece of gear."]);
         return self::setOnString($item, "utility", "transmog_scroll");
     }
 
@@ -498,20 +706,43 @@ final class CosmicEnchantItemCodec{
         return self::getOnString($item, "utility") === "transmog_scroll" || in_array("§0[ONUTILITY:transmog_scroll]", $item->getLore(), true);
     }
 
-    public static function makeBlackScroll(): Item{
+    /**
+     * Black Scroll (wiki: G-Set Creation, Ink Sac): removes a RANDOM
+     * enchantment and converts it into a book "with the same success rate
+     * stated on the scroll, 100% destroy rate". The wiki publishes no
+     * number for the scroll's stated rate — $successRate defaults to 100
+     * (the extracted book is then 100% success / 100% destroy, matching
+     * the previous behaviour); a rated scroll states its rate in lore and
+     * the extracted book carries it.
+     */
+    public static function makeBlackScroll(?int $successRate = 100): Item{
+        $successRate = $successRate === null ? 100 : max(0, min(100, $successRate));
         $item = \pocketmine\item\VanillaItems::INK_SAC()->setCustomName("§8Black Scroll");
-        $item->setLore(["§7Extracts one random custom enchantment from a piece of gear.", "§8Does not extract heroic or mastery enchants."]);
-        return self::setOnString($item, "utility", "black_scroll");
+        $item->setLore(["§7Extracts one random custom enchantment from a piece of gear.", "§8Does not extract heroic or mastery enchants.", "§7Book success rate: §f" . $successRate . "% §8/ §c100% destroy rate", "§eDrag the scroll onto a piece of gear."]);
+        return self::setOnString($item, "utility", "black_scroll:" . $successRate);
     }
 
     public static function isBlackScroll(Item $item): bool{
-        return self::getOnString($item, "utility") === "black_scroll" || in_array("§0[ONUTILITY:black_scroll]", $item->getLore(), true);
+        $utility = self::getOnString($item, "utility");
+        if($utility !== null && preg_match('/^black_scroll(?::[0-9]{1,3})?$/', $utility) === 1){ return true; }
+        return in_array("§0[ONUTILITY:black_scroll]", $item->getLore(), true);
+    }
+
+    /** Success rate stated on the scroll (100 for legacy unrated scrolls). */
+    public static function readBlackScrollRate(Item $item): int{
+        return self::parseBlackScrollRate(self::getOnString($item, "utility"));
+    }
+
+    /** Pure parser for the black scroll utility string ("black_scroll" / "black_scroll:<rate>"). */
+    public static function parseBlackScrollRate(?string $utility): int{
+        if($utility !== null && preg_match('/^black_scroll:([0-9]{1,3})$/', $utility, $m) === 1){ return max(0, min(100, (int)$m[1])); }
+        return 100;
     }
 
     /** Heroic Black Scroll: extracts heroic enchants too (a normal black scroll never extracts heroic or mastery). Success rate is a range, stored as min-max. */
     public static function makeHeroicBlackScroll(int $minSuccess = 50, int $maxSuccess = 90): Item{
         $item = \pocketmine\item\VanillaItems::INK_SAC()->setCustomName("§5Heroic Black Scroll");
-        $item->setLore(["§7Extracts one random heroic custom enchantment from a piece of gear.", "§7Book success rate: §f" . $minSuccess . "-" . $maxSuccess . "%"]);
+        $item->setLore(["§7Extracts one random heroic custom enchantment from a piece of gear.", "§7Book success rate: §f" . $minSuccess . "-" . $maxSuccess . "%", "§eDrag the scroll onto a piece of gear."]);
         return self::setOnString($item, "utility", "heroic_black_scroll:" . $minSuccess . "-" . $maxSuccess);
     }
 
@@ -551,7 +782,7 @@ final class CosmicEnchantItemCodec{
     /** Mastery Shard: applied to an enchanted book, lifts the restriction on applying books to mastery-kit items. */
     public static function makeMasteryShard(): Item{
         $item = \pocketmine\item\VanillaItems::PRISMARINE_SHARD()->setCustomName("§dMastery Shard");
-        $item->setLore(["§7Apply to an enchanted book to allow it on mastery-kit items."]);
+        $item->setLore(["§7Apply to an enchanted book to allow it on mastery-kit items.", "§eDrag the shard onto an enchanted book."]);
         return self::setOnString($item, "utility", "mastery_shard");
     }
 
@@ -569,19 +800,15 @@ final class CosmicEnchantItemCodec{
         return in_array("§0[ONMASTERYSHARD]", $book->getLore(), true);
     }
 
-    public static function isEnchantmentOrb(Item $item): bool{
-        return self::getOnString($item, "utility") === "enchant_orb" || in_array("§0[ONUTILITY:enchant_orb]", $item->getLore(), true);
-    }
-
     public static function makeWhiteScroll(): Item{
         $item = \pocketmine\item\VanillaItems::PAPER()->setCustomName("§fWhite Scroll");
-        $item->setLore(["§7Protects one item from destruction on a failed enchantment application.", "§7Consumed instead of destroying the item."]);
+        $item->setLore(["§7Protects one item from destruction on a failed enchantment application.", "§7Consumed instead of destroying the item.", "§eDrag the scroll onto a piece of gear."]);
         return self::setOnString($item, "utility", "white_scroll");
     }
 
     public static function makeHolyWhiteScroll(): Item{
         $item = \pocketmine\item\VanillaItems::PAPER()->setCustomName("§f§lHoly White Scroll");
-        $item->setLore(["§7Protects one item from being lost on death.", "§7Semi-corrupts the item; at 3 applications it is corrupted."]);
+        $item->setLore(["§7Protects one item from being lost on death.", "§7Semi-corrupts the item; at 3 applications it is corrupted.", "§eDrag the scroll onto a piece of gear."]);
         return self::setOnString($item, "utility", "holy_white_scroll");
     }
 
@@ -673,7 +900,8 @@ final class CosmicEnchantItemCodec{
         $lore = $item->getLore();
         $count = self::getHolyCount($item) + 1;
         if(!self::isHolyProtected($item)){
-            $lore[] = "§fHoly White Scroll Protection";
+            // Wiki (Item_mod_example.jpeg): green "PROTECTED".
+            $lore[] = CosmicLoreRules::PROTECTED_LINE;
         }
         if($count >= 3 + self::getHolyBonus($item)){ $lore[] = "§cCORRUPTED — no further Holy White Scrolls"; }
         $item->setLore($lore);
@@ -688,7 +916,8 @@ final class CosmicEnchantItemCodec{
 
     public static function removeHolyProtection(Item $item): Item{
         self::migrateLegacyMarkers($item);
-        $item->setLore(array_values(array_filter($item->getLore(), static fn(string $line): bool => $line !== "§fHoly White Scroll Protection")));
+        // Both the current green "PROTECTED" and the legacy white line.
+        $item->setLore(array_values(array_filter($item->getLore(), static fn(string $line): bool => $line !== CosmicLoreRules::PROTECTED_LINE && $line !== "§fHoly White Scroll Protection")));
         return self::removeOnKey($item, "holyProtected");
     }
 
@@ -770,9 +999,9 @@ final class CosmicEnchantItemCodec{
      * actually affect combat; without one the legacy boolean-only flag is
      * kept (no bonuses). Returns the item unchanged when rejected.
      */
-    public static function applyArmorSetCrystal(Item $item, ?string $setId = null): Item{
+    public static function applyArmorSetCrystal(Item $item, ?string $setId = null, ?int $successRate = null): Item{
         self::migrateLegacyMarkers($item);
-        if(self::hasArmorSetCrystal($item)){ return $item; }
+        if(self::hasArmorSetCrystal($item) || self::hasAntiMKitCrystal($item)){ return $item; }
         if(self::readSetId($item) !== null || self::isOmni($item)){ return $item; }
         if($setId !== null){
             $setId = \Network\Core\Gear\CosmicArmorSetService::normalize($setId);
@@ -780,9 +1009,14 @@ final class CosmicEnchantItemCodec{
             $bonuses = \Network\Core\Gear\CosmicArmorSetService::CRYSTAL_BONUS[$setId] ?? null;
             if($bonuses === null || count($bonuses) > 4){ return $item; }
             $item = self::setOnString($item, "crystalSet", $setId);
+            // The success rate is stored on the piece so a Crystal
+            // Extractor can give the crystal back "at the specified %"
+            // (wiki: Crystals). Without it the extractor would have to
+            // invent a rate.
+            if($successRate !== null){ $item = self::setOnInt($item, "crystalRate", max(0, min(100, $successRate))); }
             $item = self::writeCrystalBonuses($item, $bonuses);
             $lore = $item->getLore();
-            $lore[] = "§bArmor Set Crystal Applied §7(" . \Network\Core\Gear\CosmicArmorSetService::all()[$setId]["name"] . ")";
+            $lore[] = "§b" . CosmicLoreRules::crystalName($setId) . " Applied";
             $item->setLore($lore);
             return self::setOnByte($item, "crystal", true);
         }
@@ -840,17 +1074,21 @@ final class CosmicEnchantItemCodec{
     }
 
     /**
-     * Armor Set Crystal item. $successRate is the wiki Tinkerer rate: a
-     * crystal tinkered from special set armor carries 20% (stored on the
-     * item and shown in lore; /ces crystalapply rolls it, and a failed
-     * roll consumes the crystal). Admin-issued crystals (no rate) still
-     * apply at 100%, as before.
+     * Armor Set Crystal item. Wiki (Crystals + Crystals.webm): base is a
+     * Nether Star, name "<Set> Crystal (<Code>)" e.g. "Phantom Crystal
+     * (P)". $successRate is the wiki Tinkerer rate: a crystal tinkered
+     * from special set armor carries 20% (stored on the item and shown in
+     * lore; /ces crystalapply rolls it, and a failed roll consumes the
+     * crystal). Admin-issued crystals (no rate) still apply at 100%, as
+     * before. Multi-crystals ("Multi Armor Crystal (E, …)") are not
+     * issued here — Kruul's Kombiner has no published recipe (BLOCKED),
+     * and the apply path stores one set per piece.
      */
     public static function makeArmorSetCrystal(string $setId = "", ?int $successRate = null): Item{
         $setId = strtolower(trim($setId));
-        $item = \pocketmine\item\VanillaItems::DIAMOND()->setCustomName("§bArmor Set Crystal");
-        $lore = ["§7Applies a crystal slot to one armor piece."];
-        if($setId !== ""){ $lore[] = "§7Set: §f" . ucwords(str_replace("_", " ", $setId)); }
+        $name = $setId !== "" ? CosmicLoreRules::crystalName($setId) : "Armor Set Crystal";
+        $item = \pocketmine\item\VanillaItems::NETHER_STAR()->setCustomName("§b" . $name);
+        $lore = ["§7Applies a crystal slot to one armor piece.", "§eDrag the crystal onto an armor piece."];
         if($successRate !== null){ $lore[] = "§7Success Rate: §f" . max(0, min(100, $successRate)) . "%"; }
         $item->setLore($lore);
         $item = self::setOnString($item, "utility", "armor_set_crystal");
@@ -871,14 +1109,15 @@ final class CosmicEnchantItemCodec{
     // ------------------------------------------------------------ omni crystal ---
 
     /**
-     * Omni Crystal: converts non-specialty armor into Omni armor. An Omni
-     * piece is a wildcard matching any set in
-     * CosmicArmorSetService::getEquippedSet(). Applying to a named set
-     * piece (including Ancient, per the wiki) is rejected.
+     * Omni Crystal: converts non-specialty armor into Omni armor. Wiki
+     * (G-Set Creation + Omnicrystal.jpeg): base is a Snowball, name is
+     * cyan "Omni Crystal (100%)". An Omni piece is a wildcard matching
+     * any set in CosmicArmorSetService::getEquippedSet(). Applying to a
+     * named set piece (including Ancient, per the wiki) is rejected.
      */
     public static function makeOmniCrystal(): Item{
-        $item = \pocketmine\item\VanillaItems::GHAST_TEAR()->setCustomName("§dOmni Crystal");
-        $item->setLore(["§7Converts non-specialty armor into Omni armor.", "§7An Omni piece counts as any set piece for a full-set bonus.", "§7Cannot be applied to named set pieces (including Ancient)."]);
+        $item = \pocketmine\item\VanillaItems::SNOWBALL()->setCustomName("§bOmni Crystal (100%)");
+        $item->setLore(["§7Converts non-specialty armor into Omni armor.", "§7An Omni piece counts as any set piece for a full-set bonus.", "§7Cannot be applied to named set pieces (including Ancient).", "§eDrag the crystal onto an armor piece."]);
         return self::setOnString($item, "utility", "omni_crystal");
     }
 
@@ -898,6 +1137,171 @@ final class CosmicEnchantItemCodec{
 
     public static function isOmni(Item $item): bool{
         return self::getOnByte($item, "omni");
+    }
+
+    // ------------------------------------------------------- anti-mkit crystal ---
+
+    /**
+     * Anti M-Kit Crystal item (wiki: Crystals + Antimkit.jpeg). Base is a
+     * Nether Star (wiki image). Triple tooltip is "Multi Anti M-Kit
+     * Crystal (G, N, D)"; singles are "Anti M-Kit Crystal (G)" etc.
+     * $type is ghost / necromancer / death_knight / triple.
+     */
+    public static function makeAntiMKitCrystal(string $type): Item{
+        $type = strtolower(trim($type));
+        $codes = ["ghost" => "G", "necromancer" => "N", "death_knight" => "D"];
+        $negated = [];
+        foreach(AntiMKitRules::typesOf($type) as $t){
+            foreach(AntiMKitRules::TYPES[$t] as $id){
+                $negated[] = ucwords(str_replace("_", " ", $id));
+            }
+        }
+        $name = $type === AntiMKitRules::TRIPLE
+            ? "Multi Anti M-Kit Crystal (G, N, D)"
+            : "Anti M-Kit Crystal (" . ($codes[$type] ?? "?") . ")";
+        $item = \pocketmine\item\VanillaItems::NETHER_STAR()->setCustomName("§5" . $name);
+        $item->setLore([
+            "§7Negates enemy mastery enchants:",
+            "§f" . implode(", ", $negated),
+            "§7Negated by Blackout while the wearer is silenced.",
+            "§eDrag the crystal onto an armor piece.",
+        ]);
+        $item = self::setOnString($item, "utility", "anti_mkit_crystal");
+        return self::setOnString($item, "antiMkitType", $type);
+    }
+
+    public static function isAntiMKitCrystalItem(Item $item): bool{
+        return self::getOnString($item, "utility") === "anti_mkit_crystal";
+    }
+
+    /** Crystal type carried by an Anti M-Kit Crystal item, or null. */
+    public static function readAntiMKitCrystalType(Item $item): ?string{
+        return self::getOnString($item, "antiMkitType");
+    }
+
+    /** Does this armor piece carry an Anti M-Kit Crystal? */
+    public static function hasAntiMKitCrystal(Item $item): bool{
+        return self::getOnString($item, "antiMkit") !== null;
+    }
+
+    /** Crystal types carried by an armor piece (triple expands to all three). */
+    public static function readAntiMKitTypes(Item $item): array{
+        $type = self::getOnString($item, "antiMkit");
+        return $type === null ? [] : AntiMKitRules::typesOf($type);
+    }
+
+    /**
+     * Apply an Anti M-Kit Crystal to an armor piece. One crystal per
+     * piece (refuses pieces that already carry any crystal). M-Kit
+     * armor (mastery enchants on the piece) is rejected here too — the
+     * service also checks it with the live catalogue, this is defence
+     * in depth via the stored tier on the item. Returns the item
+     * unchanged when rejected.
+     */
+    public static function applyAntiMKitCrystal(Item $item, string $type): Item{
+        self::migrateLegacyMarkers($item);
+        if(self::hasArmorSetCrystal($item) || self::hasAntiMKitCrystal($item)){ return $item; }
+        if(!isset(AntiMKitRules::TYPES[$type]) && $type !== AntiMKitRules::TRIPLE){ return $item; }
+        $codes = ["ghost" => "G", "necromancer" => "N", "death_knight" => "D"];
+        $label = $type === AntiMKitRules::TRIPLE
+            ? "Multi Anti M-Kit Crystal (G, N, D)"
+            : "Anti M-Kit Crystal (" . ($codes[$type] ?? "?") . ")";
+        $lore = $item->getLore();
+        $lore[] = "§5" . $label;
+        $item->setLore($lore);
+        return self::setOnString($item, "antiMkit", $type);
+    }
+
+    /** Success rate stored on an armor piece by applyArmorSetCrystal, or null. */
+    public static function readCrystalRate(Item $item): ?int{
+        return self::getOnInt($item, "crystalRate");
+    }
+
+    // ------------------------------------------------------- crystal extractor ---
+
+    /**
+     * Crystal Extractor (Ghast Tear base, wiki icon). Drag it onto an
+     * armor piece to extract that piece's crystal. Omni Crystals cannot
+     * be extracted (they are a flag, not a crystal item).
+     */
+    public static function makeCrystalExtractor(): Item{
+        $item = \pocketmine\item\VanillaItems::GHAST_TEAR()->setCustomName("§5Crystal Extractor");
+        $item->setLore([
+            "§7Extracts an Armor Set Crystal or Anti M-Kit Crystal",
+            "§7from an armor piece, giving it back at its success rate.",
+            "§7Omni Crystals cannot be extracted.",
+            "§eDrag the extractor onto an armor piece.",
+        ]);
+        return self::setOnString($item, "utility", "crystal_extractor");
+    }
+
+    public static function isCrystalExtractorItem(Item $item): bool{
+        return self::getOnString($item, "utility") === "crystal_extractor";
+    }
+
+    /**
+     * Remove the crystal from an armor piece and return it.
+     * Returns [item, ?crystalItem]: the crystal is the Armor Set Crystal
+     * (for its set, at the rate stored when it was applied) or the Anti
+     * M-Kit Crystal (for its type), or null when the piece has no
+     * crystal. The crystal's NBT AND every crystal lore line are
+     * removed — the 2025-02-13 Perfect KADP DADY bug was crystal lore
+     * persisting after extraction; a piece that comes back here must
+     * read as crystal-free (hasArmorSetCrystal/hasAntiMKitCrystal
+     * false, no crystal lore lines).
+     */
+    public static function removeCrystal(Item $item): array{
+        self::migrateLegacyMarkers($item);
+        $crystal = null;
+        if(self::hasArmorSetCrystal($item)){
+            $setId = self::getOnString($item, "crystalSet");
+            $crystal = self::makeArmorSetCrystal($setId ?? "", self::readCrystalRate($item));
+            $on = self::onTag($item);
+            $on->removeTag("crystalSet");
+            $on->removeTag("crystalBonuses");
+            $on->removeTag("crystalRate");
+            $on->removeTag("crystal");
+            $item = self::saveOnTag($item, $on);
+        }elseif(self::hasAntiMKitCrystal($item)){
+            $type = self::getOnString($item, "antiMkit");
+            $crystal = self::makeAntiMKitCrystal($type ?? "ghost");
+            $on = self::onTag($item);
+            $on->removeTag("antiMkit");
+            $item = self::saveOnTag($item, $on);
+        }else{
+            return [$item, null];
+        }
+        // Strip every crystal lore line, including the legacy marker.
+        $item->setLore(self::stripCrystalLore($item->getLore()));
+        return [$item, $crystal];
+    }
+
+    /**
+     * Pure lore filter for removeCrystal: drops every crystal lore line
+     * (armor-set + anti-MKit + the legacy §0[ONCRYSTAL] marker) and
+     * keeps everything else. The 2025-02-13 Perfect KADP DADY bug was
+     * crystal lore persisting after extraction — this is the exact
+     * filter, unit-tested in tests/run.php.
+     * @param list<string> $lore
+     * @return list<string>
+     */
+    public static function stripCrystalLore(array $lore): array{
+        $kept = [];
+        foreach($lore as $line){
+            // Current formats: "§bPhantom Crystal (P) Applied",
+            // "§5Anti M-Kit Crystal (G)", "§5Multi Anti M-Kit Crystal
+            // (G, N, D)"; legacy: "§bArmor Set Crystal ...", "§5Anti
+            // M-Kit Crystal §7(...)".
+            if(preg_match('/^§b[A-Za-z ]+ Crystal \([^)]*\) Applied$/', $line) === 1
+                || preg_match('/^§5(Multi )?Anti M-Kit Crystal \([^)]*\)$/', $line) === 1
+                || str_starts_with($line, "§bArmor Set Crystal")
+                || str_starts_with($line, "§5Anti M-Kit Crystal")
+                || $line === "§0[ONCRYSTAL]"){
+                continue;
+            }
+            $kept[] = $line;
+        }
+        return $kept;
     }
 
     // -------------------------------------------------------------- secret dust ---
@@ -1042,7 +1446,11 @@ final class CosmicEnchantItemCodec{
 
     // ------------------------------------------------- item mods & sockets ---
 
-    /** Item Mod ids applied to a piece of gear (NBT list "mods"). */
+    /**
+     * Item Mod ids applied to a piece of gear (NBT list "mods").
+     * Lore format (wiki Item_mod_example.jpeg): cyan "+ AMULET [Icicle
+     * Amulet]" lines, one per mod, after the PROTECTED line.
+     */
     public static function readItemMods(Item $item): array{
         return self::getOnStringList($item, "mods");
     }
@@ -1054,11 +1462,15 @@ final class CosmicEnchantItemCodec{
         $modIds = array_slice($modIds, 0, \Network\Core\Gear\CosmicArmorSocketService::MAX_MODS_PER_PIECE);
         $lore = [];
         foreach($item->getLore() as $line){
-            if(!str_starts_with($line, "§eItem Mod:")){ $lore[] = $line; }
+            // Strip both the current "+ SLOT [Name]" lines and the legacy
+            // "§eItem Mod: Name" lines, then re-append the current set.
+            if(str_starts_with($line, "§eItem Mod:")){ continue; }
+            if(preg_match('/^§b\+ (AMULET|BACKPACK|BELT) \[.*\]$/', $line) === 1){ continue; }
+            $lore[] = $line;
         }
         foreach($modIds as $id){
             $def = \Network\Core\Gear\CosmicItemModCatalog::get($id);
-            $lore[] = "§eItem Mod: §f" . ($def["name"] ?? ucwords(str_replace("_", " ", $id)));
+            $lore[] = CosmicLoreRules::modLine((string)($def["slot"] ?? "amulet"), (string)($def["name"] ?? ucwords(str_replace("_", " ", $id))));
         }
         $item->setLore($lore);
         return self::setOnStringList($item, "mods", $modIds);
@@ -1119,22 +1531,42 @@ final class CosmicEnchantItemCodec{
     }
 
     /** Armor Socket item (Tripwire Hook base, wiki icon for Armor Sockets). */
-    public static function makeArmorSocket(string $type, int $slots = 1): Item{
+    /**
+     * Armor Socket (wiki: G-Set Creation, Tripwire Hook): an upgrade slot
+     * on leggings/chestplates, prerequisite for Amulet/Backpack/Belt Item
+     * Mods, up to 3 slots (Multi-Armor Socket). The wiki says sockets have
+     * a % success rate but publishes no number — $successRate is optional;
+     * a socket with no stored rate applies at 100%, a rated socket rolls
+     * in ItemModApplication::applySocket and is consumed on failure.
+     */
+    public static function makeArmorSocket(string $type, int $slots = 1, ?int $successRate = null): Item{
         $type = strtolower(trim($type));
         if(!in_array($type, \Network\Core\Gear\CosmicArmorSocketService::SOCKET_TYPES, true)){
             throw new \InvalidArgumentException("Unknown socket type: " . $type);
         }
         $slots = max(1, min(3, $slots));
         $item = \pocketmine\block\VanillaBlocks::TRIPWIRE_HOOK()->asItem()->setCustomName("§6" . ucfirst($type) . " Armor Socket" . ($slots > 1 ? " §7x" . $slots : ""));
-        $item->setLore(["§7Adds " . $slots . " " . ucfirst($type) . " socket slot" . ($slots > 1 ? "s" : "") . " to a chestplate or leggings.", "§7Sockets are required before Amulet, Backpack and Belt Item Mods can be applied.", "§8Hold this and use §f/itemmod socket apply " . $type . "§8."]);
-        return self::setOnString($item, "utility", "armor_socket:" . $type . ":" . $slots);
+        $lore = ["§7Adds " . $slots . " " . ucfirst($type) . " socket slot" . ($slots > 1 ? "s" : "") . " to a chestplate or leggings.", "§7Sockets are required before Amulet, Backpack and Belt Item Mods can be applied."];
+        if($successRate !== null){
+            $successRate = max(0, min(100, $successRate));
+            $lore[] = "§7Success Rate: §f" . $successRate . "%";
+        }
+        $lore[] = "§8Hold this and use §f/itemmod socket apply " . $type . "§8.";
+        $item->setLore($lore);
+        $utility = "armor_socket:" . $type . ":" . $slots;
+        if($successRate !== null){ $utility .= ":" . $successRate; }
+        return self::setOnString($item, "utility", $utility);
     }
 
-    /** @return array{type:string, slots:int}|null */
+    /** @return array{type:string, slots:int, rate:?int}|null */
     public static function readArmorSocket(Item $item): ?array{
-        $utility = self::getOnString($item, "utility");
-        if($utility !== null && preg_match('/^armor_socket:(amulet|backpack|belt):([1-3])$/', $utility, $m) === 1){
-            return ["type" => $m[1], "slots" => (int)$m[2]];
+        return self::parseArmorSocket(self::getOnString($item, "utility"));
+    }
+
+    /** Pure parser for the armor socket utility string ("armor_socket:<type>:<slots>[:<rate>]"). */
+    public static function parseArmorSocket(?string $utility): ?array{
+        if($utility !== null && preg_match('/^armor_socket:(amulet|backpack|belt):([1-3])(?::([0-9]{1,3}))?$/', $utility, $m) === 1){
+            return ["type" => $m[1], "slots" => (int)$m[2], "rate" => isset($m[3]) && $m[3] !== "" ? max(0, min(100, (int)$m[3])) : null];
         }
         return null;
     }

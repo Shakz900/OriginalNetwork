@@ -38,6 +38,25 @@ final class CosmicGSetProcListener implements Listener{
 
     private function notify(Human $entity,string $message):void{if($entity instanceof Player){$entity->sendTip($message);}}
 
+    /**
+     * Anti M-Kit Crystals (wiki: Crystals): does $defender wear a crystal
+     * that negates the enemy mastery enchant $enchantId? Blackout
+     * negates the crystals themselves — a silenced defender's crystals
+     * stop working (the silence state is the Blackout mechanism: the
+     * Blackout enchant is silence-kind and its note says it disables
+     * enemy armor crystals).
+     */
+    private function isMasteryNegated(Human $defender, string $enchantId): bool{
+        if(!AntiMKitRules::isAntiMKitEnchant($enchantId)){ return false; }
+        if(CosmicEnchantDispatcher::isSilenced(CosmicEnchantDispatcher::entityKey($defender))){ return false; }
+        foreach($defender->getArmorInventory()->getContents() as $piece){
+            if(CosmicEnchantItemCodec::hasAntiMKitCrystal($piece) && AntiMKitRules::negatedByAny(CosmicEnchantItemCodec::readAntiMKitTypes($piece), $enchantId)){
+                return true;
+            }
+        }
+        return false;
+    }
+
     private function proc(Human $player, string $id, int $level, float $baseChance, int $cooldown) : bool{
         // G-set procs use the catalogue's own chance / per-level / cooldown when a
         // live definition exists, so /ces info and the actual proc rate agree.
@@ -77,13 +96,14 @@ final class CosmicGSetProcListener implements Listener{
      * global cap, matching CosmicCombatListener. Returns false when the
      * level exceeds the definition's maximum level.
      */
-    private function tryDefinitionProc(Human $entity, EnchantmentDefinition $definition, int $level) : bool{
+    private function tryDefinitionProc(Human $entity, EnchantmentDefinition $definition, int $level, float $chanceBonus = 0.0) : bool{
         return $this->plugin->getEnchantmentProcEngine()->tryTrigger(
             $definition,
             $this->entityKey($entity),
             $level,
             time(),
-            mt_rand() / mt_getrandmax()
+            mt_rand() / mt_getrandmax(),
+            $chanceBonus
         );
     }
 
@@ -103,7 +123,7 @@ final class CosmicGSetProcListener implements Listener{
             if(!$attacker instanceof Player){
                 foreach($enchants as $customId=>$customLevel){
                     $definition=$this->plugin->getEnchantments()->get($customId);
-                    if($definition===null || $definition->referenceOnly || !in_array($customId,["frostbite","plague","overload","second_wind","berserker","phoenix","stormcaller","executioner","blood_pact","vampiric"],true)){continue;}
+                    if($definition===null || $definition->referenceOnly || !in_array($customId,["frostbite","plague","second_wind","berserker","phoenix","stormcaller","executioner","blood_pact","vampiric"],true)){continue;}
                     $lowHealth=$attacker->getHealth()<=$attacker->getMaxHealth()*0.40;
                     if(!in_array($definition->trigger,[EnchantmentTrigger::ON_HIT,EnchantmentTrigger::LOW_HEALTH],true) || ($definition->trigger===EnchantmentTrigger::LOW_HEALTH && !$lowHealth) || !$this->tryDefinitionProc($attacker,$definition,$customLevel)){continue;}
                     switch($definition->effect){
@@ -178,11 +198,18 @@ final class CosmicGSetProcListener implements Listener{
                 $victim->getEffects()->add(new EffectInstance(VanillaEffects::WEAKNESS(), 60, 0));
             }
             if(isset($enchants["teleblock"]) && CosmicEnchantItemCodec::hasSoulGem($attacker) && $this->proc($attacker, "teleblock", $enchants["teleblock"], 0.16, 12)){
+                // Wiki (Crystals): Ranger crystal grants +10% Teleblock
+                // Immunity — a chance to ignore the teleblock entirely.
+                // The soul gem is still consumed: the proc fired.
                 CosmicEnchantItemCodec::consumeSoulGem($attacker);
-                $victim->getEffects()->add(new EffectInstance(VanillaEffects::SLOWNESS(), 50 + 10 * $enchants["teleblock"], 1));
-                $victim->getEffects()->add(new EffectInstance(VanillaEffects::BLINDNESS(), 40, 0));
-                if($victim instanceof Player){$this->teleblockedUntil[$victim->getUniqueId()->toString()] = time() + 4 + min(4, $enchants["teleblock"]);}
-                $this->notify($victim,"§5TELEBLOCK");
+                if($victim instanceof Human && CosmicArmorSetService::crystalImmunityResists($victim, "teleblock_immunity")){
+                    $this->notify($victim,"§bTeleblock resisted §7(Ranger crystal)");
+                }else{
+                    $victim->getEffects()->add(new EffectInstance(VanillaEffects::SLOWNESS(), 50 + 10 * $enchants["teleblock"], 1));
+                    $victim->getEffects()->add(new EffectInstance(VanillaEffects::BLINDNESS(), 40, 0));
+                    if($victim instanceof Player){$this->teleblockedUntil[$victim->getUniqueId()->toString()] = time() + 4 + min(4, $enchants["teleblock"]);}
+                    $this->notify($victim,"§5TELEBLOCK");
+                }
             }
             if(isset($enchants["divine_immolation"]) && CosmicEnchantItemCodec::hasSoulGem($attacker) && $this->proc($attacker, "divine_immolation", $enchants["divine_immolation"], 0.12, 12)){
                 CosmicEnchantItemCodec::consumeSoulGem($attacker);
@@ -227,6 +254,10 @@ final class CosmicGSetProcListener implements Listener{
             }
             foreach($enchants as $customId=>$customLevel){
                 if(in_array($customId,$handledWeapon,true)){continue;}
+                // Anti M-Kit Crystals (wiki: Crystals): the victim's crystal
+                // negates an enemy mastery enchant — unless the victim is
+                // silenced (Blackout disables armor crystals).
+                if($victim instanceof Human && $this->isMasteryNegated($victim, $customId)){continue;}
                 $definition=$this->plugin->getEnchantments()->get($customId);
                 if($definition===null || $definition->referenceOnly){continue;}
                 $entry=CosmicEnchantEffectRegistry::get($customId);
@@ -262,15 +293,40 @@ final class CosmicGSetProcListener implements Listener{
         if(!CosmicEnchantDispatcher::isSilenced(CosmicEnchantDispatcher::entityKey($victim))){
         foreach($armorEnchants as $customId=>$customLevel){
             if(in_array($customId,["valor","overload","guardians","enlighted","angelic","immortal","nature_wrath","natures_wrath","shockwave","smoke_bomb","gears","springs","armored","tank","arrow_deflect"],true)){continue;}
+            // Anti M-Kit Crystals: the ATTACKER's crystal negates the
+            // victim's mastery armor enchants (same rule, other side).
+            if($attacker instanceof Human && $this->isMasteryNegated($attacker, $customId)){continue;}
             $definition=$this->plugin->getEnchantments()->get($customId);
             if($definition===null || $definition->referenceOnly){continue;}
             if($definition->trigger===EnchantmentTrigger::PASSIVE){
                 if($definition->effect===EnchantmentEffectType::REGENERATION){$victim->getEffects()->add(new EffectInstance(VanillaEffects::REGENERATION(),40,0));}
                 continue;
             }
-            $lowHealth=$victim->getHealth()<=$victim->getMaxHealth()*0.40;
+            // Exterminator (Leggings, armor slot): when the wearer is
+            // hit, disable ONLY the attacker's Undead Ruse Zombies,
+            // Guardians and Spirits for 10s. Nothing else on the
+            // attacker is silenced — the 2026-03-28 changelog records
+            // the CosmicPE inversion bug (it silenced everything except
+            // the three summons). The wearer must be hit first; it is
+            // not a weapon proc.
+            if($customId==="exterminator"){
+                if($attacker instanceof Human && $this->tryDefinitionProc($victim,$definition,$customLevel)){
+                    CosmicEnchantDispatcher::suppressSummons($attacker->getUniqueId()->toString(), ExterminatorRules::suppressionSeconds());
+                    $this->notify($victim,"§dExterminator — enemy summons disabled!");
+                }
+                continue;
+            }
+            // Low-health gate is per-enchant: Death God uses the wiki
+            // (level+4) hearts post-hit threshold, others use 40% of max.
+            $lowHealth=CosmicEnchantEffectCalculator::lowHealthGate($customId,$customLevel,$victim->getHealth(),$victim->getHealth()-$event->getFinalDamage(),$victim->getMaxHealth());
             if(!in_array($definition->trigger,[EnchantmentTrigger::ON_DAMAGED,EnchantmentTrigger::LOW_HEALTH],true) || ($definition->trigger===EnchantmentTrigger::LOW_HEALTH && !$lowHealth)){continue;}
-            if(!$this->tryDefinitionProc($victim,$definition,$customLevel)){continue;}
+            // Reflective Block (wiki 2026-03-28): works unsneaked, with
+            // a HIGHER proc rate while sneaking. The dispatcher reflect
+            // branch has no sneak gate (the CosmicPE bug is absent); the
+            // bonus below is the higher-while-sneaking half.
+            $sneakBonus = ($customId === "reflective_block" && $victim instanceof Player && $victim->isSneaking())
+                ? ReflectiveBlockRules::sneakChanceBonus($customLevel) : 0.0;
+            if(!$this->tryDefinitionProc($victim,$definition,$customLevel,$sneakBonus)){continue;}
             $registryEntry=CosmicEnchantEffectRegistry::get($customId);
             if($registryEntry!==null && $registryEntry["kind"]!=="legacy"){
                 $mult=CosmicEnchantDispatcher::applyArmorProc($victim,$attacker instanceof Human?$attacker:null,$event,$customId,$customLevel,$armorEnchants,$this->plugin,$event->getBaseDamage());
@@ -298,7 +354,9 @@ final class CosmicGSetProcListener implements Listener{
             if($customId==="phoenix" && $wouldBeLethal && $lowHealth){$event->cancel();$victim->setHealth(min($victim->getMaxHealth(),12.0));$victim->getEffects()->add(new EffectInstance(VanillaEffects::REGENERATION(),100,1));}
         }
         $defense += min(0.12, 0.02 * ($armorEnchants["valor"] ?? 0));
-        $defense += min(0.10, 0.015 * ($armorEnchants["overload"] ?? 0));
+        // Overload grants max hearts (CosmicOverloadRules), never defense —
+        // the old line here gave Overload a damage-reduction bonus it does
+        // not have on CosmicPE.
         if(isset($armorEnchants["guardians"]) && $this->proc($victim, "guardians", $armorEnchants["guardians"], 0.12, 8)){
             $defense += min(0.35, 0.06 * $armorEnchants["guardians"]);
             $this->notify($victim,"§bGUARDIANS");

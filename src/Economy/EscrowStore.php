@@ -161,6 +161,10 @@ final class EscrowStore{
     }
 
     public function recordReputation(string $uuid, string $name, string $field, int $volumeDelta = 0) : void{
+        // Scamming-audit fix (2026-12-11): no reputation record can ever exist
+        // for an empty uuid (e.g. the never-accepted counterparty of a public
+        // listing). Callers also skip empty uuids; this is defence in depth.
+        if($uuid === ""){ return; }
         $record = $this->reputationFor($uuid);
         $record["name"] = $name;
         if(in_array($field, ["completed", "cancelled", "disputed"], true)){

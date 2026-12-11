@@ -108,7 +108,8 @@ final class CosmicLoadoutService{
             default => VanillaItems::LEATHER_BOOTS()
         };
         $piece->setCustomColor(Color::fromRGB($color));
-        $piece->setCustomName("§6§lG-SET §f".strtoupper($slot));
+        // CosmicPE display name: gold + aqua [enchant count], rendered by
+        // writeItem from the plain base name ("G-Set Helmet").
         $piece->setLore([
             "§7Cosmic Custom G-Set",
             "§7Base set: §f".ucwords(str_replace("_"," ",$setId)),
@@ -127,16 +128,17 @@ final class CosmicLoadoutService{
         if($slot === "helmet"){
             CosmicEnchantItemCodec::markMask($piece, $mask);
         }
-        return CosmicEnchantItemCodec::writeItem($piece, self::clampLevels($enchants), self::tiersFor($enchants));
+        return CosmicEnchantItemCodec::writeItem($piece, self::clampLevels($enchants), self::tiersFor($enchants), "G-Set " . ucfirst($slot));
     }
 
     private static function weapon(Item $item, string $name, array $enchants, array $lore = []): Item{
-        $item->setCustomName($name);
         $item->setLore(["§7Cosmic God Weapon", ...$lore, "§eKill Tracker: §f0"]);
         $item->addEnchantment(new \pocketmine\item\enchantment\EnchantmentInstance(\pocketmine\item\enchantment\VanillaEnchantments::UNBREAKING(), 3));
         CosmicEnchantItemCodec::applyCapacityOrb($item, 15);
         CosmicEnchantItemCodec::markKillTracker($item, 0);
-        return CosmicEnchantItemCodec::writeItem($item, self::clampLevels($enchants), self::tiersFor($enchants));
+        // CosmicPE display name: the weapon's plain name (colour codes
+        // stripped) in gold + aqua [enchant count], rendered by writeItem.
+        return CosmicEnchantItemCodec::writeItem($item, self::clampLevels($enchants), self::tiersFor($enchants), \Network\Core\Enchantments\CosmicLoreRules::stripCodes($name));
     }
 
     /**

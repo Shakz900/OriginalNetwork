@@ -152,6 +152,13 @@ final class CosmicSummonService{
         $spec = self::specFor($enchantId, $level);
         if($spec === null){ return 0; }
         $ownerUuid = $owner instanceof Player ? $owner->getUniqueId()->toString() : "npc:" . $owner->getId();
+        // Exterminator (wiki: Enchanting table): the three summon types
+        // below are the ONLY ones it disables, and only for the specific
+        // player that was hit. Every other summon still spawns.
+        if(ExterminatorRules::isSuppressedEnchant($enchantId)
+            && CosmicEnchantDispatcher::isSummonSuppressed($ownerUuid)){
+            return 0;
+        }
         $faction = $owner instanceof Player ? $this->plugin->getDatabase()->getFactionForPlayer($ownerUuid) : null;
         $ownerFaction = (string)($faction["faction_id"] ?? "");
         $world = $owner->getWorld();

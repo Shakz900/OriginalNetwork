@@ -216,6 +216,9 @@ final class FactionCommand extends Command{
             case "premiumclaims":
                 $this->plugin->getFactionTerritory()->showPremiumClaims($sender);
                 return true;
+            case "shield":
+                $this->shieldCommand($sender, $value);
+                return true;
             case "bank":
                 $bankArgs = preg_split('/\s+/', trim($value)) ?: [];
                 $bankAction = strtolower((string)($bankArgs[0] ?? "balance"));
@@ -308,8 +311,52 @@ final class FactionCommand extends Command{
                 $this->plugin->getFactionCampaign()->stopRaid($sender);
                 return true;
             default:
-                $sender->sendMessage("§cUsage: /f <create|apply|applications|acceptapp|rejectapp|lff|kick|trust|untrust|audit|invite|accept|leave|disband|info|claim|unclaim|unclaimall|map|showpremiumclaims|power|points|chunk|top|order|waypoint|raid|raidstop|testwar>");
+                $sender->sendMessage("§cUsage: /f <create|apply|applications|acceptapp|rejectapp|lff|kick|trust|untrust|audit|invite|accept|leave|disband|info|claim|unclaim|unclaimall|map|shield|showpremiumclaims|power|points|chunk|top|order|waypoint|raid|raidstop|testwar>");
                 return true;
         }
+    }
+
+    /**
+     * /f shield — Faction Shield status (wiki: Base Building Guide),
+     * visible to all members. /f shield set <HH:MM> — leader-only,
+     * configures the daily 8-hour window start; refused inside the
+     * reconfiguration lockout (1h before until 1h after the window).
+     */
+    private function shieldCommand(Player $sender, string $value): void{
+        $faction = $this->plugin->getDatabase()->getFactionForPlayer($sender->getUniqueId()->toString());
+        if($faction === null){
+            $sender->sendMessage("§cYou are not in a faction.");
+            return;
+        }
+        $shield = $this->plugin->getShield();
+        $factionId = (string)$faction["faction_id"];
+        $parts = preg_split('/\s+/', trim($value)) ?: [];
+        if(strtolower((string)($parts[0] ?? "")) === "set"){
+            if(($faction["role"] ?? "") !== "leader"){
+                $sender->sendMessage("§cOnly the faction leader can configure the shield.");
+                return;
+            }
+            $minute = \Network\Core\Factions\FactionShieldRules::parseStartTime((string)($parts[1] ?? ""));
+            if($minute === null){
+                $sender->sendMessage("§cUsage: /f shield set <HH:MM> (24-hour time, e.g. 20:00).");
+                return;
+            }
+            if(!$shield->setStartMinute($factionId, $minute)){
+                $sender->sendMessage("§cShield timings cannot be changed from 1 hour before until 1 hour after the shield window.");
+                return;
+            }
+            $sender->sendMessage("§aFaction shield set to start daily at §f" . \Network\Core\Factions\FactionShieldRules::formatStartMinute($minute) . "§a (8 hours).");
+            return;
+        }
+        $status = $shield->status($factionId);
+        $start = \Network\Core\Factions\FactionShieldRules::formatStartMinute((int)$status["start_minute"]);
+        $sender->sendMessage("§6§lFACTION SHIELD §7— §f" . $faction["name"]);
+        $sender->sendMessage("§7Daily window: §f" . $start . " §7for §f8 hours§7." . ($status["configured"] ? "" : " §8(Not configured yet — default midnight. Leader: /f shield set <HH:MM>.)"));
+        if($status["active"]){
+            $sender->sendMessage("§aShield is ACTIVE §7— base claims are protected from explosive damage until §f" . date("H:i", (int)$status["window_end"]) . "§7.");
+        }else{
+            $sender->sendMessage("§7Shield is not active. Next window: §f" . date("H:i", (int)$status["next_start"]) . "§7.");
+        }
+        $sender->sendMessage("§7Custom blocks and spawners are protected from 1 hour before until 1 hour after the window. Raid and premium claims are never protected.");
     }
 }

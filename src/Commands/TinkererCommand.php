@@ -10,13 +10,13 @@ use pocketmine\player\Player;
 
 /**
  * /tinkerer — the Tinkerer's trade via CosmicEnchantService::tinker():
- * the held enchantment book becomes Secret Dust + XP, or a held special
- * set armor piece becomes a 20% Armor Set Crystal (wiki: Crystals).
- * Registered in Main.php.
+ * the held enchantment book becomes Secret Dust + XP. Tinkering set
+ * armor into crystals was removed on CosmicPE (2025-08-05 changelog)
+ * and is refused with an explanation. Registered in Main.php.
  */
 final class TinkererCommand extends Command{
     public function __construct(private Main $plugin){
-        parent::__construct("tinkerer","Trade an unwanted enchantment book for Secret Dust, or set armor for a 20% Armor Set Crystal","/tinkerer");
+        parent::__construct("tinkerer","Trade an unwanted enchantment book for Secret Dust","/tinkerer");
         $this->setPermission("originalnetwork.command");
     }
 

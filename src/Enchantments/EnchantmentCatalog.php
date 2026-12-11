@@ -12,15 +12,20 @@ final class EnchantmentCatalog{
      * CosmicPE rarity colours for enchanted-book names and enchant lore lines.
      * The wiki confirms books and gear lore are colour-coded by rarity tier
      * (wiki.cosmicpe.me/wiki/Enchanting, "Books"); the per-tier mapping below
-     * follows the palette seen in CosmicPE gameplay videos/screenshots and
-     * still needs a live screenshot check to confirm every tier.
+     * is screenshot-verified for elite (§b aqua: Trickster VII, Smoke Bomb
+     * V, Tank III, Shockwave II), ultimate (§e yellow: Guardians VII) and
+     * legendary (§6 gold: Clarity II, Enlighted I, Overload I, Death God
+     * II book title) — see docs/wiki/01-ENCHANTING-GEAR.md §1.6/§5.5 and
+     * CosmicLoreRules. Simple/unique/soul/heroic/mastery follow the book
+     * grid families (white-grey / green / pink / purple / dark red) and
+     * still need a per-tier screenshot check.
      */
     public const TIER_COLORS = [
         "simple" => "§7",
         "unique" => "§a",
         "elite" => "§b",
-        "ultimate" => "§6",
-        "legendary" => "§c",
+        "ultimate" => "§e",
+        "legendary" => "§6",
         "soul" => "§d",
         "heroic" => "§5",
         "mastery" => "§4",

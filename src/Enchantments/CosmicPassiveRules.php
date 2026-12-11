@@ -23,7 +23,10 @@ final class CosmicPassiveRules{
         // Data-driven passives from the effect registry (147 formerly
         // reference-only enchants). Ids already handled above are skipped
         // so no effect is applied twice.
-        $handled=['aquatic','glowing','obsidianshield','implants','gears','springs','curse','ender_shift'];
+        // godly_overload is excluded: it grants REAL max hearts via
+        // CosmicOverloadRules in the passive task, not absorption — the
+        // registry's old "absorption" entry was not max health.
+        $handled=['aquatic','glowing','obsidianshield','implants','gears','springs','curse','ender_shift','godly_overload'];
         foreach(CosmicEnchantEffectCalculator::passiveEffects($enchants,$handled) as $fx){
             $effects[]=['effect'=>$fx['effect'],'amplifier'=>$fx['amplifier']];
         }

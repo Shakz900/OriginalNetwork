@@ -20,15 +20,22 @@ final class CringeBowListener implements Listener{
         if(!$shooter instanceof Human || !$projectile instanceof Arrow){
             return;
         }
-        $level = CosmicEnchantItemCodec::readItem($event->getBow())["cringe"] ?? 0;
-        if($level < 1){
+        if(!CringeRules::shouldReplace(CosmicEnchantItemCodec::readItem($event->getBow()))){
             return;
         }
 
         $firework = new CringeArrow($projectile->getLocation(), $shooter, $projectile->isCritical());
+        // Copy everything a real arrow needs: motion, damage, knockback,
+        // critical (constructor), owner (constructor), fire state.
+        // Gravity/drag are class-level Arrow physics, identical for both.
+        // Pickup is deliberately NONE: a firework arrow cannot be picked
+        // up as a normal arrow afterwards.
         $firework->setMotion($projectile->getMotion());
         $firework->setBaseDamage($projectile->getBaseDamage());
         $firework->setPunchKnockback($projectile->getPunchKnockback());
+        if($projectile->isOnFire()){
+            $firework->setOnFire($projectile->getFireTicks() > 0 ? (int)ceil($projectile->getFireTicks() / 20) : 1);
+        }
         $firework->setPickupMode(Arrow::PICKUP_NONE);
         $event->setProjectile($firework);
     }

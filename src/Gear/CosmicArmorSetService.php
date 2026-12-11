@@ -57,15 +57,22 @@ final class CosmicArmorSetService{
      * @var array<string, array<string, float>>
      */
     public const CRYSTAL_BONUS = [
+        // Wiki (Crystals), exact numbers. Ability bonuses are stored as
+        // proc_bonus (a generic proc/effectiveness boost, the same
+        // convention as Engineer): Dimensional Traveler +20% Dimensional
+        // Shift, Yeti +2% Sugar Burst, Mother of Yijki +20% Revenge of
+        // Yijki. Immunities are chance rolls (0.10 = 10%): Dragon Slayer
+        // +10% Silence Immunity +10% Freeze Immunity, Ranger +10%
+        // Teleblock Immunity. Phantom +12.5% matches the 2025-02-07 buff.
         "phantom" => ["outgoing" => 0.125],
         "engineer" => ["incoming" => 0.09, "proc_bonus" => 0.20],
-        "dimensional_traveler" => ["outgoing" => 0.075],
-        "dragon_slayer" => ["outgoing" => 0.03, "incoming" => 0.05],
+        "dimensional_traveler" => ["outgoing" => 0.075, "proc_bonus" => 0.20],
+        "dragon_slayer" => ["outgoing" => 0.03, "incoming" => 0.05, "silence_immunity" => 0.10, "freeze_immunity" => 0.10],
         "koth" => ["outgoing" => 0.05, "pve" => 0.125],
-        "ranger" => ["bow_outgoing" => 0.06, "bow_incoming" => 0.05],
+        "ranger" => ["bow_outgoing" => 0.06, "bow_incoming" => 0.05, "teleblock_immunity" => 0.10],
         "supreme" => ["outgoing" => 0.03],
-        "yeti" => ["outgoing" => 0.025, "incoming" => 0.025],
-        "mother_of_yijki" => ["incoming" => 0.05],
+        "yeti" => ["outgoing" => 0.025, "incoming" => 0.025, "proc_bonus" => 0.02],
+        "mother_of_yijki" => ["incoming" => 0.05, "proc_bonus" => 0.20],
     ];
 
     /**
@@ -103,13 +110,16 @@ final class CosmicArmorSetService{
         $items = [VanillaItems::DIAMOND_HELMET(),VanillaItems::DIAMOND_CHESTPLATE(),VanillaItems::DIAMOND_LEGGINGS(),VanillaItems::DIAMOND_BOOTS()];
         $slots = ["HELMET","CHESTPLATE","LEGGINGS","BOOTS"];
         foreach($items as $index => $item){
-            $item->setCustomName($definition["color"]."§l".$definition["name"]." ".$slots[$index]);
+            // CosmicPE display name: gold + aqua [enchant count], rendered
+            // by writeItem from the plain base name ("Phantom Helmet").
+            // The set colour stays in the "Set:" lore line below.
             $item->setLore(["§7Cosmic Custom Armor Set","§fSet: ".$definition["color"].$definition["name"],"§7Full-set bonus: ".$definition["description"],"§eActive skill: §f".$definition["skill"]." §7— /gset skill (45s cooldown)","§8Equip all four matching pieces."]);
             $item->addEnchantment(new EnchantmentInstance(VanillaEnchantments::PROTECTION(),4));
             $item->addEnchantment(new EnchantmentInstance(VanillaEnchantments::UNBREAKING(),3));
             // Set membership is stored in NBT (CosmicEnchantItemCodec), never
             // as a visible §0[...] lore line.
             \Network\Core\Enchantments\CosmicEnchantItemCodec::markSet($item, $id);
+            \Network\Core\Enchantments\CosmicEnchantItemCodec::writeItem($item, [], [], $definition["name"] . " " . ucfirst(strtolower($slots[$index])));
         }
         return $items;
     }
@@ -149,13 +159,31 @@ final class CosmicArmorSetService{
      * @return array<string, float>
      */
     public static function getCrystalBonuses(Human $player): array{
-        $totals=["outgoing"=>0.0,"incoming"=>0.0,"bow_outgoing"=>0.0,"bow_incoming"=>0.0,"proc_bonus"=>0.0,"pve"=>0.0];
+        $totals=["outgoing"=>0.0,"incoming"=>0.0,"bow_outgoing"=>0.0,"bow_incoming"=>0.0,"proc_bonus"=>0.0,"pve"=>0.0,"silence_immunity"=>0.0,"freeze_immunity"=>0.0,"teleblock_immunity"=>0.0];
         foreach($player->getArmorInventory()->getContents() as $item){
             foreach(\Network\Core\Enchantments\CosmicEnchantItemCodec::readCrystalBonuses($item) as $key=>$value){
                 if(isset($totals[$key])){$totals[$key]+=(float)$value;}
             }
         }
         return $totals;
+    }
+
+    /**
+     * Chance (0.0-1.0) that a player's Armor Set Crystals resist a named
+     * immunity roll (silence_immunity / freeze_immunity /
+     * teleblock_immunity, wiki: Crystals). Immunities sum across worn
+     * crystalled pieces, capped at 100% — a plugin interpretation; the
+     * wiki does not say whether they stack.
+     */
+    public static function crystalImmunityChance(Human $player, string $key): float{
+        $bonuses = self::getCrystalBonuses($player);
+        return min(1.0, max(0.0, (float)($bonuses[$key] ?? 0.0)));
+    }
+
+    /** Roll one crystal immunity chance; true when the effect is resisted. */
+    public static function crystalImmunityResists(Human $player, string $key): bool{
+        $chance = self::crystalImmunityChance($player, $key);
+        return $chance > 0.0 && mt_rand() / mt_getrandmax() < $chance;
     }
 
     /**

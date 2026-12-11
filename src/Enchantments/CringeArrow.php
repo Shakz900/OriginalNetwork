@@ -28,7 +28,8 @@ final class CringeArrow extends Arrow{
     }
 
     protected function getInitialSizeInfo() : EntitySizeInfo{
-        return new EntitySizeInfo(0.30, 0.32);
+        [$width, $height] = CringeRules::hitboxSize();
+        return new EntitySizeInfo($width, $height);
     }
 
     private static function makeFireworkExplosion() : FireworkRocketExplosion{
@@ -63,11 +64,18 @@ final class CringeArrow extends Arrow{
     }
 
     protected function onHit(ProjectileHitEvent $event) : void{
-        parent::onHit($event);
-        if($this->isClosed()){
-            return;
-        }
-        $position = $event->getRayTraceResult()->hitVector;
+        // Spawn the burst BEFORE parent::onHit(): Arrow::onHit() applies
+        // damage and closes/despawns the arrow, so the old order (parent
+        // first, then isClosed() check) meant the burst almost never fired.
+        // The ray trace can be null — fall back to the arrow's position
+        // instead of fataling.
+        $rayTrace = $event->getRayTraceResult();
+        $fallback = $this->getPosition()->asVector3();
+        [$x, $y, $z] = CringeRules::burstPosition(
+            $rayTrace !== null ? [$rayTrace->hitVector->x, $rayTrace->hitVector->y, $rayTrace->hitVector->z] : null,
+            [$fallback->x, $fallback->y, $fallback->z]
+        );
+        $position = new \pocketmine\math\Vector3($x, $y, $z);
         $burst = new CringeBurst($this->getLocation(), 1, [self::makeFireworkExplosion()]);
         $this->getWorld()->addEntity($burst);
         $burst->spawnToAll();
@@ -79,5 +87,7 @@ final class CringeArrow extends Arrow{
         $world->addParticle($position->add(0.0, 0.18, 0.0), new FlameParticle());
         $world->addParticle($position->add(0.12, 0.0, 0.0), new SmokeParticle());
         $world->addSound($position, new FireworkExplosionSound());
+
+        parent::onHit($event);
     }
 }

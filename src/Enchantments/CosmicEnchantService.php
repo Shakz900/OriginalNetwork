@@ -104,7 +104,7 @@ final class CosmicEnchantService{
         $level=random_int(1,$definition->maximumLevel);
         $success=random_int(45,100);
         $destroy=random_int(0,25);
-        $book=CosmicEnchantItemCodec::makeBook($definition->id,$level,$success,$destroy,$definition->name,$tier,$definition->maximumLevel);
+        $book=CosmicEnchantItemCodec::makeBook($definition->id,$level,$success,$destroy,$definition->name,$tier,$definition->maximumLevel, $definition->slot, $definition->description);
         $remaining=$held->getCount()-1;
         if($remaining<=0){$inventory->setItemInHand(VanillaItems::AIR());}
         else{$held->setCount($remaining);$inventory->setItemInHand($held);}
@@ -117,28 +117,33 @@ final class CosmicEnchantService{
     }
 
 
-    private function isSlotCompatible(\pocketmine\item\Item $item, string $slotMetadata) : bool{
-        $tokens = preg_split('/\s+and\s+/i', trim($slotMetadata)) ?: [];
-        foreach($tokens as $token){
-            $compatible = match(trim($token)){
-                "Armor" => $item instanceof Armor,
-                "Helmet" => $item instanceof Armor && $item->getArmorSlot() === ArmorInventory::SLOT_HEAD,
-                "Chestplate" => $item instanceof Armor && $item->getArmorSlot() === ArmorInventory::SLOT_CHEST,
-                "Leggings" => $item instanceof Armor && $item->getArmorSlot() === ArmorInventory::SLOT_LEGS,
-                "Boots" => $item instanceof Armor && $item->getArmorSlot() === ArmorInventory::SLOT_FEET,
-                "Axe" => $item instanceof Axe,
-                "Sword" => $item instanceof Sword,
-                "Bow" => $item instanceof Bow,
-                "Pickaxe" => $item instanceof Pickaxe,
-                "Tool" => $item instanceof Tool || $item instanceof Hoe || $item instanceof Shovel,
-                "Weapon" => $item instanceof Sword || $item instanceof Axe || $item instanceof Bow,
-                default => false
+    /**
+     * Item kind for the pure slot-compatibility check. Drag-apply and
+     * /ces apply share this path via CosmicEnchantApplyOutcome — one
+     * implementation, not two.
+     */
+    private static function itemKind(\pocketmine\item\Item $item) : string{
+        if($item instanceof Armor){
+            return match($item->getArmorSlot()){
+                ArmorInventory::SLOT_HEAD => "helmet",
+                ArmorInventory::SLOT_CHEST => "chestplate",
+                ArmorInventory::SLOT_LEGS => "leggings",
+                ArmorInventory::SLOT_FEET => "boots",
+                default => "armor",
             };
-            if($compatible){
-                return true;
-            }
         }
-        return false;
+        if($item instanceof Sword){ return "sword"; }
+        if($item instanceof Axe){ return "axe"; }
+        if($item instanceof Bow){ return "bow"; }
+        if($item instanceof Pickaxe){ return "pickaxe"; }
+        if($item instanceof Hoe){ return "hoe"; }
+        if($item instanceof Shovel){ return "shovel"; }
+        if($item instanceof Tool){ return "tool"; }
+        return "other";
+    }
+
+    private function isSlotCompatible(\pocketmine\item\Item $item, string $slotMetadata) : bool{
+        return CosmicEnchantApplyOutcome::isSlotCompatible($slotMetadata, self::itemKind($item));
     }
     public function apply(Player $player,int $targetSlot):void{
         $inventory=$player->getInventory();
@@ -214,7 +219,9 @@ final class CosmicEnchantService{
         // book is consumed so a failed check does not eat the book.
         $soulCost=0;
         if($definition->tier===EnchantmentTier::SOUL){
-            $soulCost=50*$data["level"];
+            // Soul Master on the item being enchanted raises the cost
+            // (+10% per Soul Master level) — see calculator docblock.
+            $soulCost=CosmicEnchantEffectCalculator::soulApplyCost((int)$data["level"], (int)($current["soul_master"] ?? 0));
             if(CosmicEnchantItemCodec::totalSoulCharges($player)<$soulCost){
                 $player->sendMessage("§cSoul enchantment needs ".$soulCost." souls in soul gems in your inventory.");
                 return;
@@ -227,7 +234,18 @@ final class CosmicEnchantService{
         $keepBook=mt_rand()/mt_getrandmax()< \Network\Core\Player\RankService::bookKeepChance($rank);
         if(!$keepBook){$inventory->setItemInHand(VanillaItems::AIR());}
         $successChance=(int)$data["success"]+(int)round(\Network\Core\Player\RankService::bookSuccessBonus($rank)*100);
-        if(random_int(1,100)<=$successChance){
+        // One shared outcome resolution for /ces apply AND drag-apply —
+        // see CosmicEnchantApplyOutcome (unit-tested in tests/run.php).
+        $outcome=CosmicEnchantApplyOutcome::resolve(
+            $successChance,
+            (int)$data["destroy"],
+            random_int(1,100),
+            random_int(1,100),
+            \Network\Core\Player\RankService::bookDestroySaveChance($rank),
+            mt_rand()/mt_getrandmax(),
+            CosmicEnchantItemCodec::isProtected($target)
+        );
+        if($outcome===CosmicEnchantApplyOutcome::SUCCESS){
             // Wiki: applying a heroic enchantment removes the respective
             // primary-tier enchantment from the item.
             if($definition->tier===EnchantmentTier::HEROIC){
@@ -240,20 +258,18 @@ final class CosmicEnchantService{
             $player->sendMessage("§aSUCCESS! §f".$definition->name." ".$data["level"]." §7was applied.".($keepBook?" §7(Heroic rank: the book was not consumed.)":""));
             return;
         }
-        if($data["destroy"]>0&&random_int(1,100)<=$data["destroy"]){
+        if($outcome===CosmicEnchantApplyOutcome::RANK_SAVED){
             // Wiki (Player Ranks): Heroic+ has a 10% chance to not destroy
             // the item when an enchanted book attempts to destroy it.
-            if(mt_rand()/mt_getrandmax()< \Network\Core\Player\RankService::bookDestroySaveChance($rank)){
-                $player->sendMessage("§eThe enchant failed, but your Heroic rank saved the item from destruction.");
-            }elseif(CosmicEnchantItemCodec::isProtected($target)){
-                $inventory->setItem($targetSlot,CosmicEnchantItemCodec::removeProtection($target));
-                $player->sendMessage("§eThe enchant failed, but the item's White Scroll was consumed to protect it.");
-                // Quest: Saving Grace — Break 3 Whitescrolls.
-                $this->plugin->getQuests()->recordEvent($player->getUniqueId()->toString(),\Network\Core\Player\QuestService::EVENT_WHITE_SCROLL_BREAK,1);
-            }else{
-                $inventory->setItem($targetSlot,VanillaItems::AIR());
-                $player->sendMessage("§cFAILED! The item was destroyed by the book.");
-            }
+            $player->sendMessage("§eThe enchant failed, but your Heroic rank saved the item from destruction.");
+        }elseif($outcome===CosmicEnchantApplyOutcome::PROTECTED){
+            $inventory->setItem($targetSlot,CosmicEnchantItemCodec::removeProtection($target));
+            $player->sendMessage("§eThe enchant failed, but the item's White Scroll was consumed to protect it.");
+            // Quest: Saving Grace — Break 3 Whitescrolls.
+            $this->plugin->getQuests()->recordEvent($player->getUniqueId()->toString(),\Network\Core\Player\QuestService::EVENT_WHITE_SCROLL_BREAK,1);
+        }elseif($outcome===CosmicEnchantApplyOutcome::DESTROYED){
+            $inventory->setItem($targetSlot,VanillaItems::AIR());
+            $player->sendMessage("§cFAILED! The item was destroyed by the book.");
         }else{
             $player->sendMessage("§cThe enchantment book failed. Your item survived.");
         }
@@ -298,8 +314,14 @@ final class CosmicEnchantService{
         $target=$inventory->getItem($targetSlot);
         if(!$target instanceof Durable){$player->sendMessage("§cOrbs can only be applied to weapons and armor.");return;}
         $capacity=CosmicEnchantItemCodec::getItemCapacity($target,(int)$this->plugin->getConfig()->getNested("enchantments.maximum-active-per-item",9));
-        if($capacity>=16){$player->sendMessage("§cThis item already has the maximum 16 custom enchantment slots (18 on special G-set gear).");return;}
+        // Wiki (G-Set Creation): orbs add up to 7 slots — 9 -> 16, or 18
+        // on rare special gear. A rated orb rolls its % success rate; the
+        // orb is consumed on failure (like a failed crystal application).
+        $max=CosmicEnchantItemCodec::maxEnchantCapacity($target);
+        if($capacity>=$max){$player->sendMessage("§cThis item already has the maximum ".$max." custom enchantment slots (18 on special G-set gear).");return;}
+        $rate=CosmicEnchantItemCodec::readEnchantmentOrbRate($orb);
         $inventory->setItemInHand($orb->getCount()<=1?VanillaItems::AIR():$orb->setCount($orb->getCount()-1));
+        if($rate!==null && random_int(1,100)>$rate){$player->sendMessage("§cThe Enchantment Orb failed (".$rate."% success rate) and was consumed.");return;}
         $inventory->setItem($targetSlot,CosmicEnchantItemCodec::applyCapacityOrb($target,$capacity+1));
         $player->sendMessage("§aEnchantment Orb applied. Slot capacity: ".$capacity." → ".($capacity+1).".");
     }
@@ -314,7 +336,7 @@ final class CosmicEnchantService{
         if($definition===null){return;}
         $inventory->setItemInHand($dust->getCount()<=1?VanillaItems::AIR():$dust->setCount($dust->getCount()-1));
         $data["success"]=min(100,$data["success"]+$bonus);
-        $inventory->setItem($bookSlot,CosmicEnchantItemCodec::makeBook($definition->id,$data["level"],$data["success"],$data["destroy"],$definition->name,$definition->tier->value,$definition->maximumLevel));
+        $inventory->setItem($bookSlot,CosmicEnchantItemCodec::makeBook($definition->id,$data["level"],$data["success"],$data["destroy"],$definition->name,$definition->tier->value,$definition->maximumLevel, $definition->slot, $definition->description));
         $player->sendMessage("§aMagic Dust applied. Success rate is now ".$data["success"]."%.");
     }
 
@@ -326,9 +348,17 @@ final class CosmicEnchantService{
         if($data===null){$player->sendMessage("§cThat slot does not contain a revealed enchanted book.");return;}
         $definition=$this->plugin->getEnchantments()->get($data["id"]);
         if($definition===null){return;}
+        // Wiki (G-Set Creation): each enchantment tier has its own
+        // Randomization Scroll; a Godly Randomization Scroll works on all
+        // tiers. A legacy untiered scroll works on any book.
+        $scrollTier=CosmicEnchantItemCodec::readRandomizationScrollTier($scroll);
+        if($scrollTier!==null && $scrollTier!=="godly" && $scrollTier!==$definition->tier->value){
+            $player->sendMessage("§cThat scroll only rerolls ".ucfirst($scrollTier)." books. Use a ".ucfirst($definition->tier->value)." or Godly Randomization Scroll.");
+            return;
+        }
         $inventory->setItemInHand($scroll->getCount()<=1?VanillaItems::AIR():$scroll->setCount($scroll->getCount()-1));
         $success=random_int(45,100);$destroy=random_int(0,25);
-        $inventory->setItem($bookSlot,CosmicEnchantItemCodec::makeBook($definition->id,$data["level"],$success,$destroy,$definition->name,$definition->tier->value,$definition->maximumLevel));
+        $inventory->setItem($bookSlot,CosmicEnchantItemCodec::makeBook($definition->id,$data["level"],$success,$destroy,$definition->name,$definition->tier->value,$definition->maximumLevel, $definition->slot, $definition->description));
         $player->sendMessage("§dRates rerolled: §a".$success."% success §8/ §c".$destroy."% destruction.");
         // Quest: Randomization II/III — Use 10/20 Randomization Scrolls.
         $this->plugin->getQuests()->recordEvent($player->getUniqueId()->toString(),\Network\Core\Player\QuestService::EVENT_RANDOMIZATION,1);
@@ -374,9 +404,12 @@ final class CosmicEnchantService{
         unset($enchantments[$id]);
         $inventory->setItemInHand($scroll->getCount()<=1?VanillaItems::AIR():$scroll->setCount($scroll->getCount()-1));
         $inventory->setItem($targetSlot,CosmicEnchantItemCodec::writeItem($target,$enchantments,$this->tiersFor($enchantments)));
-        $book=CosmicEnchantItemCodec::makeBook($id,$level,100,100,$definition->name,$definition->tier->value,$definition->maximumLevel);
+        // Wiki (G-Set Creation): the extracted book carries "the same
+        // success rate stated on the scroll, 100% destroy rate".
+        $rate=CosmicEnchantItemCodec::readBlackScrollRate($scroll);
+        $book=CosmicEnchantItemCodec::makeBook($id,$level,$rate,100,$definition->name,$definition->tier->value,$definition->maximumLevel, $definition->slot, $definition->description);
         foreach($inventory->addItem($book) as $leftover){$player->getWorld()->dropItem($player->getPosition(),$leftover);}
-        $player->sendMessage("§8Black Scroll extracted §f".$definition->name." ".$level."§8 into a guaranteed-success book. §cWarning: this book has a 100% destroy rate (wiki).");
+        $player->sendMessage("§8Black Scroll extracted §f".$definition->name." ".$level."§8 into a book (".$rate."% success). §cWarning: this book has a 100% destroy rate (wiki).");
     }
 
     public function extractHeroic(Player $player,int $targetSlot):void{
@@ -398,7 +431,7 @@ final class CosmicEnchantService{
         $inventory->setItemInHand($scroll->getCount()<=1?VanillaItems::AIR():$scroll->setCount($scroll->getCount()-1));
         $inventory->setItem($targetSlot,CosmicEnchantItemCodec::writeItem($target,$enchantments,$this->tiersFor($enchantments)));
         $success=random_int($range["min"],$range["max"]);
-        $book=CosmicEnchantItemCodec::makeBook($id,$level,$success,0,$definition->name,$definition->tier->value,$definition->maximumLevel);
+        $book=CosmicEnchantItemCodec::makeBook($id,$level,$success,0,$definition->name,$definition->tier->value,$definition->maximumLevel, $definition->slot, $definition->description);
         foreach($inventory->addItem($book) as $leftover){$player->getWorld()->dropItem($player->getPosition(),$leftover);}
         $player->sendMessage("§5Heroic Black Scroll extracted §f".$definition->name." ".$level."§5 into a book (".$success."% success).");
     }
@@ -418,7 +451,7 @@ final class CosmicEnchantService{
         $inventory->setItemInHand($scroll->getCount()<=1?VanillaItems::AIR():$scroll->setCount($scroll->getCount()-1));
         $inventory->setItem($targetSlot,CosmicEnchantItemCodec::writeItem($target,$enchantments,$this->tiersFor($enchantments)));
         $success=random_int($range["min"],$range["max"]);
-        $book=CosmicEnchantItemCodec::makeBook($id,$level,$success,0,$definition->name,$definition->tier->value,$definition->maximumLevel);
+        $book=CosmicEnchantItemCodec::makeBook($id,$level,$success,0,$definition->name,$definition->tier->value,$definition->maximumLevel, $definition->slot, $definition->description);
         foreach($inventory->addItem($book) as $leftover){$player->getWorld()->dropItem($player->getPosition(),$leftover);}
         $player->sendMessage("§6Godly Black Scroll extracted §f".$definition->name." ".$level."§6 into a book (".$success."% success).");
     }
@@ -432,6 +465,148 @@ final class CosmicEnchantService{
         $inventory->setItemInHand($shard->getCount()<=1?VanillaItems::AIR():$shard->setCount($shard->getCount()-1));
         $inventory->setItem($bookSlot,CosmicEnchantItemCodec::markBookWithMasteryShard($target));
         $player->sendMessage("§dMastery Shard applied. This book can now be used on mastery-kit items.");
+    }
+
+    /**
+     * Armor Set Crystal — ONE implementation shared by /ces crystalapply
+     * and the drag-apply listener (drag the crystal onto an armor piece).
+     * Moved here from EnchantCommand so the command and the drag path
+     * cannot drift apart. The crystal is only consumed when the roll
+     * passes and the codec confirms the crystal slot was written.
+     */
+    public function applyArmorSetCrystal(Player $player, int $slot) : void{
+        $inventory = $player->getInventory();
+        $crystal = $inventory->getItemInHand();
+        if(!CosmicEnchantItemCodec::isArmorSetCrystalItem($crystal) || $slot < 0 || $slot >= 36 || $slot === $inventory->getHeldItemIndex()){
+            $player->sendMessage("§cHold an Armor Set Crystal and choose another inventory slot.");
+            return;
+        }
+        $target = $inventory->getItem($slot);
+        $enchants = CosmicEnchantItemCodec::readItem($target);
+        foreach($enchants as $id => $level){
+            $definition = $this->plugin->getEnchantments()->get($id);
+            if($definition?->tier === EnchantmentTier::MASTERY){ $player->sendMessage("§cMastery enchantments block Armor Set Crystals on the same item."); return; }
+        }
+        if(!$target instanceof \pocketmine\item\Armor || CosmicEnchantItemCodec::readSetId($target) !== null || CosmicEnchantItemCodec::isOmni($target)){
+            $player->sendMessage("§cChoose a plain (non-set) durable armor piece. Crystals cannot be applied to named set pieces or Omni armor.");
+            return;
+        }
+        if(CosmicEnchantItemCodec::hasArmorSetCrystal($target) || CosmicEnchantItemCodec::hasAntiMKitCrystal($target)){ $player->sendMessage("§cThat piece already has a crystal (1 crystal per piece)."); return; }
+        $setId = CosmicEnchantItemCodec::readArmorSetCrystalSetId($crystal);
+        // Crystals carrying a success rate (e.g. event crystals) roll it:
+        // a failed roll consumes the crystal and applies nothing.
+        // Crystals without a stored rate (e.g. admin-issued) apply at
+        // 100%. The Crystal Golem pet adds its pending bonus (+0.5% per
+        // pet level, up to +5%) to the roll, consumed exactly once.
+        $successRate = CosmicEnchantItemCodec::readArmorSetCrystalSuccessRate($crystal);
+        if($successRate !== null){
+            $petBonus = $this->plugin->getPets()->consumePendingBonus($player->getUniqueId()->toString(), "next_crystal_bonus");
+            $effectiveRate = (int)min(100, $successRate + $petBonus);
+            if(mt_rand(1, 100) > $effectiveRate){
+                $inventory->setItemInHand($crystal->getCount() <= 1 ? VanillaItems::AIR() : $crystal->setCount($crystal->getCount() - 1));
+                $player->sendMessage("§cThe Armor Set Crystal shattered — its " . $effectiveRate . "% success roll failed. The armor piece is unchanged.");
+                return;
+            }
+        }
+        $result = CosmicEnchantItemCodec::applyArmorSetCrystal($target, $setId, $successRate);
+        if(!CosmicEnchantItemCodec::hasArmorSetCrystal($result)){ $player->sendMessage("§cThat crystal could not be applied (unknown set on the crystal, or the piece already has a crystal)."); return; }
+        $inventory->setItemInHand($crystal->getCount() <= 1 ? VanillaItems::AIR() : $crystal->setCount($crystal->getCount() - 1));
+        $inventory->setItem($slot, $result);
+        $player->sendMessage("§bArmor Set Crystal applied" . ($setId !== null ? " (§f" . ucwords(str_replace("_", " ", $setId)) . "§b bonuses)" : "") . ".");
+    }
+
+    /**
+     * Omni Crystal — previously the item existed but NO apply path existed
+     * at all (applyOmniCrystal in the codec had zero callers). Now:
+     * /ces omniapply <slot> and dragging the crystal onto an armor piece.
+     * Rejects named set pieces (including Ancient) and already-Omni pieces,
+     * per the codec's wiki note. The crystal is consumed only on success.
+     */
+    public function applyOmniCrystal(Player $player, int $slot) : void{
+        $inventory = $player->getInventory();
+        $crystal = $inventory->getItemInHand();
+        if(!CosmicEnchantItemCodec::isOmniCrystalItem($crystal) || $slot < 0 || $slot >= 36 || $slot === $inventory->getHeldItemIndex()){
+            $player->sendMessage("§cHold an Omni Crystal and choose another inventory slot.");
+            return;
+        }
+        $target = $inventory->getItem($slot);
+        if(!$target instanceof \pocketmine\item\Armor){
+            $player->sendMessage("§cOmni Crystals can only be applied to armor pieces.");
+            return;
+        }
+        if(CosmicEnchantItemCodec::isOmni($target)){ $player->sendMessage("§cThat piece is already Omni armor."); return; }
+        if(CosmicEnchantItemCodec::readSetId($target) !== null){ $player->sendMessage("§cOmni Crystals cannot be applied to named set pieces (including Ancient)."); return; }
+        $result = CosmicEnchantItemCodec::applyOmniCrystal($target);
+        if(!CosmicEnchantItemCodec::isOmni($result)){ $player->sendMessage("§cThat crystal could not be applied."); return; }
+        $inventory->setItemInHand($crystal->getCount() <= 1 ? VanillaItems::AIR() : $crystal->setCount($crystal->getCount() - 1));
+        $inventory->setItem($slot, $result);
+        $player->sendMessage("§dOmni Crystal applied — that piece now counts as any set piece for full-set bonuses.");
+    }
+
+    /**
+     * Anti M-Kit Crystal (wiki: Crystals). One crystal per piece, never
+     * on M-Kit armor (armor carrying mastery enchants). Negates the
+     * enemy mastery enchants of its type while the wearer is not
+     * silenced (Blackout disables it). Same shape as the armor-set
+     * crystal apply: /ces antimkitapply <slot> and drag-apply.
+     */
+    public function applyAntiMKitCrystal(Player $player, int $slot) : void{
+        $inventory = $player->getInventory();
+        $crystal = $inventory->getItemInHand();
+        if(!CosmicEnchantItemCodec::isAntiMKitCrystalItem($crystal) || $slot < 0 || $slot >= 36 || $slot === $inventory->getHeldItemIndex()){
+            $player->sendMessage("§cHold an Anti M-Kit Crystal and choose another inventory slot.");
+            return;
+        }
+        $target = $inventory->getItem($slot);
+        $enchants = CosmicEnchantItemCodec::readItem($target);
+        foreach($enchants as $id => $level){
+            $definition = $this->plugin->getEnchantments()->get($id);
+            if($definition?->tier === EnchantmentTier::MASTERY){ $player->sendMessage("§cAnti M-Kit Crystals cannot be applied to M-Kit armor."); return; }
+        }
+        if(!$target instanceof \pocketmine\item\Armor){
+            $player->sendMessage("§cChoose an armor piece. Anti M-Kit Crystals can only be applied to armor.");
+            return;
+        }
+        if(CosmicEnchantItemCodec::hasArmorSetCrystal($target) || CosmicEnchantItemCodec::hasAntiMKitCrystal($target)){ $player->sendMessage("§cThat piece already has a crystal (1 crystal per piece)."); return; }
+        $type = CosmicEnchantItemCodec::readAntiMKitCrystalType($crystal);
+        if($type === null){ $player->sendMessage("§cThat crystal has no type."); return; }
+        $result = CosmicEnchantItemCodec::applyAntiMKitCrystal($target, $type);
+        if(!CosmicEnchantItemCodec::hasAntiMKitCrystal($result)){ $player->sendMessage("§cThat crystal could not be applied."); return; }
+        $inventory->setItemInHand($crystal->getCount() <= 1 ? VanillaItems::AIR() : $crystal->setCount($crystal->getCount() - 1));
+        $inventory->setItem($slot, $result);
+        $player->sendMessage("§5Anti M-Kit Crystal applied §7(" . ucwords(str_replace("_", " ", $type)) . " — negates its enemy mastery enchants).");
+    }
+
+    /**
+     * Crystal Extractor (wiki: Crystals). Drag the extractor (or
+     * /ces extractcrystal <slot>) onto an armor piece: the piece's
+     * crystal comes back as an item at the rate stored when it was
+     * applied, and the piece is left crystal-free (NBT + lore fully
+     * removed). Omni Crystals cannot be extracted — they are a flag,
+     * not a crystal item.
+     */
+    public function extractCrystal(Player $player, int $slot) : void{
+        $inventory = $player->getInventory();
+        $extractor = $inventory->getItemInHand();
+        if(!CosmicEnchantItemCodec::isCrystalExtractorItem($extractor) || $slot < 0 || $slot >= 36 || $slot === $inventory->getHeldItemIndex()){
+            $player->sendMessage("§cHold a Crystal Extractor and choose another inventory slot.");
+            return;
+        }
+        $target = $inventory->getItem($slot);
+        if(!$target instanceof \pocketmine\item\Armor){
+            $player->sendMessage("§cChoose an armor piece to extract from.");
+            return;
+        }
+        if(CosmicEnchantItemCodec::isOmni($target) && !CosmicEnchantItemCodec::hasArmorSetCrystal($target) && !CosmicEnchantItemCodec::hasAntiMKitCrystal($target)){
+            $player->sendMessage("§cOmni Crystals cannot be extracted.");
+            return;
+        }
+        [$result, $crystal] = CosmicEnchantItemCodec::removeCrystal($target);
+        if($crystal === null){ $player->sendMessage("§cThat piece has no crystal to extract."); return; }
+        $inventory->setItemInHand($extractor->getCount() <= 1 ? VanillaItems::AIR() : $extractor->setCount($extractor->getCount() - 1));
+        $inventory->setItem($slot, $result);
+        foreach($inventory->addItem($crystal) as $leftover){ $player->getWorld()->dropItem($player->getPosition(), $leftover); }
+        $player->sendMessage("§5Crystal extracted §7— the piece is crystal-free and the crystal is back in your inventory.");
     }
 
     // ------------------------------------------------------------ tinkerer ---
@@ -475,38 +650,16 @@ final class CosmicEnchantService{
     }
 
     /**
-     * Wiki (Crystals): "Tinkering any piece of special set armor will
-     * award a 20% success rate Armor Crystal." The held special-set armor
-     * piece is consumed and the player receives an Armor Set Crystal for
-     * that set carrying a 20% success rate (rolled when it is applied
-     * with /ces crystalapply). Returns false when the player is not
-     * holding a special set armor piece.
-     */
-    public function tinkerArmor(Player $player): bool{
-        $inventory = $player->getInventory();
-        $held = $inventory->getItemInHand();
-        $setId = CosmicEnchantItemCodec::readSetId($held);
-        if($setId === null){
-            $player->sendMessage("§cHold a piece of special set armor to tinker it.");
-            return false;
-        }
-        if(!$held instanceof \pocketmine\item\Armor){
-            $player->sendMessage("§cOnly special set armor pieces can be tinkered into a crystal.");
-            return false;
-        }
-        $setName = \Network\Core\Gear\CosmicArmorSetService::all()[$setId]["name"] ?? ucwords(str_replace("_", " ", $setId));
-        $inventory->setItemInHand($held->getCount() <= 1 ? VanillaItems::AIR() : $held->setCount($held->getCount() - 1));
-        $crystal = CosmicEnchantItemCodec::makeArmorSetCrystal($setId, 20);
-        foreach($inventory->addItem($crystal) as $leftover){ $player->getWorld()->dropItem($player->getPosition(), $leftover); }
-        $player->sendMessage("§6TINKERED §7— §f" . $setName . " armor §7became a §b" . $setName . " Armor Set Crystal §7(§f20% success rate§7). Apply it with §f/ces crystalapply <slot>§7.");
-        return true;
-    }
-
-    /**
-     * The Tinkerer's trade, for the spawn NPC tap and /tinkerer: books
-     * become Secret Dust + XP, special set armor becomes a 20% Armor Set
-     * Crystal. Returns false (with an explanation) when the held item is
-     * neither.
+     * REMOVED 2026-12-11: tinkering special set armor into a 20%
+     * Armor Set Crystal was removed by CosmicPE (changelog 2025-08-05:
+     * "Removed the ability to /tinker armor set pieces into single
+     * crystals to ensure steady map progression"). Conflict recorded:
+     * the older Crystals wiki page still says tinkering awards it —
+     * the later changelog wins for the current game. The Tinkerer now
+     * only trades books for Secret Dust; set armor is refused with
+     * this explanation instead of silently doing nothing.
+     * Armor Set Crystals still exist from events, End, bosses, ruins,
+     * /bah, lootboxes and Cosmic Crates.
      */
     public function tinker(Player $player): bool{
         $held = $player->getInventory()->getItemInHand();
@@ -514,9 +667,10 @@ final class CosmicEnchantService{
             return $this->tinkerBook($player);
         }
         if(CosmicEnchantItemCodec::readSetId($held) !== null){
-            return $this->tinkerArmor($player);
+            $player->sendMessage("§cSet armor can no longer be tinkered into crystals (removed on CosmicPE 2025-08-05 to keep map progression steady). Crystals come from events, the End, bosses, ruins, /bah, lootboxes and Cosmic Crates.");
+            return false;
         }
-        $player->sendMessage("§6Tinkerer: §7hold an enchantment book to trade it for Secret Dust, or a piece of special set armor to tinker it into a 20% Armor Set Crystal.");
+        $player->sendMessage("§6Tinkerer: §7hold an enchantment book to trade it for Secret Dust.");
         return false;
     }
 
@@ -620,7 +774,7 @@ final class CosmicEnchantService{
         $inventory->setItem($slotB, $itemB->getCount() <= 1 ? VanillaItems::AIR() : $itemB->setCount($itemB->getCount() - 1));
         $success = min(100, max(0, (int)round(($dataA["success"] + $dataB["success"]) * 0.25)));
         $destroy = min(100, max(0, (int)round((($dataA["destroy"] + $dataB["destroy"]) * 0.25) + max($dataA["destroy"], $dataB["destroy"]))));
-        $book = CosmicEnchantItemCodec::makeBook($definition->id, $resultLevel, $success, $destroy, $definition->name, $tier, $definition->maximumLevel);
+        $book = CosmicEnchantItemCodec::makeBook($definition->id, $resultLevel, $success, $destroy, $definition->name, $tier, $definition->maximumLevel, $definition->slot, $definition->description);
         foreach($inventory->addItem($book) as $leftover){ $player->getWorld()->dropItem($player->getPosition(), $leftover); }
         $player->sendMessage("§dALCHEMY §7— §f" . $definition->name . " " . $resultLevel . " §7created for §e" . $cost . " XP§7. §aSuccess: " . $success . "% §8| §cDestroy: " . $destroy . "%" . ($needsShard ? " §8(Alchemy Shard consumed)" : ""));
         return true;

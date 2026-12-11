@@ -20,7 +20,8 @@ final class EnchantmentDefinition{
         public readonly int $cooldownSeconds,
         public readonly float $magnitude,
         public readonly string $description,
-        public readonly bool $referenceOnly = false
+        public readonly bool $referenceOnly = false,
+        public readonly string $slot = ""
     ){
         if(!preg_match('/^[a-z][a-z0-9_]{1,31}$/', $id)){
             throw new InvalidArgumentException("Invalid enchantment ID: " . $id);
@@ -62,7 +63,8 @@ final class EnchantmentDefinition{
             (int) ($data["cooldown-seconds"] ?? 0),
             (float) ($data["magnitude"] ?? 0.0),
             (string) ($data["description"] ?? ""),
-            (bool) ($data["reference-only"] ?? false)
+            (bool) ($data["reference-only"] ?? false),
+            (string) ($data["slot"] ?? "")
         );
     }
 }

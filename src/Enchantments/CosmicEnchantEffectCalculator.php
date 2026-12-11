@@ -39,6 +39,23 @@ final class CosmicEnchantEffectCalculator{
         };
     }
 
+    /**
+     * Wiki-anchored cap on the BONUS (not the total) for one rolled proc.
+     * The old flat 0.75 cap made every big wiki multiplier wrong: Sniper
+     * is "up to 3.5x" (bonus 2.5), Lethal Sniper "3.5x up to 4.0x" (bonus
+     * 2.5–3.0), Planetary Deathbringer "2.5x damage" (bonus 1.5). Those
+     * are single-proc multipliers, not stacked sums, so the cap is per
+     * enchant. Everything else keeps the 0.75 anti-runaway cap.
+     */
+    public static function maxBonusFor(string $id): float{
+        return match($id){
+            "sniper" => 2.5,
+            "lethal_sniper" => 3.0,
+            "planetary_deathbringer" => 1.5,
+            default => 0.75,
+        };
+    }
+
     /** Damage multiplier for one rolled weapon proc (dmg_boost / bleed_synergy). */
     public static function damageMultiplierForProc(string $id, int $level, array $ctx): float{
         $entry = CosmicEnchantEffectRegistry::get($id);
@@ -53,7 +70,13 @@ final class CosmicEnchantEffectCalculator{
         }elseif(!self::conditionMatches($entry["condition"], $level, $ctx)){
             return 1.0;
         }
-        return 1.0 + min(0.75, (float)$entry["value"] * $level);
+        // Wiki (Lethal Sniper): "at least 3.5x damage up to 4.0x" — the
+        // multiplier itself scales with level (3.5x at L1, 4.0x at L5),
+        // not value*level from 1.0x. Bonus = 2.5 + 0.125*(level-1).
+        if($id === "lethal_sniper"){
+            return 1.0 + 2.5 + 0.125 * max(0, $level - 1);
+        }
+        return 1.0 + min(self::maxBonusFor($id), (float)$entry["value"] * $level);
     }
 
     /** Always-on outgoing multiplier from passive-trigger damage enchants. */
@@ -67,7 +90,7 @@ final class CosmicEnchantEffectCalculator{
             if(!self::conditionMatches($entry["condition"], (int)$level, $ctx)){
                 continue;
             }
-            $mult *= 1.0 + min(0.75, (float)$entry["value"] * (int)$level);
+            $mult *= 1.0 + min(self::maxBonusFor((string)$id), (float)$entry["value"] * (int)$level);
         }
         return $mult;
     }
@@ -79,7 +102,15 @@ final class CosmicEnchantEffectCalculator{
             return 1.0;
         }
         if($entry["kind"] === "aegis"){
-            $extra = max(0, (int)($ctx["nearbyEnemies"] ?? 0) - 1);
+            // Wiki (Aegis): reduction only starts once more than
+            // (8-level) enemies are hitting you — "the damage from any
+            // additional players beyond that initial group will be halved".
+            // The old code reduced from the 2nd enemy at every level.
+            $threshold = max(1, 8 - $level);
+            $extra = max(0, (int)($ctx["nearbyEnemies"] ?? 0) - $threshold);
+            if($extra <= 0){
+                return 1.0;
+            }
             return 1.0 - min((float)$entry["value"], 0.125 * $extra);
         }
         if($entry["kind"] !== "dmg_reduction"){
@@ -114,13 +145,73 @@ final class CosmicEnchantEffectCalculator{
         return max(0.25, $mult);
     }
 
+    /**
+     * Death Pact (wiki): "Take less damage for every 10% of missing HP,
+     * while also dealing slightly less damage (based on level)."
+     * Incoming: reduction 0.05/level per 10% missing HP, capped at 50%.
+     * Outgoing: 0.05/level less damage, capped at a 50% penalty — the
+     * wiki gives no outgoing number, so the catalogue magnitude 0.05
+     * is used for both halves (documented plugin interpretation).
+     * Death Pact is a passive mastery enchant: it is wired directly
+     * into CosmicCombatListener (not via passiveDefenseMultiplier,
+     * which would double-apply the proc-based dmg_reduction enchants
+     * the armor loop already rolls).
+     */
+    public static function deathPactIncoming(int $level, float $missingHpRatio): float{
+        if($level <= 0){
+            return 1.0;
+        }
+        return 1.0 - min(0.50, 0.05 * $level * $missingHpRatio * 10.0);
+    }
+
+    public static function deathPactOutgoing(int $level): float{
+        if($level <= 0){
+            return 1.0;
+        }
+        return 1.0 - min(0.50, 0.05 * $level);
+    }
+
     /** Flat HP healed by one heal_self proc. */
     public static function healAmount(string $id, int $level): float{
         $entry = CosmicEnchantEffectRegistry::get($id);
         if($entry === null || $entry["kind"] !== "heal_self"){
             return 0.0;
         }
+        // Wiki (Death God): "heal you for (level+5) hearts" — hearts are
+        // 2 HP each, so (level+5)*2 HP. The generic value*level formula
+        // gave 2*level HP (6 HP at L3 vs the wiki's 16 HP).
+        if($id === "death_god"){
+            return (float)(($level + 5) * 2);
+        }
         return max(1.0, (float)$entry["value"] * $level);
+    }
+
+    /**
+     * Soul cost (in souls) of applying a soul-tier enchant book.
+     * Base 50 per book level. Wiki (Soul Master): "Soul Enchants deal
+     * +(2*level)% Outgoing Damage but cost +(10*level)% more souls" —
+     * the damage half is the registry dmg_boost; the cost half is
+     * applied here at the application choke point when the item being
+     * enchanted already carries Soul Master. (The wiki does not say
+     * which soul cost it means; the 50/level application cost is the
+     * only clean numeric one — per-proc gem consumption is 1 charge
+     * and cannot take a +10% fraction. Documented interpretation.)
+     */
+    public static function soulApplyCost(int $bookLevel, int $soulMasterLevel): int{
+        return (int)round(50 * $bookLevel * (1.0 + 0.10 * max(0, $soulMasterLevel)));
+    }
+
+    /**
+     * Low-health trigger gate for one enchant.
+     * Default: current HP at or below 40% of max (generic approximation).
+     * Death God (wiki): the attack must bring HP to (level+4) hearts or
+     * lower, so the gate uses POST-HIT health against (level+4)*2 HP.
+     */
+    public static function lowHealthGate(string $id, int $level, float $currentHp, float $postHitHp, float $maxHp): bool{
+        if($id === "death_god"){
+            return $postHitHp <= ($level + 4) * 2.0;
+        }
+        return $currentHp <= $maxHp * 0.40;
     }
 
     /** Flat HP healed to each nearby ally by one heal_ally proc. */

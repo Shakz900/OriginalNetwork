@@ -97,6 +97,12 @@ final class CosmicCombatListener implements Listener{
             if(!$isPvp && ($attackerSetStats["pve"] ?? 0.0) !== 0.0){
                 $attackerOutgoing *= 1.0 + $attackerSetStats["pve"];
             }
+            // Death Pact (wiki): the wearer deals slightly less damage.
+            $attackerArmorEnchants = [];
+            foreach($attacker->getArmorInventory()->getContents() as $piece){
+                foreach(CosmicEnchantItemCodec::readItem($piece) as $aid => $alevel){ $attackerArmorEnchants[$aid] = max((int)($attackerArmorEnchants[$aid] ?? 0), (int)$alevel); }
+            }
+            $attackerOutgoing *= CosmicEnchantEffectCalculator::deathPactOutgoing((int)($attackerArmorEnchants["death_pact"] ?? 0));
             if($attackerOutgoing !== 1.0){
                 $event->setBaseDamage($event->getBaseDamage() * $attackerOutgoing);
             }
@@ -230,8 +236,7 @@ final class CosmicCombatListener implements Listener{
                         break;
                     case "greatsword":
                         if($victim instanceof Human && $victim->getInventory()->getItemInHand() instanceof Bow){$event->setBaseDamage($event->getBaseDamage()*(1.0+min(0.40,0.08*$level)));}
-                        break;                    case "overload":
-                    case "berserker":
+                        break;                    case "berserker":
                     case "stormcaller":
                     case "executioner":
                     case "blood_pact":
@@ -309,6 +314,20 @@ final class CosmicCombatListener implements Listener{
         }
         $victimSetStats=CosmicArmorSetService::getCombatMultipliers($victim,$damager instanceof Arrow,$negateVictimSets||$bypassVictimSets);
         $baseDamage=$event->getBaseDamage()*$victimSetStats["incoming"];
+        // Death Pact (wiki): the wearer takes less damage for every 10%
+        // of missing HP.
+        $victimArmorEnchants = [];
+        foreach($victim->getArmorInventory()->getContents() as $piece){
+            foreach(CosmicEnchantItemCodec::readItem($piece) as $aid => $alevel){ $victimArmorEnchants[$aid] = max((int)($victimArmorEnchants[$aid] ?? 0), (int)$alevel); }
+        }
+        $baseDamage *= CosmicEnchantEffectCalculator::deathPactIncoming((int)($victimArmorEnchants["death_pact"] ?? 0), 1.0 - ($victim->getHealth() / max(1.0, $victim->getMaxHealth())));
+        // Mark of the Beast: a marked victim takes 2x incoming damage
+        // for 5 seconds (wiki). Applied here, once per hit, before the
+        // silenced early-return — the mark is an offensive debuff, not a
+        // defensive enchant, so Silence does not cancel it.
+        if($victim instanceof Human && CosmicEnchantDispatcher::isMarked(CosmicEnchantDispatcher::entityKey($victim))){
+            $baseDamage *= 2.0;
+        }
         if(CosmicEnchantDispatcher::isSilenced(CosmicEnchantDispatcher::entityKey($victim))){
             // Silence disables the victim's custom defensive enchants for this hit.
             $event->setBaseDamage(max(0.0,$baseDamage));
@@ -398,8 +417,14 @@ final class CosmicCombatListener implements Listener{
                     $dx=$attacker->getPosition()->x-$victim->getPosition()->x;$dz=$attacker->getPosition()->z-$victim->getPosition()->z;$length=max(0.001,sqrt($dx*$dx+$dz*$dz));
                     $force=$id==="ragdoll"?1.15:0.70;$attacker->setMotion(new Vector3(($dx/$length)*$force,0.30+($id==="ragdoll"?0.15:0.0),($dz/$length)*$force));                }elseif($id==="dodge"){
                     $event->cancel();self::procFx($victim,"teleport","teleport");$victim->sendTip("DODGE");return;                }elseif($id==="frozen" && $attacker instanceof Human){
-                    $attacker->getEffects()->add(new EffectInstance(VanillaEffects::SLOWNESS(),60+10*$level,0));
-                    self::procFx($attacker,"smoke");
+                    // Wiki (Crystals): Dragon Slayer crystal grants +10%
+                    // Freeze Immunity — a chance to ignore the freeze.
+                    if(CosmicArmorSetService::crystalImmunityResists($attacker, "freeze_immunity")){
+                        if($attacker instanceof Player){$attacker->sendTip("§bFreeze resisted §7(Dragon Slayer crystal)");}
+                    }else{
+                        $attacker->getEffects()->add(new EffectInstance(VanillaEffects::SLOWNESS(),60+10*$level,0));
+                        self::procFx($attacker,"smoke");
+                    }
                     if($victim instanceof Player){$victim->sendTip("Frozen");}
                 }
             }

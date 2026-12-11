@@ -42,6 +42,61 @@ final class CosmicEnchantDispatcher{
     private static array $hexedUntil = [];
     /** @var array<string,float> uuid => last incoming damage, for Diminish. */
     private static array $lastDamageTaken = [];
+    /** @var array<string,int> uuid => unix timestamp until which Overload/Godly Overload hearts are disabled (Mortal Coil). */
+    private static array $overloadSuppressedUntil = [];
+    /** @var array<string,int> uuid => unix timestamp until which all incoming damage is doubled (Mark of the Beast). */
+    private static array $markedUntil = [];
+    /** @var array<string,int> uuid => unix timestamp until which the three Exterminator summon types are disabled for that player. */
+    private static array $summonsSuppressedUntil = [];
+
+    /**
+     * Exterminator suppression (wiki: Enchanting table — "Temporarily
+     * disable your enemies Undead Ruse Zombies, Guardians, and Spirits
+     * from spawning"). Keyed by the VICTIM's uuid: the player whose
+     * summons are disabled. CosmicSummonService checks this before
+     * spawning the three types. Nothing else is silenced — the
+     * 2026-03-28 changelog records the CosmicPE bug where Exterminator
+     * inverted and silenced everything except the three summons.
+     */
+    public static function suppressSummons(string $uuid, int $seconds) : void{
+        self::$summonsSuppressedUntil[$uuid] = time() + max(1, $seconds);
+    }
+
+    public static function isSummonSuppressed(string $uuid) : bool{
+        return (self::$summonsSuppressedUntil[$uuid] ?? 0) > time();
+    }
+
+    /** Mark of the Beast: all incoming damage to the target is doubled for $seconds. */
+    public static function mark(string $uuid, int $seconds) : void{
+        self::$markedUntil[$uuid] = time() + max(1, $seconds);
+    }
+
+    public static function isMarked(string $uuid) : bool{
+        return (self::$markedUntil[$uuid] ?? 0) > time();
+    }
+
+    public static function clearMark(string $uuid) : void{
+        unset(self::$markedUntil[$uuid]);
+    }
+
+    /** Mortal Coil: disable the target's Overload hearts for $seconds. */
+    public static function suppressOverload(string $uuid, int $seconds) : void{
+        self::$overloadSuppressedUntil[$uuid] = time() + max(1, $seconds);
+    }
+
+    public static function isOverloadSuppressed(string $uuid) : bool{
+        return (self::$overloadSuppressedUntil[$uuid] ?? 0) > time();
+    }
+
+    public static function clearOverloadSuppression(string $uuid) : void{
+        unset(self::$overloadSuppressedUntil[$uuid]);
+    }
+
+    /** Lover mask: "Immune to Mortal Coil" (wiki mask description). */
+    public static function wearsLoverMask(Human $entity) : bool{
+        $helmet = $entity->getArmorInventory()->getHelmet();
+        return in_array("lover", CosmicEnchantItemCodec::readMasks($helmet), true);
+    }
 
     public static function silence(string $uuid, int $seconds): void{
         self::$silencedUntil[$uuid] = time() + max(1, $seconds);
@@ -271,7 +326,26 @@ final class CosmicEnchantDispatcher{
                 }
                 return 1.0;
             case "effect_target":
+                // Wiki (Mark of the Beast): "all incoming damage is
+                // increased by 2x for up to 5 seconds" — that is a damage
+                // multiplier on the VICTIM, not Weakness (which would make
+                // the victim deal less damage, the opposite direction).
+                // The old code applied Weakness; now it marks the victim
+                // and CosmicCombatListener doubles incoming damage while
+                // the mark lasts (registry duration: 100 ticks = 5s).
+                if($id === "mark_of_the_beast" && $victim instanceof Human){
+                    self::mark(self::entityKey($victim), (int)ceil(($entry["duration"] > 0 ? $entry["duration"] : 100) / 20));
+                    self::tip($attacker, "§cMarked: " . ($victim instanceof Player ? $victim->getName() : "target") . " takes 2x damage!");
+                    return 1.0;
+                }
                 self::applyEffect($victim, $entry["effect"], $entry["duration"] > 0 ? $entry["duration"] : 60, $entry["amplifier"]);
+                // Wiki (Mortal Coil): up to 7.5% chance to weaken or DISABLE
+                // health-increasing enchantments (Overload) for up to 4s.
+                // The proc roll already happened; the suppression is the
+                // disable half. Lover mask wearers are immune.
+                if($id === "mortal_coil" && $victim instanceof Human && !self::wearsLoverMask($victim)){
+                    self::suppressOverload(self::entityKey($victim), CosmicOverloadRules::mortalCoilSuppressionSeconds($level));
+                }
                 return 1.0;
             case "effect_self":
                 self::applyEffect($attacker, $entry["effect"], $entry["duration"] > 0 ? $entry["duration"] : 60, $entry["amplifier"]);
@@ -324,6 +398,27 @@ final class CosmicEnchantDispatcher{
                 return 1.0;
             case "silence":
                 if($victim instanceof Human){
+                    // Anti Silence enchant: full prevention (catalogue:
+                    // "prevent silence effects on the wearer"). Checked
+                    // before the crystal roll — it is a stronger layer.
+                    $victimArmor = [];
+                    if($victim instanceof Player){
+                        foreach($victim->getArmorInventory()->getContents() as $piece){
+                            foreach(CosmicEnchantItemCodec::readItem($piece) as $eid => $elev){
+                                $victimArmor[$eid] = max((int)($victimArmor[$eid] ?? 0), (int)$elev);
+                            }
+                        }
+                    }
+                    if(AntiSilenceRules::prevents($victimArmor)){
+                        self::tip($victim, "§bSilence prevented §7(Anti Silence)");
+                        return 1.0;
+                    }
+                    // Wiki (Crystals): Dragon Slayer crystal grants +10%
+                    // Silence Immunity — a chance to ignore the silence.
+                    if(\Network\Core\Gear\CosmicArmorSetService::crystalImmunityResists($victim, "silence_immunity")){
+                        self::tip($victim, "§bSilence resisted §7(Dragon Slayer crystal)");
+                        return 1.0;
+                    }
                     self::silence(self::entityKey($victim), (int)ceil(CosmicEnchantEffectCalculator::silenceDuration($id, $level) / 20));
                     self::tip($victim, "§5SILENCED §7— defensive enchants disabled");
                 }
@@ -433,6 +528,11 @@ final class CosmicEnchantDispatcher{
             case "effect_target":
                 if($attacker !== null){
                     self::applyEffect($attacker, $entry["effect"], $entry["duration"] > 0 ? $entry["duration"] : 60, $entry["amplifier"]);
+                    // Armor-proc Mortal Coil: the attacker is the effect
+                    // target, so their Overload hearts are suppressed.
+                    if($id === "mortal_coil" && !self::wearsLoverMask($attacker)){
+                        self::suppressOverload(self::entityKey($attacker), CosmicOverloadRules::mortalCoilSuppressionSeconds($level));
+                    }
                 }
                 return 1.0;
             case "effect_self":
@@ -466,6 +566,27 @@ final class CosmicEnchantDispatcher{
                 return $id === "reflective_block" ? 0.5 : 1.0;
             case "silence":
                 if($attacker !== null){
+                    // Anti Silence enchant: full prevention, checked
+                    // before the crystal roll (same layering as the
+                    // weapon-proc branch above).
+                    $attackerArmor = [];
+                    if($attacker instanceof Player){
+                        foreach($attacker->getArmorInventory()->getContents() as $piece){
+                            foreach(CosmicEnchantItemCodec::readItem($piece) as $eid => $elev){
+                                $attackerArmor[$eid] = max((int)($attackerArmor[$eid] ?? 0), (int)$elev);
+                            }
+                        }
+                    }
+                    if(AntiSilenceRules::prevents($attackerArmor)){
+                        self::tip($attacker, "§bSilence prevented §7(Anti Silence)");
+                        return 1.0;
+                    }
+                    // Same Dragon Slayer crystal Silence Immunity, for the
+                    // attacker being silenced by the victim's armor proc.
+                    if(\Network\Core\Gear\CosmicArmorSetService::crystalImmunityResists($attacker, "silence_immunity")){
+                        self::tip($attacker, "§bSilence resisted §7(Dragon Slayer crystal)");
+                        return 1.0;
+                    }
                     self::silence(self::entityKey($attacker), (int)ceil(CosmicEnchantEffectCalculator::silenceDuration($id, $level) / 20));
                     self::tip($attacker, "§5SILENCED §7— defensive enchants disabled");
                 }

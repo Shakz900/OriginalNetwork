@@ -14,9 +14,20 @@ final class RescueUtilityListener implements Listener{
     public function __construct(private Main $plugin){}
 
     public function onUseRescueUtility(PlayerInteractEvent $event):void{
-        if($event->getAction()!==PlayerInteractEvent::RIGHT_CLICK_BLOCK){return;}
         $player=$event->getPlayer();
         $eventItem=$event->getItem();
+        // Vouchers redeem on right-click in AIR as well as on a block —
+        // the lore says "Right-click to redeem" and redeeming needs no
+        // block. Rescue charges still need a block (they detonate at it).
+        if($event->getAction()===PlayerInteractEvent::RIGHT_CLICK_AIR){
+            if(CosmicEnchantItemCodec::readVoucher($eventItem)!==null){
+                $event->cancel();
+                $event->setUseItem(false);
+                $this->plugin->getCosmicEnchantService()->redeem($player);
+            }
+            return;
+        }
+        if($event->getAction()!==PlayerInteractEvent::RIGHT_CLICK_BLOCK){return;}
         if(CosmicEnchantItemCodec::readVoucher($eventItem)!==null){
             $event->cancel();
             $event->setUseItem(false);

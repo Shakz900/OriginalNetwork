@@ -4,10 +4,13 @@ namespace Network\Core\Enchantments;
 use Network\Core\Main;
 use pocketmine\entity\effect\EffectInstance;
 use pocketmine\entity\effect\VanillaEffects;
+use pocketmine\event\entity\EntityDamageByEntityEvent;
+use pocketmine\event\entity\EntityDamageEvent;
 use pocketmine\math\Vector3;
 use pocketmine\scheduler\Task;
 final class CosmicEnchantmentPassiveTask extends Task{
     private array $rocketCooldowns=[];
+    private array $destructionCooldowns=[];
     public function __construct(private Main $plugin){}
     public function onRun():void{
         foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
@@ -24,8 +27,22 @@ final class CosmicEnchantmentPassiveTask extends Task{
             }
             $gearMasks=CosmicEnchantItemCodec::readMasks($player->getArmorInventory()->getHelmet());
             $gearFlags=\Network\Core\Gear\CosmicGearCombat::flags([],$gearMods,$gearMasks);
-            $maxHealth=20.0+2.0*\Network\Core\Gear\CosmicGearCombat::maxHeartsBonus($gearMods,$gearMasks);
-            if(abs($player->getMaxHealth()-$maxHealth)>0.01){$player->setMaxHealth($maxHealth);}
+            // Overload / Godly Overload grant REAL max hearts here (wiki:
+            // "Permanent increase in hearts") — not absorption, and not
+            // only in 5v5. The 5v5 flat 44 HP is a floor, never added on
+            // top of Overload hearts. Mortal Coil suppression zeroes the
+            // Overload bonus while active. Removing the armor drops the
+            // max back down and clamps current health to the new max.
+            $maxHealth=CosmicOverloadRules::maxHealth(
+                $enchants,
+                \Network\Core\Gear\CosmicGearCombat::maxHeartsBonus($gearMods,$gearMasks),
+                $this->plugin->getBotTeamMatches()->isBusy($player),
+                CosmicEnchantDispatcher::isOverloadSuppressed($player->getUniqueId()->toString())
+            );
+            if(abs($player->getMaxHealth()-$maxHealth)>0.01){
+                $player->setMaxHealth($maxHealth);
+                if($player->getHealth()>$maxHealth){$player->setHealth($maxHealth);}
+            }
             if(in_array("infinite_food",$gearFlags,true)){$player->getHungerManager()->setFood(20.0);}
             if(in_array("speed_4",$gearFlags,true)){$player->getEffects()->add(new EffectInstance(VanillaEffects::SPEED(),45,3,false));}
             // Flight is only ever granted, never revoked here, so removing a
@@ -74,6 +91,34 @@ final class CosmicEnchantmentPassiveTask extends Task{
                     $player->getEffects()->add(new EffectInstance(VanillaEffects::SPEED(),60,1,false));
                     $this->rocketCooldowns[$uuid]=$now+45;
                     $player->sendTip('§bRocket Escape');
+                }
+            }
+            // Destruction (wiki: Enchanting table): "Automatically
+            // damages and debuffs all nearby enemies." Every 10s,
+            // enemies within 6 blocks take 1 HP magic damage + Slowness
+            // I for 3s. Same-faction, allies and truces are never
+            // targets; the damage event can be cancelled by spawn
+            // protection like any other hit. Silence disables it like
+            // the other aura procs.
+            if((int)($enchants['destruction']??0)>0
+                && !CosmicEnchantDispatcher::isSilenced(CosmicEnchantDispatcher::entityKey($player))){
+                $uuid=$player->getUniqueId()->toString();$now=time();
+                if(DestructionRules::ready((int)($this->destructionCooldowns[$uuid]??0), $now)){
+                    $this->destructionCooldowns[$uuid]=$now;
+                    $myFaction=$this->plugin->getDatabase()->getFactionForPlayer($uuid);
+                    $myFactionId=is_array($myFaction)?(string)($myFaction["faction_id"]??""):"";
+                    foreach($player->getWorld()->getPlayers() as $other){
+                        if($other->getUniqueId()->toString()===$uuid || !$other->isAlive()){continue;}
+                        if($other->getPosition()->distance($player->getPosition())>DestructionRules::radius()){continue;}
+                        $otherFaction=$this->plugin->getDatabase()->getFactionForPlayer($other->getUniqueId()->toString());
+                        $otherFactionId=is_array($otherFaction)?(string)($otherFaction["faction_id"]??""):"";
+                        $relation=$this->plugin->getFactionDiplomacy()->relation($myFactionId,$otherFactionId);
+                        if($relation==="ally" || $relation==="truce"){continue;}
+                        $hit=new EntityDamageByEntityEvent($player,$other,EntityDamageEvent::CAUSE_MAGIC,DestructionRules::damage());
+                        $other->attack($hit);
+                        if($hit->isCancelled()){continue;}
+                        $other->getEffects()->add(new EffectInstance(VanillaEffects::SLOWNESS(),DestructionRules::debuffSeconds()*20,0,false));
+                    }
                 }
             }
         }

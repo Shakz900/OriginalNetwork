@@ -110,7 +110,9 @@ final class SocialSimulationService{
     private function composeReply(array $profile, string $message, Player $player) : string{
         $rep = $this->getReputation($player->getUniqueId()->toString());
         if(str_contains($message, "mm") || str_contains($message, "middleman")){
-            return $rep >= 75 ? "I can middleman if both sides agree. check the items and terms first." : "need someone with 75+ rep to mm this, no randoms holding the items.";
+            // Scamming-audit fix (2026-12-11): there is no NPC middleman
+            // service — /escrow is the middleman. Never promise one.
+            return $rep >= 75 ? "use /escrow for this one — it holds both sides' items and money until both confirm. check the items and terms first." : "don't hand anything over first — use /escrow, it holds both sides until both confirm.";
         }
         if(str_contains($message, "scam")){return "check /rep before trusting anyone. screenshots and a clean trade history matter.";}
         if(str_contains($message, "trade") || str_contains($message, "sell") || str_contains($message, "buy")){

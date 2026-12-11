@@ -3,7 +3,11 @@ declare(strict_types=1);
 
 namespace Network\Core\Player;
 
+use Network\Core\Enchantments\CosmicEnchantItemCodec;
+use Network\Core\Enchantments\RepairGuardRules;
 use Network\Core\Main;
+use pocketmine\entity\effect\EffectInstance;
+use pocketmine\entity\effect\VanillaEffects;
 use pocketmine\item\Durable;
 use pocketmine\item\Item;
 use pocketmine\player\Player;
@@ -75,8 +79,29 @@ final class FixService{
         $item->setDamage(0);
         $player->getInventory()->setItemInHand($item);
         $this->markUsed($player, false, $now);
+        // Repair Guard (wiki: Enchanting table): repairing a low
+        // durability armor piece grants absorption hearts while fixing.
+        $this->grantRepairGuard($player, $item);
         $player->sendMessage("§aRepaired §f" . $item->getName() . " §ato full durability for §f$" . number_format($cost) . "§a.");
         return true;
+    }
+
+    /**
+     * Repair Guard absorption: up to 10 hearts at max level, 60s.
+     * Only armor pieces carry the enchant; tools/weapons never grant it.
+     */
+    private function grantRepairGuard(Player $player, Item $item) : void{
+        $enchants = CosmicEnchantItemCodec::readItem($item);
+        $level = (int)($enchants["repair_guard"] ?? 0);
+        $hearts = RepairGuardRules::absorptionHearts($level);
+        if($hearts <= 0){ return; }
+        $player->getEffects()->add(new EffectInstance(
+            VanillaEffects::ABSORPTION(),
+            RepairGuardRules::durationSeconds() * 20,
+            $hearts - 1,
+            false
+        ));
+        $player->sendMessage("§dRepair Guard §7— +" . $hearts . " absorption hearts for " . RepairGuardRules::durationSeconds() . "s.");
     }
 
     /**
@@ -122,12 +147,25 @@ final class FixService{
             $item->setDamage(0);
             $inventory->setItem($slot, $item);
         }
+        $guardLevel = 0;
         foreach($armor->getContents() as $slot => $item){
             if(!self::needsRepair($item)){ continue; }
+            $guardLevel = max($guardLevel, (int)(CosmicEnchantItemCodec::readItem($item)["repair_guard"] ?? 0));
             $item->setDamage(0);
             $armor->setItem($slot, $item);
         }
         $this->markUsed($player, true, $now);
+        // Repair Guard: highest level among the armor pieces repaired.
+        if($guardLevel > 0){
+            $hearts = RepairGuardRules::absorptionHearts($guardLevel);
+            $player->getEffects()->add(new EffectInstance(
+                VanillaEffects::ABSORPTION(),
+                RepairGuardRules::durationSeconds() * 20,
+                $hearts - 1,
+                false
+            ));
+            $player->sendMessage("§dRepair Guard §7— +" . $hearts . " absorption hearts for " . RepairGuardRules::durationSeconds() . "s.");
+        }
         $player->sendMessage("§aRepaired §f" . $repaired . " §aitem(s) to full durability for §f$" . number_format($total) . "§a.");
         return true;
     }

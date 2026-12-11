@@ -101,6 +101,28 @@ final class FactionTerritoryService implements Listener{
         return null;
     }
 
+    /** Public claim lookup by world + chunk (for shield / gen-bucket / chunk-buster checks). */
+    public function claimAt(string $worldName, int $chunkX, int $chunkZ) : ?array{
+        return $this->claimEntry($worldName . ":" . $chunkX . ":" . $chunkZ);
+    }
+
+    /** True when a block carries F Top wealth (custom blocks + spawners) — used by the shield and chunk buster. */
+    public function isValuableBlock(Block $block) : bool{
+        return $this->blockValue($block) > 0;
+    }
+
+    /** F Top wealth value of one block (spawners count at the default type's value when unregistered). */
+    public function blockValue(Block $block, ?string $spawnerType = null) : int{
+        return $this->valueFor($block, $spawnerType);
+    }
+
+    /** Deduct F Top wealth (chunk buster clearing valuable blocks); never below zero. */
+    public function deductWealth(string $factionId, int $amount) : void{
+        if($amount <= 0){ return; }
+        $this->state["wealth"][$factionId] = max(0, (int)($this->state["wealth"][$factionId] ?? 0) - $amount);
+        $this->save();
+    }
+
     private function ownerOf(string $key) : ?string{
         return $this->claimEntry($key)["owner"] ?? null;
     }
@@ -149,6 +171,13 @@ final class FactionTerritoryService implements Listener{
             $ownerPower = $this->claimPower((string)$owner);
             $ownerClaims = $this->countClaims($owner);
             if($ownerPower >= $ownerClaims){ $player->sendMessage("§cThis chunk is protected by another faction."); return; }
+            // Faction Shield (wiki: Base Building Guide): base claims can
+            // neither be unclaimed nor overclaimed during the shield window.
+            $ownerClaim = $this->claimEntry($key);
+            if($ownerClaim !== null && $this->plugin->getShield()->isExplosionProtected((string)$owner, (string)($ownerClaim["type"] ?? ClaimTypeRules::TYPE_BASE), (int)($ownerClaim["claimed_at"] ?? 0))){
+                $player->sendMessage("§cThat faction's shield is active — their base claims cannot be overclaimed right now.");
+                return;
+            }
             // Audit fix: offline raid protection at the mutation boundary —
             // a player faction with nobody online cannot be overclaimed.
             if($this->plugin->getDatabase()->getFactionById((string)$owner) !== null
@@ -199,6 +228,13 @@ final class FactionTerritoryService implements Listener{
         if($faction === null || !in_array($faction["role"], ["leader", "officer"], true)){ $player->sendMessage("§cOnly faction leaders and officers can unclaim."); return; }
         $key = $this->key($player);
         if($this->ownerOf($key) !== $faction["faction_id"]){ $player->sendMessage("§cYour faction does not own this chunk."); return; }
+        // Faction Shield (wiki: Base Building Guide): base claims cannot
+        // be unclaimed during the shield window.
+        $claim = $this->claimEntry($key);
+        if($claim !== null && $this->plugin->getShield()->isExplosionProtected((string)$faction["faction_id"], (string)($claim["type"] ?? ClaimTypeRules::TYPE_BASE), (int)($claim["claimed_at"] ?? 0))){
+            $player->sendMessage("§cYour faction shield is active — base claims cannot be unclaimed during the shield window.");
+            return;
+        }
         if($this->typeOf($key) === ClaimTypeRules::TYPE_CORE){
             $player->sendMessage("§cThe core claim cannot be unclaimed on its own — it is your base. Use §f/f unclaimall§c to remove every claim.");
             return;
@@ -216,6 +252,12 @@ final class FactionTerritoryService implements Listener{
         $faction = $this->faction($player);
         if($faction === null || ($faction["role"] ?? "") !== "leader"){ $player->sendMessage("§cOnly the faction leader can unclaim all land."); return; }
         $factionId = (string)$faction["faction_id"];
+        // Faction Shield (wiki: Base Building Guide): base claims cannot
+        // be unclaimed during the shield window.
+        if($this->plugin->getShield()->isShieldActive($factionId)){
+            $player->sendMessage("§cYour faction shield is active — claims cannot be unclaimed during the shield window.");
+            return;
+        }
         $removed = 0;
         foreach(array_keys($this->state["claims"]) as $key){
             if($this->ownerOf((string)$key) === $factionId){ unset($this->state["claims"][$key]); ++$removed; }

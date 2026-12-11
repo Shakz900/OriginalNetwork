@@ -168,11 +168,25 @@ final class CannoningService implements Listener{
         if(!$entity instanceof PrimedTNT){ return; }
         $info = $this->tracked[$entity->getId()] ?? null;
         if($info === null){ return; }
+        $pos = $entity->getPosition();
+        $world = $entity->getWorld();
+
+        // Faction Shield (wiki: Base Building Guide): during the shield
+        // window, base claims (including the core) are protected from
+        // explosive damage. An explosion centred in a protected claim is
+        // cancelled outright — no vanilla blast, no custom blast, no
+        // entity damage. Blasts centred outside a protected claim are
+        // filtered per-block in the blast methods below.
+        if($this->shieldBlocksBlast($world, (int)floor($pos->x), (int)floor($pos->z), false)){
+            unset($this->tracked[$entity->getId()]);
+            $this->cap->release();
+            $event->cancel();
+            $this->plugin->getLogger()->info("Explosion blocked by faction shield at " . $world->getFolderName() . " (" . (int)floor($pos->x) . ", " . (int)floor($pos->y) . ", " . (int)floor($pos->z) . ").");
+            return;
+        }
         unset($this->tracked[$entity->getId()]);
         $this->cap->release();
         $type = (string)$info["type"];
-        $pos = $entity->getPosition();
-        $world = $entity->getWorld();
 
         // Wiki: no explosion or durability damage above Y255.
         if($pos->y > CustomTntRegistry::MAX_Y){ $event->cancel(); return; }
@@ -232,6 +246,24 @@ final class CannoningService implements Listener{
     }
 
     /**
+     * Faction Shield check for one block position. $valuableOnly = only
+     * custom blocks / spawners are protected (the extended ±1h window);
+     * false = the full 8h explosion protection. Returns false in
+     * wilderness and for raid/premium claims (never shield-protected).
+     */
+    private function shieldBlocksBlast(\pocketmine\world\World $world, int $x, int $z, bool $valuableOnly): bool{
+        $claim = $this->plugin->getFactionTerritory()->claimAt($world->getFolderName(), $x >> 4, $z >> 4);
+        if($claim === null){ return false; }
+        $shield = $this->plugin->getShield();
+        $owner = (string)($claim["owner"] ?? "");
+        $type = (string)($claim["type"] ?? ClaimTypeRules::TYPE_BASE);
+        $claimedAt = (int)($claim["claimed_at"] ?? 0);
+        return $valuableOnly
+            ? $shield->isValuableProtected($owner, $type, $claimedAt)
+            : $shield->isExplosionProtected($owner, $type, $claimedAt);
+    }
+
+    /**
      * Creeper-egg blast (wiki Cannoning): breaks ordinary blocks inside the
      * wiki radius and drops them as items so spawners and other blocks can
      * be collected from enemy land. Obsidian, enchanting tables and bedrock
@@ -255,6 +287,11 @@ final class CannoningService implements Listener{
                     $block = $world->getBlockAt($x, $y, $z);
                     $id = $block->getTypeId();
                     if($id === $airId || !CreeperEggRules::breaksBlock($id, $obsidianId, $tableId, $bedrockId)){ continue; }
+                    // Faction Shield: no explosive damage in a protected
+                    // claim (8h window); in the extended ±1h window only
+                    // custom blocks / spawners are protected.
+                    if($this->shieldBlocksBlast($world, $x, $z, false)){ continue; }
+                    if($this->plugin->getFactionTerritory()->isValuableBlock($block) && $this->shieldBlocksBlast($world, $x, $z, true)){ continue; }
                     $world->setBlockAt($x, $y, $z, VanillaBlocks::AIR());
                     $world->dropItem(new Vector3($x + 0.5, $y + 0.5, $z + 0.5), $block->asItem());
                 }
@@ -277,6 +314,11 @@ final class CannoningService implements Listener{
                     if($dx * $dx + $dy * $dy + $dz * $dz > $radius * $radius){ continue; }
                     $id = $world->getBlockAt($x, $y, $z)->getTypeId();
                     if($id !== $obsidianId && $id !== $tableId){ continue; }
+                    // Faction Shield: obsidian is a custom block, so it is
+                    // protected in the extended ±1h window too; enchanting
+                    // tables only in the 8h window.
+                    if($this->shieldBlocksBlast($world, $x, $z, false)){ continue; }
+                    if($id === $obsidianId && $this->shieldBlocksBlast($world, $x, $z, true)){ continue; }
                     $maxDp = $id === $obsidianId ? ObsidianDurabilityTracker::OBSIDIAN_DP : ObsidianDurabilityTracker::ENCHANTING_TABLE_DP;
                     $key = $this->blockKey($world->getFolderName(), $x, $y, $z);
                     $result = $this->tracker->hit($key, $maxDp, $damage, $now);
@@ -302,6 +344,10 @@ final class CannoningService implements Listener{
                     $block = $world->getBlockAt($x, $y, $z);
                     $id = $block->getTypeId();
                     if(CustomTntRegistry::spawnersOnly($type) && $id === $spawnerId){
+                        // Faction Shield: spawners cannot be exploded in a
+                        // protected claim (8h window, extended ±1h for
+                        // spawners as valuable blocks).
+                        if($this->shieldBlocksBlast($world, $x, $z, false) || $this->shieldBlocksBlast($world, $x, $z, true)){ continue; }
                         $world->setBlockAt($x, $y, $z, VanillaBlocks::AIR());
                         // Lucky doubles the drop chance; base spawner drop chance
                         // is a plugin default of 50%.
@@ -309,6 +355,8 @@ final class CannoningService implements Listener{
                             $world->dropItem(new Vector3($x + 0.5, $y + 0.5, $z + 0.5), VanillaBlocks::MONSTER_SPAWNER()->asItem());
                         }
                     }elseif(CustomTntRegistry::gravityOnly($type) && in_array($id, $gravityIds, true)){
+                        // Faction Shield: no explosive damage in a protected claim.
+                        if($this->shieldBlocksBlast($world, $x, $z, false)){ continue; }
                         $world->setBlockAt($x, $y, $z, VanillaBlocks::AIR());
                     }
                 }

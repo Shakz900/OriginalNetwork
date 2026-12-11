@@ -37,28 +37,29 @@ final class EnchantCommand extends Command{
         }
         if($sub==="crystalapply"){
             if(!isset($args[1])||!ctype_digit((string)$args[1])){$sender->sendMessage("§cUsage: /ces crystalapply <inventory-slot 0-35>");return true;}
-            $slot=(int)$args[1];$inventory=$sender->getInventory();$crystal=$inventory->getItemInHand();
-            if(!CosmicEnchantItemCodec::isArmorSetCrystalItem($crystal)||$slot<0||$slot>=36||$slot===$inventory->getHeldItemIndex()){$sender->sendMessage("§cHold an Armor Set Crystal and choose another inventory slot.");return true;}
-            $target=$inventory->getItem($slot);$enchants=CosmicEnchantItemCodec::readItem($target);
-            foreach($enchants as $id=>$level){$definition=$this->plugin->getEnchantments()->get($id);if($definition?->tier===\Network\Core\Enchantments\EnchantmentTier::MASTERY){$sender->sendMessage("§cMastery enchantments block Armor Set Crystals on the same item.");return true;}}
-            if(!$target instanceof \pocketmine\item\Armor||CosmicEnchantItemCodec::readSetId($target)!==null||CosmicEnchantItemCodec::isOmni($target)){$sender->sendMessage("§cChoose a plain (non-set) durable armor piece. Crystals cannot be applied to named set pieces or Omni armor.");return true;}
-            if(CosmicEnchantItemCodec::hasArmorSetCrystal($target)){$sender->sendMessage("§cThat piece already has an Armor Set Crystal (1 crystal per piece).");return true;}
-            $setId=CosmicEnchantItemCodec::readArmorSetCrystalSetId($crystal);
-            // Tinkered crystals carry a success rate (wiki: 20% for crystals
-            // tinkered from special set armor). Roll it: a failed roll
-            // consumes the crystal and applies nothing. Crystals without a
-            // stored rate (e.g. admin-issued) still apply at 100%.
-            $successRate=CosmicEnchantItemCodec::readArmorSetCrystalSuccessRate($crystal);
-            if($successRate!==null && mt_rand(1,100)>$successRate){
-                $inventory->setItemInHand($crystal->getCount()<=1?\pocketmine\item\VanillaItems::AIR():$crystal->setCount($crystal->getCount()-1));
-                $sender->sendMessage("§cThe Armor Set Crystal shattered — its ".$successRate."% success roll failed. The armor piece is unchanged.");
-                return true;
-            }
-            $result=CosmicEnchantItemCodec::applyArmorSetCrystal($target,$setId);
-            if(!CosmicEnchantItemCodec::hasArmorSetCrystal($result)){$sender->sendMessage("§cThat crystal could not be applied (unknown set on the crystal, or the piece already has a crystal).");return true;}
-            $inventory->setItemInHand($crystal->getCount()<=1?\pocketmine\item\VanillaItems::AIR():$crystal->setCount($crystal->getCount()-1));
-            $inventory->setItem($slot,$result);
-            $sender->sendMessage("§bArmor Set Crystal applied".($setId!==null?" (§f".ucwords(str_replace("_"," ",$setId))."§b bonuses)":"").".");
+            $this->plugin->getCosmicEnchantService()->applyArmorSetCrystal($sender,(int)$args[1]);
+            return true;
+        }
+        if($sub==="omniapply"){
+            if(!isset($args[1])||!ctype_digit((string)$args[1])){$sender->sendMessage("§cUsage: /ces omniapply <inventory-slot 0-35>");return true;}
+            $this->plugin->getCosmicEnchantService()->applyOmniCrystal($sender,(int)$args[1]);
+            return true;
+        }
+        if($sub==="antimkitapply"){
+            if(!isset($args[1])||!ctype_digit((string)$args[1])){$sender->sendMessage("§cUsage: /ces antimkitapply <inventory-slot 0-35>");return true;}
+            $this->plugin->getCosmicEnchantService()->applyAntiMKitCrystal($sender,(int)$args[1]);
+            return true;
+        }
+        if($sub==="extractcrystal"){
+            if(!isset($args[1])||!ctype_digit((string)$args[1])){$sender->sendMessage("§cUsage: /ces extractcrystal <inventory-slot 0-35>");return true;}
+            $this->plugin->getCosmicEnchantService()->extractCrystal($sender,(int)$args[1]);
+            return true;
+        }
+        if($sub==="antimkit"||$sub==="extractor"){
+            if(!$sender->hasPermission("originalnetwork.admin")){$sender->sendMessage("§cYou cannot create special Cosmic materials.");return true;}
+            $item=$sub==="antimkit"?CosmicEnchantItemCodec::makeAntiMKitCrystal((string)($args[1]??"ghost")):CosmicEnchantItemCodec::makeCrystalExtractor();
+            foreach($sender->getInventory()->addItem($item) as $leftover){$sender->getWorld()->dropItem($sender->getPosition(),$leftover);}
+            $sender->sendMessage("§aSpecial Cosmic material issued: ".($sub==="antimkit"?"Anti M-Kit Crystal":"Crystal Extractor").".");
             return true;
         }
         if($sub==="redeem"){
@@ -69,7 +70,7 @@ final class EnchantCommand extends Command{
             $this->plugin->getCosmicEnchantService()->search($sender,(string)($args[1]??""));
             return true;
         }
-        if(!in_array($sub,["help","apply","protect","holy","orb","dust","reroll","extract","transmog","extractheroic","extractgodly","shard"],true)){
+        if(!in_array($sub,["help","apply","protect","holy","orb","dust","reroll","extract","transmog","extractheroic","extractgodly","shard","crystalapply","omniapply","antimkitapply","extractcrystal"],true)){
             $this->plugin->getCosmicEnchantService()->search($sender,$sub);
             return true;
         }

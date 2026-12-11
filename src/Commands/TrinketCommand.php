@@ -73,24 +73,7 @@ final class TrinketCommand extends Command{
         }
         if($action === "apply"){
             if(!$sender instanceof Player){ $sender->sendMessage("Run this command in-game."); return true; }
-            $held = $sender->getInventory()->getItemInHand();
-            $amount = CosmicEnchantItemCodec::readHolyWaterAmount($held);
-            if($amount === null){ $sender->sendMessage("§cHold Holy Water in your hand first."); return true; }
-            $slot = $args[1] ?? "";
-            $target = $slot === "" ? null : GearTargetResolver::resolve($sender, $slot);
-            if($target === null){ $sender->sendMessage("§cUsage: /trinket holy apply <helmet|chestplate|leggings|boots|inventory slot 0-35>."); return true; }
-            if(CosmicEnchantItemCodec::isHolyCorrupted($target)){ $sender->sendMessage("§cThat item is already corrupted — no further Holy White Scrolls can be applied."); return true; }
-            $before = CosmicEnchantItemCodec::getHolyBonus($target);
-            $target = CosmicEnchantItemCodec::applyHolyWater($target, $amount);
-            if(CosmicEnchantItemCodec::getHolyBonus($target) === $before){ $sender->sendMessage("§cHoly Water could not be applied to that item."); return true; }
-            GearTargetResolver::store($sender, $slot, $target);
-            if($held->getCount() <= 1){
-                $sender->getInventory()->setItemInHand(\pocketmine\item\VanillaItems::AIR());
-            }else{
-                $held->setCount($held->getCount() - 1);
-                $sender->getInventory()->setItemInHand($held);
-            }
-            $sender->sendMessage("§fHoly Water §7applied: that item can now take " . (3 + CosmicEnchantItemCodec::getHolyBonus($target)) . " Holy White Scrolls in total.");
+            (new \Network\Core\Gear\HolyWaterApplication())->apply($sender, (string)($args[1] ?? ""));
             return true;
         }
         $sender->sendMessage("§7Usage: /trinket holy <give [amount]|apply <slot>>");
