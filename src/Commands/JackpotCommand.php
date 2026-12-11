@@ -77,7 +77,7 @@ final class JackpotCommand extends Command{
             $tickets = $jackpot->buyPlayerTickets($uuid, $sender->getName(), $count);
             if($tickets === []){
                 if($count > $remainingBefore){
-                    $sender->sendMessage("§6§lJACKPOT §8>> §cYou can only spend §f$" . number_format(JackpotService::MAX_SPEND_PER_BUYER_PER_DRAW) . " §con jackpot tickets per draw (§f" . JackpotService::maxTicketsPerDraw(JackpotService::TICKET_PRICE) . " §ctickets at §f$" . number_format(JackpotService::TICKET_PRICE) . " §ceach). You already hold §f" . $heldBefore . " §cticket(s) this draw and can still buy §f" . $remainingBefore . " §cmore.");
+                    $sender->sendMessage("§6§lJACKPOT §8>> §cYou can buy at most §f" . number_format(JackpotService::MAX_TICKETS_PER_BUYER) . " §cjackpot tickets per draw (§f$" . number_format(JackpotService::TICKET_PRICE) . " §ceach). You already hold §f" . $heldBefore . " §cticket(s) this draw and can still buy §f" . $remainingBefore . " §cmore.");
                     return true;
                 }
                 $sender->sendMessage("§6§lJACKPOT §8>> §cCould not buy tickets — check your balance (tickets are §f$" . number_format(JackpotService::TICKET_PRICE) . " §ceach).");

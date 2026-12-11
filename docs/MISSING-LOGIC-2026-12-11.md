@@ -290,12 +290,14 @@ documented as distinct — base upgrades vs faction upgrades.
 
 ## Open decisions still needing Shaakir
 
-- **Risk-Taker III vs the $10,000 jackpot cap:** the quest "buy 1,000
-  jackpot tickets" needs $500,000 in one draw — impossible under the cap
-  Shaakir confirmed 2026-12-11 18:22 GMT. Options: redefine the quest,
-  exempt it, or leave it unavailable. No quest code changed.
+- **Risk-Taker III vs the jackpot cap — RESOLVED 2026-12-11 19:29 GMT:**
+  Shaakir corrected the cap to 10,000 TICKETS per buyer per draw (the
+  18:22 GMT "$10,000 worth" was a misreading). The quest "buy 1,000
+  jackpot tickets" needs 1,000 tickets and 1,000 < 10,000, so it is
+  possible in a single draw. No quest code change needed. Conflict
+  closed; see docs/JACKPOT-CAP-2026-12-11.md.
 - **Jackpot price/draw/payout** ($500/ticket, 24h draw, 100% pool) — still
-  plugin defaults, only the cap is confirmed.
+  plugin defaults, only the cap (10,000 tickets) is confirmed.
 - **Hardpoint arena coordinates** — `hardpointTick` is callable but no
   arena coordinates feed it.
 - **Envoy / LMS Lucky coverage** — see §6.

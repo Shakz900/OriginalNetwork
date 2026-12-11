@@ -13,11 +13,12 @@ namespace Network\Core\Economy;
  * it weighs the pool size, ticket price and expected value. Wealthier
  * factions participate more; poorer factions conserve. A faction never
  * buys more than a small share of its free funds in one draw, and never
- * more than the per-buyer ticket cap. The same $10,000/draw spend cap
- * that binds human players (Shaakir decision 2026-12-11 18:22 GMT,
- * JackpotService::MAX_SPEND_PER_BUYER_PER_DRAW) binds each AI faction
- * per draw — ticketsToBuy() never returns more than
- * floor(10000 / price) (20 at $500), whatever the price or balance.
+ * more than the per-buyer ticket cap. The same 10,000-tickets-per-draw
+ * cap that binds human players (Shaakir decision 2026-12-11 19:29 GMT,
+ * correcting the 18:22 GMT "$10,000 worth" misreading — see
+ * JackpotService::MAX_TICKETS_PER_BUYER) binds each AI faction per
+ * draw — ticketsToBuy() never returns more than 10,000, whatever the
+ * price or balance.
  *
  * Expected value per ticket: pool × (1 / totalTickets) — the prize is the
  * whole pool, so EV = pool / totalTickets before this buy (0 when the
@@ -33,12 +34,12 @@ final class AiJackpotRules{
     /** At most this share of free funds goes to jackpot tickets per draw. */
     public const MAX_FREE_FUNDS_SHARE = 0.10; // 10%
     /**
-     * REMOVED 2026-12-11 (Shaakir decision 18:22 GMT): the old fixed
-     * MAX_TICKETS_PER_DRAW = 25 ceiling. A fixed ticket count is wrong
-     * when the price changes — the per-draw cap is now the $10,000
-     * spend cap, computed from the price by
-     * JackpotService::maxTicketsPerDraw($price) (20 at $500, 40 at
-     * $250). See ticketsToBuy().
+     * REMOVED 2026-12-11: the old fixed MAX_TICKETS_PER_DRAW = 25
+     * ceiling, then the 18:22 GMT $10,000 spend cap (a misreading of
+     * Shaakir's "10k tickets", corrected 19:29 GMT). The per-draw cap
+     * is now the 10,000-ticket count
+     * (JackpotService::MAX_TICKETS_PER_BUYER /
+     * maxTicketsPerDraw($price)). See ticketsToBuy().
      */
 
     /** Free funds after the essential reserve. Never negative. */
@@ -56,13 +57,12 @@ final class AiJackpotRules{
      * How many tickets should this faction buy right now?
      * 0 when it cannot afford any (balance at or below the reserve), or
      * when the price is above the free-funds cap. Otherwise the smaller
-     * of: tickets affordable from 10% of free funds, the per-draw cap,
-     * the per-buyer cap, and the $10,000/draw spend cap
-     * (JackpotService::maxTicketsPerDraw($price)) — with one refinement:
-     * when EV is at least the price, the faction buys the full
-     * affordable amount; when EV is below the price, it buys at most 3
-     * "fun" tickets (and only if it is wealthy — free funds above
-     * $50,000).
+     * of: tickets affordable from 10% of free funds, and the 10,000
+     * tickets-per-draw cap (JackpotService::MAX_TICKETS_PER_BUYER /
+     * maxTicketsPerDraw($price)) — with one refinement: when EV is at
+     * least the price, the faction buys the full affordable amount;
+     * when EV is below the price, it buys at most 3 "fun" tickets (and
+     * only if it is wealthy — free funds above $50,000).
      */
     public static function ticketsToBuy(int $balance, int $pool, int $totalTickets, int $price) : int{
         if($price <= 0){ return 0; }

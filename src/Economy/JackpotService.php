@@ -43,18 +43,23 @@ final class JackpotService{
     public const DRAW_INTERVAL_SECONDS = 86400; // 24 hours
     /** PLUGIN DEFAULT — wiki never publishes a prize split. */
     public const PRIZE_SHARE = 1.0; // 100% of the pool to the winner
-    /** A single buyer may hold at most this many tickets per draw. */
-    public const MAX_TICKETS_PER_BUYER = 1000; // Risk-Taker III buys 1,000
     /**
-     * Shaakir decision 2026-12-11 18:22 GMT (replaces the plugin default
-     * of no spend limit): a single buyer may spend at most $10,000 on
-     * PAID tickets per draw. At the $500 ticket price that is 20 tickets.
-     * Bonus tickets (price 0, Frozen perk) do NOT count toward this cap.
-     * The cap binds long before MAX_TICKETS_PER_BUYER, so buying 1,000
-     * tickets in one draw is impossible — see the Risk-Taker III conflict
-     * in docs/JACKPOT-CAP-2026-12-11.md; the quest was NOT redefined here.
+     * Shaakir decision 2026-12-11 19:29 GMT: a single buyer may hold at
+     * most 10,000 TICKETS per draw (players AND AI factions, same shared
+     * buyTickets() path). At the $500 ticket price that is $5,000,000
+     * worth — the cap is a ticket count, NOT a dollar amount.
+     * CORRECTION: the 2026-12-11 18:22 GMT run misread this as "$10,000
+     * worth of tickets" (20 tickets at $500) and implemented a spend cap;
+     * Shaakir corrected it 19:29 GMT ("10k tickets … Didn't" [say $]).
+     * The spend cap (MAX_SPEND_PER_BUYER_PER_DRAW) is removed entirely.
+     * Bonus tickets (price 0, Frozen perk) DO count toward the 10,000
+     * held-ticket ceiling, as they did toward the old 1,000 ceiling —
+     * the cap is on tickets held per draw, paid or bonus.
+     * Consequence: the Risk-Taker III conflict is RESOLVED — the quest
+     * needs 1,000 jackpot tickets, and 1,000 < 10,000, so it is possible
+     * in a single draw. No quest code change was needed.
      */
-    public const MAX_SPEND_PER_BUYER_PER_DRAW = 10000;
+    public const MAX_TICKETS_PER_BUYER = 10000;
 
     /** @var array{version: int, pool: int, nextTicketId: int, tickets: array<int, array<string, mixed>>, draws: array<int, array<string, mixed>>, drawing: ?array<string, mixed>, lastDrawAt: int} */
     private array $state = ["version" => 1, "pool" => 0, "nextTicketId" => 1, "tickets" => [], "draws" => [], "drawing" => null, "lastDrawAt" => 0];
@@ -133,8 +138,8 @@ final class JackpotService{
 
     /**
      * Dollars of PAID tickets one buyer holds this draw. Bonus tickets
-     * have price 0, so they contribute nothing here and never consume
-     * the spend cap.
+     * have price 0, so they contribute nothing here — but they DO count
+     * toward the 10,000 held-ticket cap via ticketsFor().
      */
     public function spentFor(string $buyerKey) : int{
         $total = 0;
@@ -142,18 +147,20 @@ final class JackpotService{
         return $total;
     }
 
-    /** Most tickets one buyer may buy in a draw at $price (20 at $500). */
+    /**
+     * Most tickets one buyer may hold in a draw. The cap is a ticket
+     * count (10,000), so it does not depend on $price — the parameter is
+     * kept so callers do not change. Returns 0 at a zero/negative price.
+     */
     public static function maxTicketsPerDraw(int $price) : int{
         if($price <= 0){ return 0; }
-        return (int)floor(self::MAX_SPEND_PER_BUYER_PER_DRAW / $price);
+        return self::MAX_TICKETS_PER_BUYER;
     }
 
-    /** How many more tickets at $price this buyer may buy this draw. */
+    /** How many more tickets this buyer may buy this draw (ticket cap). */
     public function remainingAllowance(string $buyerKey, int $price) : int{
         if($price <= 0){ return 0; }
-        $remainingSpend = self::MAX_SPEND_PER_BUYER_PER_DRAW - $this->spentFor($buyerKey);
-        if($remainingSpend < $price){ return 0; }
-        return (int)floor($remainingSpend / $price);
+        return max(0, self::MAX_TICKETS_PER_BUYER - $this->ticketsFor($buyerKey));
     }
 
     /**
@@ -199,9 +206,8 @@ final class JackpotService{
      */
     private function buyTickets(string $buyerKey, string $buyerName, string $kind, int $count, int $price, callable $debit, string $debitKey) : array{
         if($count < 1 || $price < 1){ return []; }
-        if($this->ticketsFor($buyerKey) + $count > self::MAX_TICKETS_PER_BUYER){ return []; }
-        // Spend cap (Shaakir 2026-12-11 18:22 GMT): a purchase that would
-        // take this buyer's paid spend for the draw over $10,000 is
+        // Ticket cap (Shaakir 2026-12-11 19:29 GMT): a purchase that
+        // would take this buyer over 10,000 tickets held this draw is
         // rejected entirely — no partial debit, no tickets.
         if($count > $this->remainingAllowance($buyerKey, $price)){ return []; }
         $total = $count * $price;
