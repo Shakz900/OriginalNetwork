@@ -74,6 +74,28 @@ final class EconomyService{
         return true;
     }
 
+    /**
+     * Debit a wallet by uuid (used by /jackpot ticket purchases, which must
+     * work from the scheduled draw tick where no Player object exists).
+     * Same authority as adjustWallet's negative path; refuses when the
+     * balance cannot cover the amount, so a failed debit never mints a
+     * ticket.
+     */
+    public function debit(string $uuid, int $amount, string $reason) : bool{
+        if($uuid === "" || $amount < 1 || $amount > 100000000){ return false; }
+        $before = $this->state;
+        $balance = $this->balance($uuid);
+        if($balance < $amount){ return false; }
+        $this->state["balances"][$uuid] = $balance - $amount;
+        $this->record("debit", $uuid, "system", $amount, $reason);
+        try{ $this->save(); }catch(\Throwable $exception){
+            $this->state = $before;
+            $this->plugin->getLogger()->error("Wallet debit failed: " . $exception->getMessage());
+            return false;
+        }
+        return true;
+    }
+
     public function adjustWallet(Player $player,int $delta,string $reason):bool{
         if($delta===0||abs($delta)>100000000){return false;}
         $uuid=$player->getUniqueId()->toString();$before=$this->state;$balance=$this->balance($uuid);

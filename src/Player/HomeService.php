@@ -76,6 +76,11 @@ final class HomeService{
             $player->sendMessage("§cHome names are 1–16 characters: letters, numbers, _ and -.");
             return;
         }
+        // Wiki (Stronghold page): /sethome is disabled around a control point.
+        if($this->plugin->getFactionStrongholds()->isNearControlPoint($player->getPosition())){
+            $player->sendMessage("§cYou cannot set a home around a stronghold control point.");
+            return;
+        }
         $uuid = $player->getUniqueId()->toString();
         $homes = $this->homesFor($uuid);
         $limit = $this->homeLimit($player);

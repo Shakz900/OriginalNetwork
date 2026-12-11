@@ -619,10 +619,10 @@ use Network\Core\Player\CoinFlipService;
 use Network\Core\Player\BoosterService;
 
 check(count(DailyChallengeRules::CATALOG) === 19, "wiki lists 19 daily challenges");
-check(count(DailyChallengeRules::activeIds()) === 18, "18 challenges are observable (only the /well challenge needs a system that does not exist; the 2 /bah challenges activated in audit 2026-12-11)");
+check(count(DailyChallengeRules::activeIds()) === 19, "all 19 challenges are observable now the Stellar /well exists (chunk 2)");
 // Audit cluster 5: /bah challenges are active now the Black Market exists.
 check(in_array(DailyChallengeRules::BAH_ITEMS_BOUGHT, DailyChallengeRules::activeIds(), true) && in_array(DailyChallengeRules::BAH_MONEY_SPENT, DailyChallengeRules::activeIds(), true), "/bah daily challenges are active now the Black Market exists");
-check(!in_array(DailyChallengeRules::WELL_STONES_TOSSED, DailyChallengeRules::activeIds(), true), "/well daily challenge stays inactive — no /well system exists");
+check(in_array(DailyChallengeRules::WELL_STONES_TOSSED, DailyChallengeRules::activeIds(), true), "/well daily challenge is active now the Stellar /well exists (chunk 2)");
 $dayChallenges = DailyChallengeRules::challengesForDay("2026-12-11", ["warp_end"]);
 check(count($dayChallenges) === 5 && count(array_unique($dayChallenges)) === 5, "exactly 5 distinct challenges rotate each day");
 check(DailyChallengeRules::challengesForDay("2026-12-11", ["warp_end"]) === $dayChallenges, "daily challenge rotation is deterministic for a day");
@@ -791,7 +791,7 @@ $belowRow = $map[(int)floor(FactionMapRenderer::HEIGHT / 2) + 1];
 check(str_contains($centreRow, "§f+") && str_contains($centreRow, "§aB") && str_contains($centreRow, "§2R") && str_contains($centreRow, "§6P") && str_contains($centreRow, "§cX") && str_contains($centreRow, "§8.") && str_contains($belowRow, "§eC"), "/f map marks the player, core/base/raid/premium claims, other factions and wilderness with wiki colours");
 check(PlayerVaultService::isValidVault(1) && PlayerVaultService::isValidVault(18) && !PlayerVaultService::isValidVault(19) && PlayerVaultService::VAULT_SLOTS === 27, "player vaults are 1-18 (rank-gated: 1 at Trainee, 18 at Interstellar) with 27 slots each");
 check(PlayerVaultService::firstFreeSlot([]) === 0 && PlayerVaultService::firstFreeSlot([0 => [], 1 => []]) === 2 && PlayerVaultService::firstFreeSlot(array_fill(0, 27, [])) === null, "vault slot allocation finds the first free slot and reports a full vault");
-check(array_keys(WarpService::warps()) === ["spawn", "warzone", "practice", "lms", "end"], "warps cover only places that exist (spawn, warzone, practice, LMS, End); there is no shop warp because /shop is a menu");
+check(array_keys(WarpService::warps()) === ["spawn", "warzone", "practice", "lms", "end", "arcade"], "warps cover only places that exist (spawn, warzone, practice, LMS, End, Arcade); there is no shop warp because /shop is a menu");
 
 // Item Mods, Armor Sockets, Masks, Soul Trinkets, Holy Water, Titan Attributes.
 check(count(CosmicItemModCatalog::all())===128, "all 128 wiki Item Mods are catalogued with slot and description");
@@ -1868,5 +1868,10 @@ check(DerpTactics::shouldAmbush(1, 1) && !DerpTactics::shouldAmbush(0, 1) && !De
 check(DerpTactics::slitTarget(["a" => ["health_ratio" => 0.8, "distance" => 2.0], "b" => ["health_ratio" => 0.2, "distance" => 5.0]]) === "b", "slit focus is the trapped player with the lowest health");
 check(DerpTactics::slitTarget([]) === null, "no trapped players means no slit target");
 check(DerpTactics::derpFightWorthIt(0.9, 100, 10) && !DerpTactics::derpFightWorthIt(0.1, 10, 100), "derp fight expected value follows the same win-chance/loot/risk rule as other AI decisions");
+
+// Chunk 2 pure services and rules (jackpot, AI production, spies,
+// mercenaries, Raid Status, unified reputation, visible AI, Arcade,
+// End, spawners, strongholds, Stellar Well). Standalone: php tests/chunk2.php
+require_once __DIR__ . '/chunk2.php';
 
 echo "ALL PRACTICE, BOT AND ENCHANTMENT DOMAIN TESTS PASSED" . PHP_EOL;

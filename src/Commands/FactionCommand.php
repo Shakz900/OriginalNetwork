@@ -307,13 +307,186 @@ final class FactionCommand extends Command{
                 }
                 $sender->sendMessage("AI faction not found. Use /f raid to list targets.");
                 return true;
+            case "spy":
+            case "spies":
+                $this->spyCommand($sender, $value);
+                return true;
+            case "merc":
+            case "mercs":
+                $this->mercCommand($sender, $value);
+                return true;
+            case "raidstatus":
+                $this->raidStatusCommand($sender);
+                return true;
             case "raidstop":
                 $this->plugin->getFactionCampaign()->stopRaid($sender);
                 return true;
             default:
-                $sender->sendMessage("§cUsage: /f <create|apply|applications|acceptapp|rejectapp|lff|kick|trust|untrust|audit|invite|accept|leave|disband|info|claim|unclaim|unclaimall|map|shield|showpremiumclaims|power|points|chunk|top|order|waypoint|raid|raidstop|testwar>");
+                $sender->sendMessage("§cUsage: /f <create|apply|applications|acceptapp|rejectapp|lff|kick|trust|untrust|audit|invite|accept|leave|disband|info|claim|unclaim|unclaimall|map|shield|showpremiumclaims|power|points|chunk|top|order|waypoint|raid|raidstop|testwar|spy|merc|raidstatus>");
                 return true;
         }
+    }
+
+    /**
+     * /f spy — spies (chunk 2, design delegated to Muse, built fully).
+     * /f spy <scout|infiltrate|deep_cover> <AI faction> — leader-only,
+     * paid from the real faction bank before the contract starts.
+     * /f spy intel <id> — read the latest intel (the director's real
+     * snapshot, never invented). /f spy list — active contracts.
+     * /f spy sweep — counter-intelligence sweep against your own faction
+     * ($10,000, doubles detection for 1h, 25% flat immediate expose).
+     */
+    private function spyCommand(Player $sender, string $value) : void{
+        $spies = $this->plugin->getSpies();
+        if($spies === null){ $sender->sendMessage("§cSpies are not ready yet."); return; }
+        $faction = $this->plugin->getDatabase()->getFactionForPlayer($sender->getUniqueId()->toString());
+        if($faction === null){ $sender->sendMessage("§cYou are not in a faction."); return; }
+        $factionId = (string)$faction["faction_id"];
+        $parts = preg_split('/\s+/', trim($value)) ?: [];
+        $action = strtolower((string)($parts[0] ?? "list"));
+        if($action === "list"){
+            $active = $spies->activeFor($factionId);
+            if($active === []){ $sender->sendMessage("§7Your faction has no active spy contracts."); return; }
+            $sender->sendMessage("§6§lSPIES §7— active contracts:");
+            foreach($active as $contract){
+                $sender->sendMessage("§7- §f#" . $contract["id"] . " " . $contract["kind"] . " §7into §f" . $contract["target"] . " §7— reports §f" . ($contract["reports"] ?? 0) . " §7— ends §f" . gmdate("H:i", (int)$contract["ends_at"] - time()) . " §7from now");
+            }
+            return;
+        }
+        if($action === "sweep"){
+            if(($faction["role"] ?? "") !== "leader"){ $sender->sendMessage("§cOnly the faction leader can run a counter-intelligence sweep."); return; }
+            if(!$this->plugin->getEconomy()->debitFactionBankById($factionId, \Network\Core\Factions\SpyService::COUNTER_INTEL_COST, "counter-intel sweep")){
+                $sender->sendMessage("§cCounter-intelligence sweep costs §f$" . number_format(\Network\Core\Factions\SpyService::COUNTER_INTEL_COST) . " §c— the faction bank cannot cover it.");
+                return;
+            }
+            $result = $spies->counterIntelSweep($factionId, random_int(0, 9999) / 10000);
+            $sender->sendMessage($result === "exposed"
+                ? "§6§lSPIES §8>> §aSweep caught an enemy spy in your faction! They are exposed."
+                : "§6§lSPIES §8>> §eSweep complete — no spy found. Detection is doubled for the next hour.");
+            return;
+        }
+        if($action === "intel"){
+            $id = (int)($parts[1] ?? 0);
+            if($id <= 0){ $sender->sendMessage("§cUsage: /f spy intel <contract id>"); return; }
+            $contract = null;
+            foreach($spies->activeFor($factionId) as $c){ if((int)$c["id"] === $id){ $contract = $c; break; } }
+            if($contract === null){ $sender->sendMessage("§cNo active contract #" . $id . " for your faction."); return; }
+            $target = null;
+            foreach($this->plugin->getFactionCampaign()->getFactions() as $f){ if((string)$f["id"] === (string)$contract["target"]){ $target = $f; break; } }
+            $director = $this->plugin->getAiFactionDirector();
+            $topGrudge = $director->getTopGrudge((string)$contract["target"]);
+            $intel = $spies->intelFor($id, [
+                "strength" => (int)($target["power"] ?? 0),
+                "stockpile" => $director->getStockpile((string)$contract["target"]),
+                "war_score" => (int)($topGrudge["score"] ?? 0),
+                "goal" => (string)($director->getFactionMemory((string)$contract["target"])["goal"] ?? ""),
+            ]);
+            if($intel === null){ $sender->sendMessage("§cThat contract has no intel to report."); return; }
+            $sender->sendMessage("§6§lSPY INTEL §7— §f" . $intel["target"] . " §7(" . $intel["kind"] . ")");
+            $sender->sendMessage("§7Strength (power): §f" . $intel["strength"]);
+            if(isset($intel["stockpile"])){ $sender->sendMessage("§7Stockpile: §f" . json_encode($intel["stockpile"])); }
+            if(isset($intel["war_score"])){ $sender->sendMessage("§7Top grudge score: §f" . $intel["war_score"]); }
+            if(isset($intel["goal"]) && $intel["goal"] !== ""){ $sender->sendMessage("§7Current goal: §f" . $intel["goal"]); }
+            return;
+        }
+        $kind = match($action){
+            "scout" => \Network\Core\Factions\SpyService::KIND_SCOUT,
+            "infiltrate" => \Network\Core\Factions\SpyService::KIND_INFILTRATE,
+            "deep_cover", "deepcover" => \Network\Core\Factions\SpyService::KIND_DEEP_COVER,
+            default => "",
+        };
+        if($kind === ""){
+            $sender->sendMessage("§cUsage: /f spy <scout|infiltrate|deep_cover> <AI faction> | /f spy intel <id> | /f spy list | /f spy sweep");
+            $sender->sendMessage("§7Scout §f$25,000§7/1h, Infiltrate §f$60,000§7/6h, Deep Cover §f$150,000§7/24h — paid from the faction bank.");
+            return;
+        }
+        if(($faction["role"] ?? "") !== "leader"){ $sender->sendMessage("§cOnly the faction leader can hire spies."); return; }
+        $targetName = trim((string)($parts[1] ?? ""));
+        $targetId = null;
+        foreach($this->plugin->getFactionCampaign()->getFactions() as $f){
+            if(strcasecmp((string)$f["name"], $targetName) === 0){ $targetId = (string)$f["id"]; break; }
+        }
+        if($targetId === null){ $sender->sendMessage("§cNo AI faction named §f" . $targetName . "§c. Use /f raid to list targets."); return; }
+        if($spies->activeFor($factionId) !== []){
+            foreach($spies->activeFor($factionId) as $c){
+                if((string)$c["target"] === $targetId){ $sender->sendMessage("§cYou already have an active spy contract against §f" . $targetName . "§c."); return; }
+            }
+        }
+        $cost = \Network\Core\Factions\SpyService::costFor($kind) ?? 0;
+        if(!$this->plugin->getEconomy()->debitFactionBankById($factionId, $cost, "spy contract: " . $kind)){
+            $sender->sendMessage("§cA " . $kind . " contract costs §f$" . number_format($cost) . " §c— the faction bank cannot cover it.");
+            return;
+        }
+        $id = $spies->startContract($factionId, $targetId, $kind);
+        if($id === 0){
+            $this->plugin->getEconomy()->creditFactionBank($factionId, $cost, "spy contract refund");
+            $sender->sendMessage("§cThe spy contract could not be started — your money was refunded.");
+            return;
+        }
+        $sender->sendMessage("§6§lSPIES §8>> §a" . ucfirst($kind) . " contract started against §f" . $targetName . " §a(contract §f#" . $id . "§a, §f$" . number_format($cost) . "§a). Use §f/f spy intel " . $id . " §ato read reports.");
+    }
+
+    /**
+     * /f merc — mercenaries (chunk 2). /f merc hire <grunt|archer|guardian|
+     * berserker> <hours> — leader-only, paid upfront from the real faction
+     * bank (fee + wage for the full contract). Mercenaries are NOT faction
+     * members (no power/member caps, no /f top), but DO count as fighters
+     * in wars and derp fights, with kills credited to the employer.
+     * Loyalty starts at 70 and falls when abandoned, unpaid or betrayed;
+     * below 30 a mercenary may defect to your enemy or desert with gear.
+     * /f merc list — active contracts.
+     */
+    private function mercCommand(Player $sender, string $value) : void{
+        $mercs = $this->plugin->getMercenaries();
+        if($mercs === null){ $sender->sendMessage("§cMercenaries are not ready yet."); return; }
+        $faction = $this->plugin->getDatabase()->getFactionForPlayer($sender->getUniqueId()->toString());
+        if($faction === null){ $sender->sendMessage("§cYou are not in a faction."); return; }
+        $factionId = (string)$faction["faction_id"];
+        $parts = preg_split('/\s+/', trim($value)) ?: [];
+        $action = strtolower((string)($parts[0] ?? "list"));
+        if($action === "list"){
+            $active = $mercs->activeFor($factionId);
+            if($active === []){ $sender->sendMessage("§7Your faction has no hired mercenaries."); return; }
+            $sender->sendMessage("§6§lMERCENARIES §7— active contracts:");
+            foreach($active as $contract){
+                $sender->sendMessage("§7- §f#" . $contract["id"] . " " . $contract["class"] . " §7— loyalty §f" . $contract["loyalty"] . " §7— kills §f" . $contract["kills"] . " §7— ends §f" . gmdate("H:i", (int)$contract["expiresAt"] - time()) . " §7from now");
+            }
+            return;
+        }
+        if($action !== "hire"){
+            $sender->sendMessage("§cUsage: /f merc hire <grunt|archer|guardian|berserker> <hours> | /f merc list");
+            $sender->sendMessage("§7Grunt §f$15,000+$2,000/h§7 (2h), Archer §f$25,000+$3,000/h§7 (4h), Guardian §f$40,000+$4,000/h§7 (6h), Berserker §f$50,000+$6,000/h§7 (4h).");
+            return;
+        }
+        if(($faction["role"] ?? "") !== "leader"){ $sender->sendMessage("§cOnly the faction leader can hire mercenaries."); return; }
+        $class = strtolower((string)($parts[1] ?? ""));
+        $hours = max(1, (int)($parts[2] ?? 1));
+        $cost = \Network\Core\Factions\MercenaryService::totalCost($class, $hours);
+        if($cost === null){ $sender->sendMessage("§cUnknown mercenary class §f" . $class . "§c. Classes: grunt, archer, guardian, berserker."); return; }
+        if(!$this->plugin->getEconomy()->debitFactionBankById($factionId, $cost, "mercenary hire: " . $class)){
+            $sender->sendMessage("§cHiring a " . $class . " for " . $hours . "h costs §f$" . number_format($cost) . " §c— the faction bank cannot cover it.");
+            return;
+        }
+        $id = $mercs->hire($factionId, $class, $hours, "freelance");
+        if($id === 0){
+            $this->plugin->getEconomy()->creditFactionBank($factionId, $cost, "mercenary hire refund");
+            $sender->sendMessage("§cThe mercenary could not be hired (at most 5 active per faction) — your money was refunded.");
+            return;
+        }
+        $sender->sendMessage("§6§lMERCENARIES §8>> §aHired a §f" . $class . " §afor §f" . $hours . "h §a(contract §f#" . $id . "§a, §f$" . number_format($cost) . "§a, loyalty 70). They fight for you in wars and derp fights.");
+    }
+
+    /** /f raidstatus — Raid Status (chunk 2, CosmicPE raid mechanics). */
+    private function raidStatusCommand(Player $sender) : void{
+        $raid = $this->plugin->getRaidStatus();
+        if($raid === null){ $sender->sendMessage("§cRaid Status is not ready yet."); return; }
+        $pos = $sender->getPosition();
+        $remaining = $raid->remaining($sender->getWorld()->getFolderName(), $pos->getFloorX() >> 4, $pos->getFloorZ() >> 4);
+        if($remaining <= 0){
+            $sender->sendMessage("§6§lRAID STATUS §8>> §aNo Raid Status on this claim. TNT entering an enemy claim triggers 15 minutes of Raid Status: Gen Buckets and unclaiming are blocked, and logging out in an enemy raid claim sends you to spawn.");
+            return;
+        }
+        $sender->sendMessage("§6§lRAID STATUS §8>> §cThis claim is under Raid Status for §f" . gmdate("i:s", $remaining) . "§c. Gen Buckets and unclaiming are blocked here.");
     }
 
     /**

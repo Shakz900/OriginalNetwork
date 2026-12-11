@@ -36,8 +36,12 @@ final class NetworkCommand extends Command{
                 }
             }
             if(!$target instanceof Player){$sender->sendMessage("§cUsage: /network rep [online-player]");return true;}
-            $score = $this->plugin->getSocialSimulation()->getReputation($target->getUniqueId()->toString());
-            $tier = $score >= 85 ? "§aTrusted" : ($score >= 65 ? "§eKnown" : ($score >= 40 ? "§fNeutral" : "§cHigh risk"));
+            // Unified reputation (chunk 2): one connected score — social
+            // 40% + escrow 50% + history 10%, adjusted by recorded events
+            // (betrayals, scams, escrow outcomes, war kills). The three old
+            // separate scores are no longer shown anywhere.
+            $score = $this->plugin->unifiedReputationScore($target->getUniqueId()->toString());
+            $tier = \Network\Core\Player\UnifiedReputationService::tier($score);
             $sender->sendMessage("§6REPUTATION §8» §f".$target->getName()." §8| §e".$score."/100 §8| ".$tier);
             return true;
         }

@@ -8,7 +8,19 @@ use Network\Core\Bots\BotProfileCatalog;
 use Network\Core\Bots\BotMatchService;
 use Network\Core\Bots\BotTeamMatchService;
 use Network\Core\Bots\BotHuman;
+use Network\Core\Bots\TickBudget;
+use Network\Core\Bots\VisibleAiDirector;
+use Network\Core\Economy\AiJackpotRules;
+use Network\Core\Economy\JackpotService;
+use Network\Core\Events\ArcadeService;
+use Network\Core\Factions\AiProductionService;
+use Network\Core\Factions\MercenaryService;
+use Network\Core\Factions\RaidStatusService;
+use Network\Core\Factions\SpyService;
+use Network\Core\Player\UnifiedReputationService;
+use Network\Core\World\SpawnerStackStore;
 use Network\Core\Commands\FactionCommand;
+use Network\Core\Commands\JackpotCommand;
 use Network\Core\Commands\NetworkCommand;
 use Network\Core\Commands\PracticeCommand;
 use Network\Core\Commands\MenuCommand;
@@ -65,6 +77,7 @@ use Network\Core\Commands\EventsCommand;
 use Network\Core\Events\EventScheduleService;
 use Network\Core\Events\LmsService;
 use Network\Core\Economy\AuctionHouseService;
+use Network\Core\Economy\EscrowDeal;
 use Network\Core\Economy\EscrowListener;
 use Network\Core\Economy\EscrowService;
 use Network\Core\Economy\EscrowStore;
@@ -161,6 +174,7 @@ use Network\Core\World\MilestoneService;
 use Network\Core\World\WarpService;
 use Network\Core\World\SpawnLifeService;
 use pocketmine\plugin\PluginBase;
+use pocketmine\scheduler\ClosureTask;
 use pocketmine\entity\EntityFactory;
 use pocketmine\entity\EntityDataHelper;
 use pocketmine\entity\Human;
@@ -337,6 +351,8 @@ final class Main extends PluginBase{
             $this->soloDungeon = new SoloDungeonService($this->getDataFolder() . "solo-dungeon.json");
             $this->fallenHeroes = new FallenHeroService($this);
             $this->coinFlips = new CoinFlipService($this);
+            $this->itemFlips = new \Network\Core\Player\ItemFlipService($this);
+            $this->votes = new \Network\Core\Economy\VoteService($this->getDataFolder() . "vote_fund.json");
             $this->pets = new InventoryPetService($this->getDataFolder() . "inventory_pets.json");
             $this->boosters = new BoosterService($this);
             $this->getScheduler()->scheduleRepeatingTask($this->dailyChallenges, 20);
@@ -370,6 +386,36 @@ final class Main extends PluginBase{
             $this->adminControls = new AdminControlService($this);
             $this->socialSimulation = new SocialSimulationService($this);
             $this->factionCampaign = new FactionCampaignService($this);
+            // ---- Chunk 2 services (jackpot, AI economy, spies, mercenaries,
+            // Raid Status, unified reputation, visible AI, Arcade, spawner
+            // stacks). All wired into Main — no orphan service files. ----
+            $this->unifiedReputation = new UnifiedReputationService($this->getDataFolder() . "unified_reputation.json");
+            $this->raidStatus = new RaidStatusService($this->getDataFolder() . "raid_status.json");
+            $this->spies = new SpyService($this->getDataFolder() . "spies.json");
+            $this->mercenaries = new MercenaryService($this->getDataFolder() . "mercenaries.json");
+            $this->aiProduction = new AiProductionService($this->getDataFolder() . "ai_production.json");
+            $this->spawnerStacks = new SpawnerStackStore($this->getDataFolder() . "spawner_stacks.json");
+            $this->arcade = new ArcadeService($this);
+            $this->tickBudget = new TickBudget();
+            $this->visibleAi = new VisibleAiDirector();
+            $this->combatTags = new \Network\Core\Player\CombatTagService();
+            $this->stellarWell = new \Network\Core\World\StellarWellService($this);
+            $this->jackpot = new JackpotService(
+                $this->getDataFolder() . "jackpot.json",
+                fn(string $uuid, int $amount) : bool => $this->economy->debit($uuid, $amount, "jackpot ticket"),
+                fn(string $uuid, int $amount) : bool => $this->economy->credit($uuid, $amount, "jackpot win"),
+                fn(string $factionId, int $amount) : bool => $this->factionCampaign->adjustFactionVault($factionId, -$amount),
+                fn(string $factionId, int $amount) : bool => $this->factionCampaign->adjustFactionVault($factionId, $amount),
+            );
+            // A draw interrupted by a crash/restart replays exactly once.
+            $this->jackpot->resumeInterruptedDraw();
+            // Chunk 2 minute tick: AI jackpot tickets, AI production runs,
+            // spy/mercenary upkeep, Raid Status pruning, Arcade scoring.
+            // TickBudget caps the AI share of the tick; the work is cheap
+            // JSON state, never entity/pathfinding work.
+            $this->getScheduler()->scheduleRepeatingTask(new ClosureTask(function() : void{
+                $this->tickChunk2();
+            }), 1200);
             $this->spawnNpcs = new SpawnNpcService($this);
             $this->aiFactionDirector = new AiFactionDirector($this);
             // Queue the Warzone world build at startup so autonomous faction events run without an admin command.
@@ -492,6 +538,12 @@ final class Main extends PluginBase{
             $manager->registerEvents(new CobbleGenListener(), $this);
             $manager->registerEvents(new DerpListener($this), $this);
             $manager->registerEvents($this->factionStrongholds, $this);
+            // Chunk 2 listeners: Arcade (1v1 start-on-hit, SafeZone pearls),
+            // End command blocklist, spawner stacking + mining fines.
+            $manager->registerEvents(new \Network\Core\Events\ArcadeListener($this), $this);
+            $manager->registerEvents(new \Network\Core\World\EndRulesListener(), $this);
+            $manager->registerEvents(new \Network\Core\World\SpawnerStackListener($this), $this);
+            $manager->registerEvents(new \Network\Core\Player\CombatTagListener($this), $this);
             $manager->registerEvents(new CosmicGearCombatListener($this), $this);
             $manager->registerEvents(new CosmicTrinketListener($this), $this);
             // Kill feed + killstreaks: feedback only, no combat damage changes.
@@ -552,6 +604,12 @@ final class Main extends PluginBase{
             $commandMap->register("originalnetwork", new EmoteCommand($this));
             $commandMap->register("originalnetwork", new HomeCommand($this));
             $commandMap->register("originalnetwork", new EventsCommand($this));
+            // Chunk 2 commands: /jackpot (CosmicPE jackpot) and /arcade.
+            $commandMap->register("originalnetwork", new JackpotCommand($this));
+            $commandMap->register("originalnetwork", new \Network\Core\Commands\ArcadeCommand($this));
+            $commandMap->register("originalnetwork", new \Network\Core\Commands\WellCommand($this));
+            $commandMap->register("originalnetwork", new \Network\Core\Commands\ItemFlipCommand($this));
+            $commandMap->register("originalnetwork", new \Network\Core\Commands\VoteCommand($this));
 
             $this->getLogger()->info("OriginalNetwork foundation enabled.");
             $this->getLogger()->info("Practice matchmaking and NoDebuff kit services initialised.");
@@ -712,6 +770,188 @@ final class Main extends PluginBase{
     public function getBoosters() : BoosterService{ return $this->boosters; }
     public function getKits() : KitService{ return $this->kits; }
     public function getPlayerSettings() : PlayerSettingsService{ return $this->playerSettings; }
+
+    // ---- Chunk 2 services (jackpot, AI economy, spies, mercenaries,
+    // Raid Status, unified reputation, visible AI, Arcade, spawner stacks) ----
+    private ?JackpotService $jackpot = null;
+    private ?AiProductionService $aiProduction = null;
+    private ?SpyService $spies = null;
+    private ?MercenaryService $mercenaries = null;
+    private ?RaidStatusService $raidStatus = null;
+    private ?UnifiedReputationService $unifiedReputation = null;
+    private ?SpawnerStackStore $spawnerStacks = null;
+    private ?ArcadeService $arcade = null;
+    private ?TickBudget $tickBudget = null;
+    private ?VisibleAiDirector $visibleAi = null;
+    private ?\Network\Core\Player\CombatTagService $combatTags = null;
+    private ?\Network\Core\World\StellarWellService $stellarWell = null;
+    private ?\Network\Core\Player\ItemFlipService $itemFlips = null;
+    private ?\Network\Core\Economy\VoteService $votes = null;
+
+    public function getJackpot() : ?JackpotService{ return $this->jackpot; }
+    public function getAiProduction() : ?AiProductionService{ return $this->aiProduction; }
+    public function getSpies() : ?SpyService{ return $this->spies; }
+    public function getMercenaries() : ?MercenaryService{ return $this->mercenaries; }
+    public function getRaidStatus() : ?RaidStatusService{ return $this->raidStatus; }
+    public function getUnifiedReputation() : ?UnifiedReputationService{ return $this->unifiedReputation; }
+    public function getSpawnerStacks() : ?SpawnerStackStore{ return $this->spawnerStacks; }
+    public function getArcade() : ?ArcadeService{ return $this->arcade; }
+    public function getTickBudget() : ?TickBudget{ return $this->tickBudget; }
+    public function getVisibleAi() : ?VisibleAiDirector{ return $this->visibleAi; }
+    public function getCombatTags() : ?\Network\Core\Player\CombatTagService{ return $this->combatTags; }
+    public function getStellarWell() : ?\Network\Core\World\StellarWellService{ return $this->stellarWell; }
+    public function getItemFlips() : ?\Network\Core\Player\ItemFlipService{ return $this->itemFlips; }
+    public function getVotes() : ?\Network\Core\Economy\VoteService{ return $this->votes; }
+
+    /**
+     * One connected reputation score (chunk 2): social 40% + escrow 50%
+     * (normalised) + history 10%. Replaces the old social-only /network rep.
+     */
+    public function unifiedReputationScore(string $uuid) : int{
+        $rep = $this->unifiedReputation;
+        if($rep === null){ return 50; }
+        $social = $this->socialSimulation !== null ? (int)$this->socialSimulation->getReputation($uuid) : 50;
+        $escrowScore = 0;
+        if($this->escrow !== null){
+            $escrowScore = EscrowDeal::reputationScore($this->escrow->store()->reputationFor($uuid));
+        }
+        $history = 0;
+        if($this->history !== null){
+            $history = (int)($this->history->getReputation($uuid) ?? 0);
+        }
+        // Recorded events (betrayals, scams, escrow outcomes, war kills)
+        // adjust the combined base score, decaying over 30-day half-lives.
+        return $rep->score($uuid, $rep->combine($social, $escrowScore, $history));
+    }
+    /**
+     * Chunk 2 minute tick (every 1200 ticks): jackpot draws + AI ticket
+     * buying, AI production cycles, spy detection rolls, mercenary
+     * upkeep, Raid Status pruning. All cheap JSON state work — no entity
+     * ticks, no pathfinding, no per-tick A*. The TickBudget stops the
+     * batch early if it ever eats into the PvP tick; unfinished factions
+     * are picked up next minute, never run twice in one tick.
+     */
+    private function tickChunk2() : void{
+        $budget = $this->tickBudget ?? new TickBudget();
+        $now = time();
+        try{
+            // 1. Jackpot: scheduled draw, then AI factions buy in.
+            $jackpot = $this->jackpot;
+            if($jackpot !== null && $jackpot->drawDue($now) && $jackpot->ticketCount() > 0){
+                $winner = $jackpot->draw(random_int(0, $jackpot->ticketCount() - 1), $now);
+                $draws = $jackpot->draws();
+                $record = end($draws);
+                if($winner !== null && $record !== false){
+                    $this->getServer()->broadcastMessage("§6§lJACKPOT §8>> §e" . $record["winnerName"] . " §ewon §f$" . number_format((int)$record["prize"]) . "§e!");
+                }
+            }
+            $factions = $this->factionCampaign->getFactions();
+            foreach($factions as $faction){
+                if(!$budget->hasBudget()){ break; }
+                $fid = (string)($faction["id"] ?? "");
+                if($fid === ""){ continue; }
+                $this->tickChunk2Faction($fid, (string)($faction["name"] ?? $fid), $now);
+            }
+            $this->raidStatus?->prune($now);
+            $this->spies?->prune($now);
+            $this->mercenaries?->prune($now);
+            // 2. Spies: hourly detection rolls. An exposed spy is a
+            // betrayal — recorded in the unified reputation log and as a
+            // grudge for the faction that was infiltrated.
+            if($this->spies !== null){
+                foreach($this->spies->allContracts() as $contract){
+                    if(($contract["status"] ?? "") !== "active"){ continue; }
+                    $hours = max(0.0, ($now - (int)($contract["last_detection_roll"] ?? $now)) / 3600.0);
+                    if($hours < 0.25){ continue; }
+                    $result = $this->spies->detectionRoll((int)$contract["id"], $hours, random_int(0, 9999) / 10000, $now);
+                    if($result === "exposed"){
+                        $this->unifiedReputation?->recordEvent("betrayal", (string)$contract["employer"], (string)$contract["target"], "spy exposed in " . $contract["target"]);
+                        $this->aiFactionDirector->addGrudge((string)$contract["target"], (string)$contract["employer"], SpyService::EXPOSURE_GRUDGE);
+                        $this->getLogger()->info("Spy exposed: " . $contract["employer"] . "'s " . $contract["kind"] . " spy in " . $contract["target"] . " was caught.");
+                    }
+                }
+            }
+            // 3. Mercenaries: below the loyalty line (30) a mercenary may
+            // defect to the employer's enemy or desert with the gear.
+            if($this->mercenaries !== null){
+                foreach($this->mercenaries->allContracts() as $contract){
+                    if(($contract["status"] ?? "") !== "active"){ continue; }
+                    if((int)($contract["loyalty"] ?? 100) >= MercenaryService::BETRAYAL_LOYALTY_LINE){ continue; }
+                    $enemy = $this->aiFactionDirector->getTopGrudge((string)$contract["employer"]);
+                    $result = $this->mercenaries->betrayalRoll((int)$contract["id"], random_int(0, 9999) / 10000, $enemy !== null ? (string)$enemy["target"] : null);
+                    if($result === "betrayed"){
+                        $this->unifiedReputation?->recordEvent("betrayal", (string)$contract["employer"], "", "mercenary #" . $contract["id"] . " (" . $contract["class"] . ") defected");
+                        $this->getLogger()->info("Mercenary #" . $contract["id"] . " betrayed " . $contract["employer"] . ".");
+                    }
+                }
+            }
+        }catch(\Throwable $e){
+            // One broken chunk-2 subsystem must never crash the plugin.
+            $this->getLogger()->error("Chunk 2 tick failed: " . $e->getMessage());
+        }
+    }
+
+    /** One AI faction's minute of chunk-2 work: jackpot + production. */
+    private function tickChunk2Faction(string $factionId, string $factionName, int $now) : void{
+        $vault = $this->factionCampaign->factionVault($factionId);
+        // Jackpot: the faction buys tickets from its real vault, with
+        // spending intelligence (reserve, EV, free-funds cap).
+        $jackpot = $this->jackpot;
+        if($jackpot !== null){
+            $tickets = AiJackpotRules::ticketsToBuy($vault, $jackpot->pool(), $jackpot->ticketCount(), JackpotService::TICKET_PRICE);
+            if($tickets > 0){
+                $jackpot->buyFactionTickets($factionId, $factionName, $tickets);
+                $vault = $this->factionCampaign->factionVault($factionId);
+            }
+        }
+        // Production: sync the faction's real state (vault + director
+        // stockpile, which the director gathers from actual grinding),
+        // run one production cycle, and list surplus gear on /ah.
+        $prod = $this->aiProduction;
+        if($prod === null){ return; }
+        $director = $this->aiFactionDirector;
+        $stock = $director !== null ? $director->getStockpile($factionId) : [];
+        $prod->setFactionState($factionId, $vault, [
+            "iron_ore" => (int)($stock["iron"] ?? 0) * 4,
+            "gold_ore" => (int)($stock["gold"] ?? 0) * 4,
+            "diamond_ore" => (int)($stock["diamonds"] ?? 0) * 2,
+            "diamond" => (int)($stock["diamonds"] ?? 0),
+            "iron_ingot" => (int)($stock["iron"] ?? 0),
+            "gold_ingot" => (int)($stock["gold"] ?? 0),
+        ]);
+        $produced = null;
+        foreach(["forge_chestplate", "forge_sword", "forge_helmet", "smelt_gold", "smelt_iron", "cut_diamond"] as $recipe){
+            $produced = $prod->produce($factionId, $recipe, $now);
+            if($produced !== null){ break; }
+        }
+        if($produced === null){ return; }
+        $itemName = (string)($produced["item"] ?? "");
+        $value = (int)($produced["baseValue"] ?? 0);
+        $decision = AiProductionService::keepOrSell($itemName, 0, 2.0, 4.0, (int)round($value * 1.5), $value);
+        if($decision !== "sell"){ return; }
+        $item = self::aiProductionItem($itemName, (int)($produced["count"] ?? 1));
+        if($item === null){ return; }
+        $ah = $this->auctionHouse;
+        if($ah === null){ return; }
+        $ah->listForFaction($factionId, $factionName, $item, (int)round($value * 1.5));
+    }
+
+    /** Map a production output name to a real item, or null (not listable). */
+    private static function aiProductionItem(string $name, int $count) : ?\pocketmine\item\Item{
+        $item = match($name){
+            "iron_ingot" => \pocketmine\item\VanillaItems::IRON_INGOT(),
+            "gold_ingot" => \pocketmine\item\VanillaItems::GOLD_INGOT(),
+            "diamond" => \pocketmine\item\VanillaItems::DIAMOND(),
+            "diamond_sword" => \pocketmine\item\VanillaItems::DIAMOND_SWORD(),
+            "diamond_chestplate" => \pocketmine\item\VanillaItems::DIAMOND_CHESTPLATE(),
+            "diamond_helmet" => \pocketmine\item\VanillaItems::DIAMOND_HELMET(),
+            "strength_potion" => \pocketmine\item\VanillaItems::POTION()->setType(\pocketmine\item\PotionType::STRENGTH()),
+            default => null,
+        };
+        if($item === null){ return null; }
+        return $item->setCount(max(1, $count));
+    }
+
     public function getCrates() : CrateService{ return $this->crates; }
     public function getAuctionHouse() : AuctionHouseService{ return $this->auctionHouse; }
     public function getEscrow() : EscrowService{ return $this->escrow; }

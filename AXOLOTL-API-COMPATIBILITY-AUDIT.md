@@ -614,3 +614,35 @@ had already disabled cleanly. The final run's shutdown was clean.
 - [x] Plugin builds and enables on Axolotl 5.51.3 — **DONE (final run: "Done (10.89s)", zero CRITICAL/ERROR)**
 - [x] In-server smoke tests — **DONE (console: plugins/version/events/derp/near; several minutes of clean ticking; clean shutdown)**
 - [ ] Live Bedrock client verification — **NOT DONE / NOT POSSIBLE HERE** (needs Shaakir's Windows server + Bedrock client; never claimed)
+
+## Appendix — chunk-2 findings F39–F42 (2026-12-11, found by the re-run server load test)
+
+Chunk 2 added new code after the gate. The re-run load test caught four
+more enable-time / API faults of the same class the gate was built for
+(valid PHP, invalid PocketMine). All fixed for real, no stubs, no
+features removed. Full detail in docs/CHUNK-2-2026-12-11.md.
+
+- **F39 — P0 — `Main.php` used `ClosureTask` with no import** (chunk-2
+  minute tick). Enable died: `Class "Network\Core\ClosureTask" not
+  found`. Fix: `use pocketmine\scheduler\ClosureTask;`.
+- **F40 — P0 — `PlayerTeleportEvent` does not exist in 5.51.3.**
+  `FactionStrongholdService` and `ArcadeListener` used it (with
+  `TeleportCause::ENDER_PEARL`). Enable died. Fix: `EntityTeleportEvent`
+  + `ProjectileHitEvent` pearl-hit matching (same tick, destination
+  within 2 blocks of the hit vector) — the DerpListener pattern.
+- **F41 — P0 — `PlayerCommandPreprocessEvent` does not exist in 5.51.3.**
+  `EndRulesListener` used it. Enable died. Fix:
+  `pocketmine\event\server\CommandEvent` (`getCommand()` has no
+  leading slash; `getSender()` is the CommandSender).
+- **F42 — P0 — `BlockPlaceEvent::getBlock()` does not exist in 5.51.3.**
+  `SpawnerStackListener::onPlace` used it. Fix: transaction blocks
+  (same pattern as gate F23).
+- **Re-verification (chunk 2):** `php -l` clean 297/297 on PHP 8.4.28;
+  `tests/run.php` 1158 PASS; PHPUnit 29 tests / 113 assertions OK;
+  PHPStan level 5 vs the real phar 277 errors, 0 unknown-class /
+  0 undefined-method (gate: 272 — rest is level-5 strictness noise;
+  two dead properties removed: `Main::$aiJackpotRules`,
+  `EndRulesListener::$plugin`); server load test re-run PASSED
+  (phar 3,060,462 bytes / 300 files, `Done (10.197s)`, zero
+  CRITICAL/ERROR, `status` shows TPS 20 idle, clean shutdown exit 0).
+- [ ] Live Bedrock client verification — **NOT DONE / NOT POSSIBLE HERE**.

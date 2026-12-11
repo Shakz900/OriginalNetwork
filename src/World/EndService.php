@@ -7,6 +7,7 @@ use Network\Core\Bots\BotMatchService;
 use Network\Core\Enchantments\CosmicEnchantItemCodec;
 use Network\Core\Factions\FactionCampaignService;
 use Network\Core\Main;
+use Network\Core\Player\InventoryPetItems;
 use pocketmine\block\tile\Chest;
 use pocketmine\block\tile\Sign;
 use pocketmine\block\utils\SignText;
@@ -346,6 +347,15 @@ final class EndService extends Task{
         }
         if(!$this->ensureWorld() || $this->world === null){
             $player->sendMessage("§eThe End is still forming. Try again in a moment.");
+            return false;
+        }
+        // Wiki (End page): at most 5 inventory pets may be carried into the End.
+        $petItems = 0;
+        foreach($player->getInventory()->getContents() as $item){
+            if(InventoryPetItems::petIdOf($item) !== null){ $petItems += $item->getCount(); }
+        }
+        if($petItems > EndRules::MAX_PETS_ON_ENTRY){
+            $player->sendMessage("§5The End §8>> §cYou carry §f" . $petItems . " §cinventory pets — at most §f" . EndRules::MAX_PETS_ON_ENTRY . " §cmay enter the End. Store the rest first.");
             return false;
         }
         $player->teleport($this->world->getSafeSpawn());

@@ -559,6 +559,33 @@ final class FactionCampaignService extends Task{
         return true;
     }
     public function getFactions():array{return $this->factions;}
+
+    /** AI faction vault balance (the real funds /jackpot and production debit). */
+    public function factionVault(string $factionId) : int{
+        foreach($this->factions as $faction){
+            if((string)($faction["id"] ?? "") === $factionId){ return max(0, (int)($faction["vault"] ?? 0)); }
+        }
+        return 0;
+    }
+
+    /**
+     * Adjust an AI faction's vault by $delta (negative = spend). Refuses
+     * when the faction does not exist or the spend would take the vault
+     * below zero — money is never invented or destroyed silently.
+     */
+    public function adjustFactionVault(string $factionId, int $delta) : bool{
+        foreach($this->factions as &$faction){
+            if((string)($faction["id"] ?? "") === $factionId){
+                $new = (int)($faction["vault"] ?? 0) + $delta;
+                if($new < 0){ return false; }
+                $faction["vault"] = $new;
+                $this->save();
+                return true;
+            }
+        }
+        unset($faction);
+        return false;
+    }
     /** Visible AI agents (scout/worker/builder NPCs) keyed by faction id. */
     public function getAiAgents():array{return $this->aiAgents;}
     public function getSummary():array{$sizes=array_map(static fn(array $f):int=>count($f["members"]),$this->factions);return ["factions"=>count($this->factions),"agents"=>array_sum($sizes),"largest"=>max($sizes)];}

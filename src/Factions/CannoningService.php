@@ -140,6 +140,29 @@ final class CannoningService implements Listener{
      * Prime a custom TNT charge at a position. Enforces the wiki 500 TNT cap
      * across custom charges spawned through this service.
      */
+    /**
+     * Raid Status (wiki: Raiding, chunk 2): TNT entering an enemy faction
+     * claim starts (or refreshes) 15 minutes of Raid Status on that claim.
+     * Triggering is idempotent — trigger() refreshes the same 15 minutes —
+     * so it is safe to call on spawn and again at detonation.
+     */
+    private function triggerRaidStatus(string $ownerName, Position $pos) : void{
+        $raid = $this->plugin->getRaidStatus();
+        if($raid === null){ return; }
+        $worldName = $pos->getWorld()->getFolderName();
+        $chunkX = (int)floor($pos->x) >> 4;
+        $chunkZ = (int)floor($pos->z) >> 4;
+        $claim = $this->plugin->getFactionTerritory()->claimAt($worldName, $chunkX, $chunkZ);
+        $victim = $claim["owner"] ?? null;
+        if($victim === null){ return; }
+        $owner = $this->plugin->getServer()->getPlayerExact($ownerName);
+        $attackerFaction = $owner !== null ? $this->plugin->getDatabase()->getFactionForPlayer($owner->getUniqueId()->toString()) : null;
+        $attackerId = (string)($attackerFaction["faction_id"] ?? "");
+        if($attackerId === "" || $attackerId === (string)$victim){ return; }
+        $raid->trigger($worldName, $chunkX, $chunkZ, (string)$victim, $attackerId);
+        $this->plugin->getLogger()->info("Raid Status triggered on " . $worldName . " (" . $chunkX . ", " . $chunkZ . "): " . $attackerId . " TNT into " . $victim . "'s claim.");
+    }
+
     public function spawnCustomTnt(Player $owner, string $type, Position $pos) : ?PrimedTNT{
         if(!CustomTntRegistry::exists($type)){ return null; }
         if(!$this->cap->tryAcquire()){ $owner->sendMessage("§cTNT limit reached (§f500§c). Wait for charges to detonate."); return null; }
@@ -147,6 +170,7 @@ final class CannoningService implements Listener{
         $tnt->setFuse(80);
         $tnt->spawnToAll();
         $this->tracked[$tnt->getId()] = ["type" => $type, "repeats_left" => 0, "owner" => $owner->getName()];
+        $this->triggerRaidStatus($owner->getName(), $pos);
         return $tnt;
     }
 
@@ -160,6 +184,7 @@ final class CannoningService implements Listener{
         $tnt->setFuse(100);
         $tnt->spawnToAll();
         $this->tracked[$tnt->getId()] = ["type" => $charged ? "creeper_charged" : "creeper", "repeats_left" => 0, "owner" => $owner->getName()];
+        $this->triggerRaidStatus($owner->getName(), $pos);
         return $tnt;
     }
 
@@ -187,6 +212,9 @@ final class CannoningService implements Listener{
         unset($this->tracked[$entity->getId()]);
         $this->cap->release();
         $type = (string)$info["type"];
+        // Raid Status refreshes at detonation too: TNT that travelled into
+        // an enemy claim after being spawned elsewhere still triggers it.
+        $this->triggerRaidStatus((string)$info["owner"], $pos);
 
         // Wiki: no explosion or durability damage above Y255.
         if($pos->y > CustomTntRegistry::MAX_Y){ $event->cancel(); return; }

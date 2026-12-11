@@ -47,6 +47,12 @@ final class HolyWhiteScrollListener implements Listener{
 
         $killer = $this->killerOf($player);
         $negation = $killer === null ? null : $this->negationFor($killer);
+        // Arcade: Holy White Scroll negation is 100% (wiki Arcade page) —
+        // no killer negation applies while the victim dies in the Arcade.
+        $arcade = $this->main !== null ? $this->main->getArcade() : null;
+        if($arcade !== null && $arcade->isInArcade($player)){
+            $negation = null;
+        }
 
         // Protected pieces, keyed by location ("inv:5", "armor:2", "offhand").
         /** @var array<string, Item> $protected */

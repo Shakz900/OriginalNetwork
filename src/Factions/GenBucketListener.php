@@ -61,8 +61,13 @@ final class GenBucketListener implements Listener{
             $player->sendMessage("§cThat chunk belongs to another faction.");
             return false;
         }
-        // TODO: Raid Status — Gen Buckets cannot be used in a claim under
-        // Raid Status (wiki: Raiding). Implement when Raid Status lands.
+        // Raid Status (wiki: Raiding, chunk 2): Gen Buckets cannot be used
+        // in a claim under Raid Status.
+        $raid = $this->plugin->getRaidStatus();
+        if($raid !== null && !$raid->canUseGenBucket($world->getFolderName(), $target[0] >> 4, $target[2] >> 4)){
+            $player->sendMessage("§cGen Buckets cannot be used here — this claim is under Raid Status.");
+            return false;
+        }
         if($world->getBlockAt($target[0], $target[1], $target[2])->getTypeId() !== \pocketmine\block\VanillaBlocks::AIR()->getTypeId()){
             $player->sendMessage("§cThe Gen Bucket needs an empty cell " . $data["direction"] . " of that block.");
             return false;

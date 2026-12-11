@@ -237,6 +237,13 @@ final class DailyChallengeService extends Task{
             if(is_string($entry["crate_key"])){
                 $this->plugin->getCrates()->giveKey($player, $entry["crate_key"], 1);
             }
+            // Wiki: top-3 rewards include Stellar Stones/Pebbles for the
+            // Stellar /well (chunk 2: the well now exists, so grant the
+            // real stones instead of only their crate-key substitute).
+            foreach((array)($entry["stones"] ?? []) as $stone => $count){
+                $item = \Network\Core\World\StellarWellService::makeStoneItem((string)$stone, (int)$count);
+                if($item !== null){ $this->giveOrDrop($player, $item); }
+            }
             $faction = $this->plugin->getDatabase()->getFactionForPlayer($uuid);
             if($faction !== null && (int)$entry["faction_points"] > 0){
                 $this->plugin->getFactionTerritory()->addPoints((string)$faction["faction_id"], (int)$entry["faction_points"], "Daily challenge #" . $reward["place"] . ": " . $challengeName);
@@ -286,7 +293,7 @@ final class DailyChallengeService extends Task{
             }
             $player->sendMessage("    §7Top 3: §f" . implode(" §8| §f", $parts));
         }
-        $player->sendMessage("§71st: §f1 Godly voucher, 8 Legendary, 70,000 XP, 40 faction pts, $25,000, Cosmic Key §8| §72nd: §f6 Legendary, 30,000 XP, 20 pts, $15,000, Space Key §8| §73rd: §f3 Legendary, 15,000 XP, 8 pts, $7,500, Space Key");
+        $player->sendMessage("§71st: §f1 Godly voucher, 8 Legendary, 70,000 XP, 40 faction pts, $25,000, Cosmic Key, 1 Stellar Stone §8| §72nd: §f6 Legendary, 30,000 XP, 20 pts, $15,000, Space Key, 3 Stellar Pebbles §8| §73rd: §f3 Legendary, 15,000 XP, 8 pts, $7,500, Space Key, 1 Stellar Pebble");
         $player->sendMessage("§7Leaderboard: §e/daily top <challenge> §7· claim rewards: §e/daily claim");
     }
 }

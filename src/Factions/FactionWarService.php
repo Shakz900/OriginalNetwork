@@ -70,6 +70,11 @@ final class FactionWarService implements Listener{
         // kill now moves both players' reputation in the social simulation.
         $this->plugin->getSocialSimulation()->adjustReputation($killer->getUniqueId()->toString(), 2, "faction war kill vs " . $victimFaction["name"]);
         $this->plugin->getSocialSimulation()->adjustReputation($victim->getUniqueId()->toString(), -1, "died in faction war vs " . $attackerFaction["name"]);
+        // Unified reputation (chunk 2): war kills feed the one connected score.
+        $unified = $this->plugin->getUnifiedReputation();
+        if($unified !== null){
+            $unified->recordEvent("war_kill", $killer->getUniqueId()->toString(), $victim->getUniqueId()->toString(), "faction war kill vs " . $victimFaction["name"]);
+        }
         $this->plugin->getHistory()->record("faction_war_kill", $killer->getName(), $victim->getName(), (string)$attackerFaction["name"], $attackerFaction["name"] . " defeated " . $victimFaction["name"] . " in faction warfare", 6);
         $this->plugin->getServer()->broadcastMessage("§cFACTION WAR §8» §f" . $killer->getName() . " §7of " . $attackerFaction["name"] . " defeated " . $victim->getName() . " §7of " . $victimFaction["name"] . " §8(+100 war score)");
     }

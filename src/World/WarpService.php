@@ -32,6 +32,7 @@ final class WarpService{
             "practice" => "Practice arena lobby",
             "lms" => "LMS arena in the warzone",
             "end" => "The End (unlocks 3 days after map start)",
+            "arcade" => "The Arcade — 1v1 and teams, Hardpoint and Destroy the Core",
         ];
     }
 
@@ -54,6 +55,7 @@ final class WarpService{
             "practice" => $this->toPractice($player),
             "lms" => $this->toLms($player),
             "end" => $this->plugin->getEndService()->sendToEnd($player),
+            "arcade" => $this->plugin->getArcade()?->sendToArcade($player),
             "shop" => $player->sendMessage("§cThere is no shop warp — the shop is a menu. Use §f/shop§c."),
             default => $player->sendMessage("§cUnknown warp §f" . $name . "§c. Warps: §f" . implode(", ", array_keys(self::warps()))),
         };

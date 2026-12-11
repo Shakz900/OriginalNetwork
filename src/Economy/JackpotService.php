@@ -96,6 +96,18 @@ final class JackpotService{
     }
 
     public function pool() : int{ return (int)$this->state["pool"]; }
+
+    /**
+     * Add money to the shared pool without minting a ticket (chunk 2:
+     * the Stellar /well feeds the jackpot pool — "jackpot loot only").
+     * The contribution is real money moved into the pool, never created
+     * from nothing by the well itself: the stone's value is the amount.
+     */
+    public function contribute(int $amount, string $source = "") : void{
+        if($amount < 1){ return; }
+        $this->state["pool"] = (int)$this->state["pool"] + $amount;
+        $this->save();
+    }
     public function ticketCount() : int{ return count($this->state["tickets"]); }
     public function lastDrawAt() : int{ return (int)$this->state["lastDrawAt"]; }
     public function drawDue(int $now) : bool{
@@ -107,6 +119,29 @@ final class JackpotService{
         $n = 0;
         foreach($this->state["tickets"] as $t){ if($t["buyer"] === $buyerKey){ $n++; } }
         return $n;
+    }
+
+    /**
+     * Grant bonus tickets with no payment and no pool contribution (chunk
+     * 2: the Frozen stronghold perk, "+10% bonus /jackpot tickets" — wiki).
+     * Bonus tickets are a documented perk, not free money: they add win
+     * chance only, the pool grows solely from paid tickets. They are
+     * recorded with price 0 so the draw history stays auditable.
+     */
+    public function grantBonusTickets(string $buyerKey, string $buyerName, string $kind, int $count) : array{
+        if($count < 1){ return []; }
+        if($this->ticketsFor($buyerKey) + $count > self::MAX_TICKETS_PER_BUYER){ return []; }
+        $ids = [];
+        for($i = 0; $i < $count; $i++){
+            $id = $this->state["nextTicketId"]++;
+            $this->state["tickets"][$id] = [
+                "id" => $id, "buyer" => $buyerKey, "name" => $buyerName,
+                "kind" => $kind, "price" => 0, "boughtAt" => time(), "bonus" => true,
+            ];
+            $ids[] = $id;
+        }
+        $this->save();
+        return $ids;
     }
 
     /**

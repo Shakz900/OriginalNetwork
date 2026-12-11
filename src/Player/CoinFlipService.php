@@ -137,13 +137,24 @@ final class CoinFlipService{
         if(!$this->plugin->getEconomy()->transfer($loser, $winner, $amount)){
             return "The wager transfer failed — no money moved.";
         }
+        // Coin Flip tax (wiki, chunk 2): 10% of the winner's pot, -2.5%
+        // for Frozen stronghold owners, 0% for Interstellar rank. The tax
+        // is taken from the winner's winnings and burned.
         $winnerUuid = $winner->getUniqueId()->toString();
+        $tax = CoinFlipTaxRules::tax(
+            $amount,
+            $this->plugin->getRanks()->getRank($winnerUuid) === RankService::INTERSTELLAR,
+            $this->plugin->getFactionStrongholds()->hasPerkForPlayer($winner, "frozen_coinflip_tax"),
+        );
+        if($tax > 0){
+            $this->plugin->getEconomy()->adjustWallet($winner, -$tax, "Coin Flip tax");
+        }
         $loserUuid = $loser->getUniqueId()->toString();
         $this->plugin->getQuests()->recordEvent($winnerUuid, QuestService::EVENT_COINFLIP_WIN, 1);
-        $this->plugin->getQuests()->recordEvent($winnerUuid, QuestService::EVENT_COINFLIP_WIN_MONEY, $amount);
+        $this->plugin->getQuests()->recordEvent($winnerUuid, QuestService::EVENT_COINFLIP_WIN_MONEY, $amount - $tax);
         $this->plugin->getQuests()->recordEvent($loserUuid, QuestService::EVENT_COINFLIP_LOSE_MONEY, $amount);
         $this->plugin->getDailyChallenges()->record($winnerUuid, $winner->getName(), DailyChallengeRules::COINFLIPS_WON, 1);
-        $message = "§e§lCOINFLIP §r§f" . $winner->getName() . " §ewon the flip and takes §a$" . number_format($amount) . " §efrom §f" . $loser->getName() . "§e!";
+        $message = "§e§lCOINFLIP §r§f" . $winner->getName() . " §ewon the flip and takes §a$" . number_format($amount - $tax) . " §efrom §f" . $loser->getName() . "§e!" . ($tax > 0 ? " §8(Coin Flip tax §f$" . number_format($tax) . "§8.)" : "");
         $winner->sendMessage($message);
         $loser->sendMessage($message);
         $this->plugin->getLogger()->info("Coinflip: " . $winner->getName() . " beat " . $loser->getName() . " for $" . $amount . ".");

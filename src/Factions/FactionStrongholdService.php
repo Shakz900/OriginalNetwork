@@ -6,9 +6,13 @@ namespace Network\Core\Factions;
 use Network\Core\Enchantments\CosmicEnchantItemCodec;
 use Network\Core\Main;
 use pocketmine\block\VanillaBlocks;
+use pocketmine\entity\projectile\EnderPearl;
 use pocketmine\event\block\BlockBreakEvent;
 use pocketmine\event\block\BlockPlaceEvent;
+use pocketmine\event\entity\EntityTeleportEvent;
+use pocketmine\event\entity\ProjectileHitEvent;
 use pocketmine\event\Listener;
+use pocketmine\event\player\PlayerMoveEvent;
 use pocketmine\item\VanillaItems;
 use pocketmine\player\Player;
 use pocketmine\scheduler\Task;
@@ -39,12 +43,16 @@ use RuntimeException;
  *   vs heroic armour + Abyssal set-bonus negation + Monopoly negation via
  *   the combat listeners, Frozen +20% faction points via
  *   FactionProgressionService::addXp, Frozen sell boost via /sell and
- *   /shop. Still unwired (no system exists to hook): Frozen Coin Flip tax
- *   and /jackpot tickets (no coinflip/jackpot system), Abyssal custom
- *   block generator output (no generator system) and spawner spawn rates
+ *   /shop, Frozen Coin Flip tax (-2.5%) via CoinFlipTaxRules (chunk 2),
+ *   +10% /jackpot tickets via JackpotService::grantBonusTickets (chunk 2).
+ *   Still unwired (no system exists to hook): Abyssal custom block
+ *   generator output (no generator system) and spawner spawn rates
  *   (spawners are vanilla spawner blocks, server-side ticks).
- * - The wiki's fly/sethome/tpa/ender-pearl limits around the control point
- *   are shown in /stronghold but not enforced by a movement listener here.
+ * - The wiki's fly/sethome/ender-pearl limits around the control point
+ *   ARE enforced (chunk 2): onMove disables flight, onTeleport blocks
+ *   pearls except Jelly Roll (1 per 5 minutes), HomeService::setHome
+ *   refuses. /tpa has no command in this plugin, so there is nothing to
+ *   hook for it.
  * - Barricade durability (15 hits) IS enforced: blocks placed within a
  *   stronghold's radius are tracked and breaking one costs 1 DP per hit.
  */
@@ -55,6 +63,10 @@ final class FactionStrongholdService extends Task implements Listener{
     private int $ticks = 0;
     /** @var array<string, Position> */
     private array $points = [];
+    /** @var array<string, int> player uuid => last fly warning (unix) */
+    private array $flyWarned = [];
+    /** @var array<string, int> player uuid => last Jelly Roll pearl at a stronghold (unix) */
+    private array $lastJellyPearl = [];
     private ObsidianDurabilityTracker $walls;
 
     public function __construct(private Main $plugin){
@@ -91,6 +103,95 @@ final class FactionStrongholdService extends Task implements Listener{
 
     /** @return array<string, Position> */
     public function getPoints() : array{ return $this->points; }
+
+    /** True when $pos is within a stronghold control point's capture radius. */
+    public function isNearControlPoint(Position $pos) : bool{
+        foreach($this->points as $point){
+            if($pos->getWorld() !== $point->getWorld()){ continue; }
+            if($pos->distanceSquared($point) <= StrongholdDefinitions::CAPTURE_RADIUS ** 2){ return true; }
+        }
+        return false;
+    }
+
+    /** Item-mod ids on a player's armour, held item and inventory (for Jelly Roll etc.). */
+    private static function playerMods(Player $player) : array{
+        $mods = [];
+        foreach($player->getArmorInventory()->getContents() as $piece){
+            foreach(CosmicEnchantItemCodec::readItemMods($piece) as $id){ $mods[] = $id; }
+        }
+        foreach($player->getInventory()->getContents() as $item){
+            foreach(CosmicEnchantItemCodec::readItemMods($item) as $id){ $mods[] = $id; }
+        }
+        return $mods;
+    }
+
+    /**
+     * Wiki (Stronghold page): fly, /sethome, /tpa and ender pearls are
+     * disabled around a control point — except Jelly Roll, which allows
+     * 1 ender pearl use at strongholds every 5 minutes.
+     * /tpa has no command in this plugin, so there is nothing to hook for
+     * it; /sethome is gated in HomeService::setHome via isNearControlPoint.
+     */
+    public function onMove(PlayerMoveEvent $event) : void{
+        $player = $event->getPlayer();
+        if(!$this->isNearControlPoint($player->getPosition())){ return; }
+        if(!$player->isFlying() && !$player->getAllowFlight()){ return; }
+        $player->setFlying(false);
+        $player->setAllowFlight(false);
+        $uuid = $player->getUniqueId()->toString();
+        if((time() - (int)($this->flyWarned[$uuid] ?? 0)) >= 10){
+            $this->flyWarned[$uuid] = time();
+            $player->sendMessage("§cFlying is disabled around stronghold control points.");
+        }
+    }
+
+    /** @var array<string, array{at: float, x: float, y: float, z: float}> playerUuid => last pearl hit */
+    private array $pearlHits = [];
+
+    public function onPearlHit(ProjectileHitEvent $event) : void{
+        $projectile = $event->getEntity();
+        if(!$projectile instanceof EnderPearl){ return; }
+        $owner = $projectile->getOwningEntity();
+        if(!$owner instanceof Player){ return; }
+        $ray = $event->getRayTraceResult();
+        $hit = $ray !== null ? $ray->getHitVector() : $projectile->getPosition();
+        $this->pearlHits[$owner->getUniqueId()->toString()] = [
+            "at" => microtime(true), "x" => $hit->x, "y" => $hit->y, "z" => $hit->z,
+        ];
+    }
+
+    public function onTeleport(EntityTeleportEvent $event) : void{
+        $entity = $event->getEntity();
+        if(!$entity instanceof Player){ return; }
+        $uuid = $entity->getUniqueId()->toString();
+        $hit = $this->pearlHits[$uuid] ?? null;
+        if($hit === null){ return; }
+        unset($this->pearlHits[$uuid]);
+        // Axolotl 5.51.3 removed PlayerTeleportEvent (and CAUSE_ENDER_PEARL):
+        // a teleport is a pearl teleport only when the same player's pearl
+        // hit within the last 1.0s AND the destination is within 2 blocks
+        // of the recorded hit vector (same pattern as DerpListener).
+        if(microtime(true) - (float)$hit["at"] > 1.0){ return; }
+        $to = $event->getTo();
+        $dx = $to->x - (float)$hit["x"];
+        $dy = $to->y - (float)$hit["y"];
+        $dz = $to->z - (float)$hit["z"];
+        if($dx * $dx + $dy * $dy + $dz * $dz > 4.0){ return; }
+        $player = $entity;
+        if(!$this->isNearControlPoint($to)){ return; }
+        $now = time();
+        if(!in_array("jelly_roll", self::playerMods($player), true)){
+            $event->cancel();
+            $player->sendMessage("§cEnder pearls do not function around stronghold control points (Jelly Roll allows 1 pearl every 5 minutes).");
+            return;
+        }
+        if($now - (int)($this->lastJellyPearl[$uuid] ?? 0) < 300){
+            $event->cancel();
+            $player->sendMessage("§cYour Jelly Roll pearl is on cooldown — 1 pearl at strongholds every 5 minutes (" . (300 - ($now - (int)$this->lastJellyPearl[$uuid])) . "s left).");
+            return;
+        }
+        $this->lastJellyPearl[$uuid] = $now;
+    }
 
     public function owner(string $id) : string{ return (string)($this->state["strongholds"][$id]["owner"] ?? ""); }
 

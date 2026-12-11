@@ -25,14 +25,16 @@ namespace Network\Core\Player;
  * This plugin's equivalents (the wiki items that do not exist here):
  * - Godly Item -> 1x Godly enchantment-book voucher (CosmicEnchantItemCodec).
  * - Legendary Items -> Legendary enchantment-book vouchers.
- * - Stellar Stone / Stellar Pebble -> crate keys + wallet money (there is no
- *   Stellar currency or /well in this plugin): 1st gets 1 Cosmic Key +
- *   $25,000, 2nd/3rd get 1 Space Key + $15,000/$7,500 (PLUGIN DEFAULTS).
- * - Challenges that need /well do not exist in this plugin, so they are
- *   catalogued as inactive and never enter the daily rotation. The /bah
- *   challenges were inactive for the same reason until the Black Market
- *   Auction House was built (audit 2026-12-11); they are now active and
- *   scored when a /bah auction settles with a winner.
+ * - Stellar Stone / Stellar Pebble -> real stone items (StellarWellService)
+ *   for the Stellar /well (chunk 2), plus the crate key as before: 1st gets
+ *   1 Stellar Stone + 1 Cosmic Key + $25,000, 2nd gets 3 Stellar Pebbles +
+ *   1 Space Key + $15,000, 3rd gets 1 Stellar Pebble + 1 Space Key + $7,500.
+ * - The /well challenge is active from chunk 2 (the Stellar /well now
+ *   exists — StellarWellService — gated by the day-7 stellar_well
+ *   milestone). The /bah challenges were inactive for the same reason
+ *   until the Black Market Auction House was built (audit 2026-12-11);
+ *   they are now active and scored when a /bah auction settles with a
+ *   winner.
  */
 final class DailyChallengeRules{
 
@@ -77,7 +79,7 @@ final class DailyChallengeRules{
         self::LMS_ENVOYS_BROKEN => ["name" => "Most /lms Envoys Broken", "description" => "Open /lms envoys - use left-click or long-hold to break the chests.", "set" => false, "active" => true, "milestone" => null],
         self::KNOCKED_IN_END => ["name" => "Most Players Knocked in /end", "description" => "Knock off as many different players into the void in /end as possible!", "set" => true, "active" => true, "milestone" => "warp_end"],
         self::QUESTS_COMPLETED => ["name" => "Most Quests Completed", "description" => "Complete as many daily player quests (see /quests) as possible!", "set" => false, "active" => true, "milestone" => null],
-        self::WELL_STONES_TOSSED => ["name" => "Most Stones Tossed in Stellar /well", "description" => "Toss as many stones in the /well as possible!", "set" => false, "active" => false, "milestone" => null],
+        self::WELL_STONES_TOSSED => ["name" => "Most Stones Tossed in Stellar /well", "description" => "Toss as many stones in the /well as possible!", "set" => false, "active" => true, "milestone" => "stellar_well"],
         self::LMS_TIME => ["name" => "Most Time Spent as LMS", "description" => "Stand in the LMS as the first man standing for as long as possible.", "set" => false, "active" => true, "milestone" => null],
         self::END_TIME => ["name" => "Most Time Spent in End", "description" => "Stand in PvP-enabled regions of /end for as long as possible!", "set" => false, "active" => true, "milestone" => "warp_end"],
         self::WARZONE_TIME => ["name" => "Most Time Spent in Warzone", "description" => "Stand in the Warzone for as long as possible!", "set" => false, "active" => true, "milestone" => null],
@@ -138,9 +140,12 @@ final class DailyChallengeRules{
      * @return array<int, array{xp:int, faction_points:int, money:int, godly_vouchers:int, legendary_vouchers:int, crate_key:string|null}>
      */
     public const REWARDS = [
-        1 => ["xp" => 70000, "faction_points" => 40, "money" => 25000, "godly_vouchers" => 1, "legendary_vouchers" => 8, "crate_key" => "cosmic"],
-        2 => ["xp" => 30000, "faction_points" => 20, "money" => 15000, "godly_vouchers" => 0, "legendary_vouchers" => 6, "crate_key" => "space"],
-        3 => ["xp" => 15000, "faction_points" => 8, "money" => 7500, "godly_vouchers" => 0, "legendary_vouchers" => 3, "crate_key" => "space"],
+        // Wiki: 1st gets a Stellar Stone, 2nd gets 3 Stellar Pebbles, 3rd
+        // gets 1 Stellar Pebble (Quests & Challenges page). The crate key
+        // was the pre-/well substitute and is kept alongside the stone.
+        1 => ["xp" => 70000, "faction_points" => 40, "money" => 25000, "godly_vouchers" => 1, "legendary_vouchers" => 8, "crate_key" => "cosmic", "stones" => ["stone" => 1]],
+        2 => ["xp" => 30000, "faction_points" => 20, "money" => 15000, "godly_vouchers" => 0, "legendary_vouchers" => 6, "crate_key" => "space", "stones" => ["pebble" => 3]],
+        3 => ["xp" => 15000, "faction_points" => 8, "money" => 7500, "godly_vouchers" => 0, "legendary_vouchers" => 3, "crate_key" => "space", "stones" => ["pebble" => 1]],
     ];
 
     /** Reward entry for a place (1-3), or null. Pure. */

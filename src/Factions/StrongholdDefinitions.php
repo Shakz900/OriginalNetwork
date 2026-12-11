@@ -46,9 +46,9 @@ namespace Network\Core\Factions;
  *   the wiki outpost rule (strongholds "share the same capture states").
  * - Perk enforcement is wired into the live systems (2026-12-11, area 2):
  *   see FactionStrongholdService::hasPerkForPlayer() and the hook sites it
- *   names (enchanter, /ah, /sell, combat listeners, faction points). Still
- *   unwired, with no system to hook: Coin Flip tax, /jackpot tickets,
- *   custom block generator output, spawner spawn rates.
+ *   names (enchanter, /ah, /sell, combat listeners, faction points,
+ *   Coin Flip tax, /jackpot tickets). Still unwired, with no system to
+ *   hook: custom block generator output, spawner spawn rates.
  *
  * Pure logic: no PocketMine dependency, covered by tests/run.php.
  */

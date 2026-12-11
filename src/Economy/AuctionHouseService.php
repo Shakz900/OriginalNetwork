@@ -153,6 +153,34 @@ final class AuctionHouseService{
         $player->sendMessage("§aListed §f" . $name . " x" . $count . " §afor §f$" . number_format($price) . "§a. It expires in 24 hours (id §f" . $id . "§a).");
     }
 
+    /**
+     * List an item on behalf of an AI faction (chunk 2: AI production →
+     * /ah). Same rules as a player listing — 8-listing cap per seller,
+     * 24h expiry, 5% fee on sale — with the seller recorded as
+     * "faction:<id>" so buy() can route the proceeds to the real faction
+     * vault instead of a player wallet. Returns the listing id, or null
+     * when the faction is already at its listing cap.
+     */
+    public function listForFaction(string $factionId, string $factionName, Item $item, int $price) : ?int{
+        if($item->isNull() || $item->getCount() < 1 || $price < 1){ return null; }
+        $sellerKey = "faction:" . $factionId;
+        if($this->countForSeller($sellerKey) >= self::MAX_LISTINGS_PER_PLAYER){ return null; }
+        $now = time();
+        $id = (int)($now . random_int(100, 999));
+        while(isset($this->state["listings"][$id])){ $id += 1; }
+        $this->state["listings"][$id] = [
+            "id" => $id,
+            "seller_uuid" => $sellerKey,
+            "seller_name" => $factionName . " (AI Faction)",
+            "item" => ItemCodec::encode($item),
+            "price" => $price,
+            "created_at" => $now,
+            "expires_at" => $now + self::EXPIRY_SECONDS,
+        ];
+        $this->save();
+        return $id;
+    }
+
     public function cancel(Player $player, int $id) : void{
         $listing = $this->state["listings"][$id] ?? null;
         if($listing === null){
@@ -210,7 +238,17 @@ final class AuctionHouseService{
         $noTax = $sellerFaction !== null && $this->plugin->getFactionStrongholds()->hasPerk((string)$sellerFaction["faction_id"], "infernal_no_ah_tax");
         $fee = \Network\Core\Gear\CosmicBuffResolver::ahFee($price, self::FEE_RATE, $noTax);
         $proceeds = $price - $fee;
-        if(!$this->plugin->getEconomy()->credit($sellerUuid, $proceeds, "Auction House sale #" . $id)){
+        // Chunk 2: an AI faction seller is paid into its real faction
+        // vault, not a player wallet — same settlement, same fee.
+        if(str_starts_with($sellerUuid, "faction:")){
+            if(!$this->plugin->getFactionCampaign()->adjustFactionVault(substr($sellerUuid, 8), $proceeds)){
+                $this->plugin->getEconomy()->adjustWallet($buyer, $price, "Auction House sale refund #" . $id);
+                $this->state["listings"][$id] = $listing;
+                $this->save();
+                $buyer->sendMessage("§cSale failed; you were refunded.");
+                return;
+            }
+        }elseif(!$this->plugin->getEconomy()->credit($sellerUuid, $proceeds, "Auction House sale #" . $id)){
             // Seller credit failed (should not happen): refund the buyer.
             $this->plugin->getEconomy()->adjustWallet($buyer, $price, "Auction House sale refund #" . $id);
             $this->state["listings"][$id] = $listing;
@@ -223,9 +261,12 @@ final class AuctionHouseService{
             $buyer->getWorld()->dropItem($buyer->getPosition(), $leftover);
         }
         $buyer->sendMessage("§aYou bought §f" . $item->getName() . " x" . $item->getCount() . " §afor §f$" . number_format($price) . "§a from §f" . (string)($listing["seller_name"] ?? "unknown") . "§a.");
-        $seller = $this->plugin->getServer()->getPlayerByUUID(Uuid::fromString($sellerUuid));
-        if($seller instanceof Player){
-            $seller->sendMessage("§6§lAUCTION HOUSE §r§aYour §f" . $item->getName() . " §asold for §f$" . number_format($price) . " §7(fee $" . number_format($fee) . ", you received $" . number_format($proceeds) . ")§a.");
+        // AI faction sellers have no Player object to message.
+        if(!str_starts_with($sellerUuid, "faction:")){
+            $seller = $this->plugin->getServer()->getPlayerByUUID(Uuid::fromString($sellerUuid));
+            if($seller instanceof Player){
+                $seller->sendMessage("§6§lAUCTION HOUSE §r§aYour §f" . $item->getName() . " §asold for §f$" . number_format($price) . " §7(fee $" . number_format($fee) . ", you received $" . number_format($proceeds) . ")§a.");
+            }
         }
     }
 

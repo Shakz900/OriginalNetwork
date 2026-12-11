@@ -235,6 +235,13 @@ final class FactionTerritoryService implements Listener{
             $player->sendMessage("§cYour faction shield is active — base claims cannot be unclaimed during the shield window.");
             return;
         }
+        // Raid Status (wiki: Raiding, chunk 2): claims under Raid Status
+        // cannot be unclaimed.
+        $raid = $this->plugin->getRaidStatus();
+        if($raid !== null && !$raid->canUnclaim($player->getWorld()->getFolderName(), $player->getPosition()->getFloorX() >> 4, $player->getPosition()->getFloorZ() >> 4)){
+            $player->sendMessage("§cThis claim is under Raid Status — it cannot be unclaimed while the raid lasts.");
+            return;
+        }
         if($this->typeOf($key) === ClaimTypeRules::TYPE_CORE){
             $player->sendMessage("§cThe core claim cannot be unclaimed on its own — it is your base. Use §f/f unclaimall§c to remove every claim.");
             return;
@@ -257,6 +264,19 @@ final class FactionTerritoryService implements Listener{
         if($this->plugin->getShield()->isShieldActive($factionId)){
             $player->sendMessage("§cYour faction shield is active — claims cannot be unclaimed during the shield window.");
             return;
+        }
+        // Raid Status (wiki: Raiding, chunk 2): claims under Raid Status
+        // cannot be unclaimed.
+        $raid = $this->plugin->getRaidStatus();
+        if($raid !== null){
+            foreach(array_keys($this->state["claims"]) as $key){
+                if($this->ownerOf((string)$key) !== $factionId){ continue; }
+                $parts = explode(":", (string)$key);
+                if(count($parts) === 3 && !$raid->canUnclaim($parts[0], (int)$parts[1], (int)$parts[2])){
+                    $player->sendMessage("§cOne of your claims is under Raid Status — claims cannot be unclaimed while the raid lasts.");
+                    return;
+                }
+            }
         }
         $removed = 0;
         foreach(array_keys($this->state["claims"]) as $key){

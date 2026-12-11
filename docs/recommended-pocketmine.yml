@@ -1,0 +1,18 @@
+# Recommended pocketmine.yml tuning — OriginalNetwork, 2026-12-11 (chunk 2)
+# Copy the CHANGED sections into your server's pocketmine.yml. The rest
+# stays as shipped. Re-measure TPS after applying; these are a starting
+# point for Shaakir's Windows box, not gospel.
+#
+# Why: the warzone is ~140 blocks and the spawn is small. A wide tick
+# radius wastes main-thread ticks on empty chunks, and sending many chunks
+# per tick causes join/login spikes. Async workers = cores minus 1 so the
+# main thread keeps a core to itself.
+
+chunk-ticking:
+  tick-radius: 3
+  # How many blocks a random tick can affect per chunk is left default.
+
+chunk-sending:
+  per-tick: 4
+
+async-workers: 3

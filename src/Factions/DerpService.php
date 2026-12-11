@@ -262,10 +262,15 @@ final class DerpService{
         }
     }
 
+    /** Current server TPS (20.0 when the server API does not report it). */
+    private function tps() : float{
+        $server = $this->plugin->getServer();
+        return method_exists($server, "getTicksPerSecond") ? (float)$server->getTicksPerSecond() : 20.0;
+    }
+
     /** TPS guard with hysteresis: a worse mode must persist 10s before it applies. */
     private function updateTpsMode(): void{
-        $server = $this->plugin->getServer();
-        $tps = method_exists($server, "getTicksPerSecond") ? (float)$server->getTicksPerSecond() : 20.0;
+        $tps = $this->tps();
         $wanted = DerpRules::visibilityMode($tps);
         $now = time();
         if($wanted === $this->mode){ $this->modeSince = $this->modeSince === 0 ? $now : $this->modeSince; return; }
@@ -372,6 +377,23 @@ final class DerpService{
             $derp = $entry["derp"];
             $active = $entry["nearest"] <= self::SKIRMISH_RANGE;
             if(!$active){
+                $this->despawnDefenders($id);
+                $this->despawnSkirmishers($id);
+                $this->simulateSkirmish($id, $derp);
+                continue;
+            }
+            // VisibleAiDirector (chunk 2) is the tier authority: derp PvP
+            // in front of a player is never degraded, but a derp whose
+            // fighters are far from every player or over the full-entity
+            // budget drops to simulation instead of spawning real entities.
+            $tier = \Network\Core\Bots\VisibleAiDirector::tierFor([
+                "distance" => $entry["nearest"] === INF ? null : (float)$entry["nearest"],
+                "tps" => $this->tps(),
+                "inFight" => (bool)$entry["trapped"],
+                "inVisibleDerp" => true,
+                "fullEntitiesNow" => $cap - $budget,
+            ]);
+            if($tier !== \Network\Core\Bots\VisibleAiDirector::TIER_FULL){
                 $this->despawnDefenders($id);
                 $this->despawnSkirmishers($id);
                 $this->simulateSkirmish($id, $derp);

@@ -393,6 +393,13 @@ final class EscrowService{
         $volume = EscrowDeal::moneyOf(EscrowDeal::assetsOf($deal->side("creator"))) + EscrowDeal::moneyOf(EscrowDeal::assetsOf($deal->side("counterparty")));
         $this->store->recordReputation($deal->creatorUuid(), $deal->creatorName(), "completed", $volume);
         $this->store->recordReputation($deal->counterpartyUuid(), $deal->counterpartyName(), "completed", $volume);
+        // Unified reputation (chunk 2): the same completion feeds the one
+        // connected score, so escrow history is never a separate authority.
+        $unified = $this->plugin->getUnifiedReputation();
+        if($unified !== null){
+            $unified->recordEvent("escrow_completed", $deal->creatorUuid(), $deal->counterpartyUuid(), "escrow deal #" . $deal->id());
+            $unified->recordEvent("escrow_completed", $deal->counterpartyUuid(), $deal->creatorUuid(), "escrow deal #" . $deal->id());
+        }
         $this->store->journalAdd("system", "Escrow", "completed", $deal->id(), "Assets released; fee $" . number_format($deal->fee()) . ".");
         $this->notify($deal->creatorUuid(), "§6§lESCROW §r§aDeal #" . $deal->id() . " completed — you received §f" . EscrowDeal::describeAssets(EscrowDeal::assetsOf($deal->side("counterparty"))) . "§a.");
         $this->notify($deal->counterpartyUuid(), "§6§lESCROW §r§aDeal #" . $deal->id() . " completed — you received §f" . EscrowDeal::describeAssets(EscrowDeal::assetsOf($deal->side("creator"))) . "§a.");
@@ -524,6 +531,12 @@ final class EscrowService{
             $partyName = $partyUuid === $deal->creatorUuid() ? $deal->creatorName() : $deal->counterpartyName();
             $this->store->recordReputation($partyUuid, $partyName, "cancelled");
         }
+        $unified = $this->plugin->getUnifiedReputation();
+        if($unified !== null){
+            foreach(self::cancelledPartyUuids($deal->creatorUuid(), $deal->counterpartyUuid()) as $partyUuid){
+                $unified->recordEvent("escrow_cancelled", $partyUuid, "", "escrow deal #" . $id);
+            }
+        }
         $player->sendMessage("§eEscrow #" . $id . " cancelled. Deposits were refunded.");
         $other = $player->getUniqueId()->toString() === $deal->creatorUuid() ? $deal->counterpartyUuid() : $deal->creatorUuid();
         $this->notify($other, "§6§lESCROW §r§eDeal #" . $id . " was cancelled by " . $player->getName() . ". Your deposit was refunded.");
@@ -550,6 +563,12 @@ final class EscrowService{
         foreach(self::disputedPartyUuids($deal->creatorUuid(), $deal->counterpartyUuid(), $player->getUniqueId()->toString()) as $otherUuid){
             $otherName = $otherUuid === $deal->creatorUuid() ? $deal->creatorName() : $deal->counterpartyName();
             $this->store->recordReputation($otherUuid, $otherName, "disputed");
+        }
+        $unified = $this->plugin->getUnifiedReputation();
+        if($unified !== null){
+            foreach(self::disputedPartyUuids($deal->creatorUuid(), $deal->counterpartyUuid(), $player->getUniqueId()->toString()) as $otherUuid){
+                $unified->recordEvent("escrow_disputed", $otherUuid, $player->getUniqueId()->toString(), "escrow deal #" . $id);
+            }
         }
         $player->sendMessage("§cEscrow #" . $id . " is now frozen as a dispute. Staff will review it — deposits stay locked until then.");
         $other = $player->getUniqueId()->toString() === $deal->creatorUuid() ? $deal->counterpartyUuid() : $deal->creatorUuid();
