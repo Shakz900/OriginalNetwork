@@ -55,6 +55,20 @@ final class AiScheduleService{
         "espionage" => 3600,
         "housekeeping" => 60, // global chunk-2 housekeeping
         "member_grind" => 60, // one player-faction AI member's work cycle (keyed member:<uuid>)
+        // Cosmic lifecycle activities (2026-12-12 correction): the
+        // scheduler governs the whole AI world, not just AH listing.
+        "mining" => 1800,       // base-material work block (builders only)
+        "spawner" => 900,       // spawner-room management / grind rotation
+        "enchanting" => 900,    // Enchanter visit (buy/redeem/apply books)
+        "envoy" => 10800,       // envoy wave participation decision
+        "koth" => 21600,        // KOTH participation decision
+        "boss" => 21600,        // boss event participation decision
+        "diplomacy" => 86400,   // alliance re-evaluation / betrayal decision
+        "war" => 43200,         // war mobilisation / patrol proposal
+        "raid" => 43200,        // raid mobilisation
+        "distribution" => 900,  // equipment distribution sweep
+        "restock" => 1800,      // potions/scrolls restocking
+        "trading" => 900,       // direct trade / sell-back negotiation scan
     ];
     /** Global AI AH listing rate limit: at most one AI listing per this many seconds (+jitter). */
     public const GLOBAL_LISTING_INTERVAL = 90;

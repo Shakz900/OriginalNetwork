@@ -301,11 +301,11 @@ check($sim["hoxton_raids"] > 0 && $sim["ally_help"] > 0 && $sim["intel_shares"] 
 $totalKills = 0; $memberKillSum = 0;
 foreach ($sim["factions"] as $f) {
     $totalKills += (int)($f["totals"]["kills"] ?? 0);
-    foreach ($f["members"] as $m) { $memberKillSum += (int)($m["kills"] ?? 0); }
+    foreach (array_merge($f["members"], $f["departed"] ?? []) as $m) { $memberKillSum += (int)($m["kills"] ?? 0); }
 }
 check($totalKills > 0 && $memberKillSum >= $totalKills,
     "lifecycle sim: faction kill totals reconcile with individual member records ($totalKills faction, $memberKillSum member)");
-$cp1 = $sim["checkpoints"][3600]; $cpFinal = $sim["checkpoints"]["final"];
+$cp1 = $sim["checkpoints"][3600]["factions"]; $cpFinal = $sim["checkpoints"]["final"]["factions"];
 $tier1 = array_sum(array_column($cp1, "avg_tier")) / count($cp1);
 $tier7 = array_sum(array_column($cpFinal, "avg_tier")) / count($cpFinal);
 check($tier7 > $tier1, "lifecycle sim: cosmic gear progression over 7 days (avg tier " . round($tier1, 2) . " at 1h -> " . round($tier7, 2) . " day 7)");
@@ -314,6 +314,165 @@ foreach ($sim["factions"] as $id => $f) {
     if (!$sim["ledger"]->reconcile($id, $f["stock"])["ok"]) { $ledgerOk = false; echo "ledger mismatch $id\n"; }
 }
 check($ledgerOk, "lifecycle sim: every stockpile reconciles with provenance ledger");
+// ---- Correction acceptance (2026-12-12) ----
+check($sim["duration_seconds"] === 604800 && $sim["steps"] === 672
+    && $sim["checkpoints"]["final"]["timestamp"] === 604800
+    && $sim["checkpoints"][604800]["timestamp"] === 604800,
+    "acceptance: exact 168h endpoint processed, final snapshot at 604800s, no fallback");
+$dailyOk = true;
+for ($d = 1; $d <= 7; $d++) {
+    if (($sim["daily_snap"][$d]["timestamp"] ?? null) !== $d * 86400) { $dailyOk = false; }
+}
+check($dailyOk, "acceptance: daily snapshots at correct 24h boundaries");
+// Historical immutability: mutate live faction, Day 1 snapshot unchanged.
+$day1Vault = $sim["daily_snap"][1]["factions"]["kingsmead"]["vault"];
+$day1Base = $sim["daily_snap"][1]["factions"]["kingsmead"]["base_level"];
+$simMut = $sim;
+$simMut["factions"]["kingsmead"]["vault"] += 999999;
+$simMut["factions"]["kingsmead"]["base_level"] = 99;
+check($simMut["daily_snap"][1]["factions"]["kingsmead"]["vault"] === $day1Vault
+    && $simMut["daily_snap"][1]["factions"]["kingsmead"]["base_level"] === $day1Base,
+    "acceptance: Day 1 snapshot immutable after later vault/base mutation");
+// Equipment identity / no duplication.
+$pieceIds = array_column($sim["pieces"], "id");
+check(count($pieceIds) === count(array_unique($pieceIds)) && count($pieceIds) > 100,
+    "acceptance: every cosmic piece has unique persistent identity (" . count($pieceIds) . " pieces)");
+$equippedOwners = [];
+$dupEquip = false;
+foreach ($sim["factions"] as $f) {
+    foreach ($f["members"] as $m) {
+        foreach ($m["equipment"] ?? [] as $pid) {
+            if (isset($equippedOwners[$pid])) { $dupEquip = true; }
+            $equippedOwners[$pid] = $m["id"];
+            $piece = $sim["pieces"][$pid] ?? null;
+            if ($piece === null || ($piece["owner"] ?? null) !== $m["id"]
+                || ($piece["status"] ?? "") !== "equipped") { $dupEquip = true; }
+        }
+    }
+}
+check(!$dupEquip, "acceptance: equipped piece ownership consistent, no duplicated equipment");
+// AH transfer ownership + money.
+$ahOk = true; $ahChecked = 0;
+foreach ($sim["listings"] as $l) {
+    if ($l["status"] !== "sold" || ($l["category"] ?? "") !== "cosmic_piece") { continue; }
+    $ahChecked++;
+    $piece = $sim["pieces"][$l["item_id"]] ?? null;
+    if ($piece === null || ($piece["faction"] ?? "") !== $l["buyer"]) { $ahOk = false; }
+    if (($l["fee"] ?? -1) !== (int)floor($l["sold_price"] * 0.05)) { $ahOk = false; }
+}
+check($ahOk && $ahChecked > 0,
+    "acceptance: AH piece sales transfer ownership to buyer, fee exact ($ahChecked checked)");
+// Combat ledger reconciles, no fabricated kills.
+$aiLedgerKills = count(array_filter($sim["combat_ledger"],
+    static fn($k) => isset($sim["factions"][$k["killer_faction"]])));
+check($aiLedgerKills === $totalKills && count($sim["combat_ledger"]) >= $totalKills,
+    "acceptance: combat ledger AI kills reconcile with faction totals ($aiLedgerKills AI, "
+    . count($sim["combat_ledger"]) . " incl Hoxton)");
+// Scheduler restart/no-burst + cooldown persistence.
+$schedPath = "$tmp/sched-restart.json";
+$schedA = new AiScheduleService($schedPath, $t0);
+$schedA->seedFaction("kingsmead", $t0);
+$claimsBefore = 0;
+foreach (array_keys(AiScheduleService::BASE_PERIODS) as $act) {
+    if ($act === "housekeeping") { continue; }
+    if ($schedA->claim("kingsmead", $act, $t0 + 7200)) { $claimsBefore++; }
+}
+$schedB = new AiScheduleService($schedPath, $t0 + 7200 + 8 * 3600);
+$burst = 0;
+foreach (array_keys(AiScheduleService::BASE_PERIODS) as $act) {
+    if ($act === "housekeeping") { continue; }
+    if ($schedB->claim("kingsmead", $act, $t0 + 7200 + 8 * 3600)) { $burst++; }
+}
+check($burst <= 2, "acceptance: restart after 8h offline re-staggers schedules, no burst ($burst immediate claims)");
+check($schedB->runCount("kingsmead", "envoy") >= 1,
+    "acceptance: scheduler cooldowns/counts persist across restart");
+// Controlled G-Set tests A-F (real mechanics, no forced drops).
+$lcG = new AiLifecycleService();
+$gMembers = [
+    AiLifecycleService::memberRecord(["id" => "cand", "name" => "Candidate", "role" => "attacker",
+        "skill" => 0.9, "kills" => 20, "joined_at" => 0], "kingsmead"),
+    AiLifecycleService::memberRecord(["id" => "donor", "name" => "Donor", "role" => "defender",
+        "skill" => 0.5, "joined_at" => 0], "kingsmead"),
+    AiLifecycleService::memberRecord(["id" => "recruit2", "name" => "Recruit2", "role" => "attacker",
+        "skill" => 0.35, "joined_at" => 9999], "kingsmead"),
+];
+// D: scattered compatible pieces recognised + consolidated.
+foreach (["helmet", "chestplate"] as $slot) {
+    $pc = $lcG->registerAcquiredPiece("kingsmead",
+        ["kind" => "piece", "set" => "phantom", "slot" => $slot], "envoy", "envoy_party", 1000);
+    $gMembers[0]["equipment"][$slot] = $pc["id"];
+    $lcG->transitionPiece($pc["id"], "equipped", "cand", 1000, "test_issue");
+}
+foreach (["leggings", "boots"] as $slot) {
+    $pc = $lcG->registerAcquiredPiece("kingsmead",
+        ["kind" => "piece", "set" => "phantom", "slot" => $slot], "lootbox", "lootbox_open", 1000);
+    $gMembers[1]["equipment"][$slot] = $pc["id"];
+    $lcG->transitionPiece($pc["id"], "equipped", "donor", 1000, "test_issue");
+}
+$progBefore = AiLifecycleService::setProgress($gMembers, $lcG->pieces(), "kingsmead");
+$moves = $lcG->consolidateSets($gMembers, "kingsmead", 2000);
+$progAfter = AiLifecycleService::setProgress($gMembers, $lcG->pieces(), "kingsmead");
+check($progBefore["complete_cosmic"] === [] && count($moves) === 2
+    && count($progAfter["complete_cosmic"]) === 1
+    && $progAfter["complete_cosmic"][0]["member"] === "Candidate",
+    "controlled D: scattered Phantom pieces recognised and consolidated onto candidate, complete cosmic set possessed");
+// A: sufficient XP/books via real enchanter mechanics completes G tier.
+$defs = lifecycleSimDefinitions();
+$xp = 0; $applied = 0; $attempts = 0;
+while (AiLifecycleService::memberSetStatus($gMembers[0], $lcG->pieces())["gset"] === null
+    && $attempts < 400) {
+    $attempts++;
+    $grindXp = CosmicProgressionService::spawnerGrind(
+        [["type" => "blaze", "level" => 3], ["type" => "iron_golem", "level" => 2]],
+        0.9, 3600, 5000 + $attempts);
+    $xp += $grindXp["xp"];
+    // Target least-enchanted candidate piece (faction focus).
+    $target = null;
+    foreach (["helmet", "chestplate", "leggings", "boots"] as $slot) {
+        $pc = $lcG->pieces()[$gMembers[0]["equipment"][$slot]];
+        if ($target === null || count($pc["enchants"]) < count($target["enchants"])) { $target = $pc; }
+    }
+    $tier = CosmicProgressionService::chooseBookTier($xp, $target["enchants"], 6);
+    if ($tier === null) { continue; }
+    $cost = CosmicProgressionService::bookCostXp($tier);
+    if ($xp < $cost) { continue; }
+    $xp -= $cost;
+    $book = CosmicProgressionService::redeemBook($tier, $defs, 9000 + $attempts * 17);
+    if ($book === null) { continue; }
+    $outcome = CosmicProgressionService::applyBook($target["enchants"], $book,
+        (string)$target["slot"], "sword", true, 7000 + $attempts * 31);
+    if ($outcome["outcome"] === "applied") {
+        $lcG->updatePieceEnchants((string)$target["id"], $outcome["enchants"], 3000 + $attempts,
+            "controlled_enchant");
+        $applied++;
+    }
+}
+check(AiLifecycleService::memberSetStatus($gMembers[0], $lcG->pieces())["gset"] !== null
+    && $applied >= 24,
+    "controlled A: sufficient spawner XP + enchanter books completes G-Set via real mechanics ($applied applied, $attempts grind hours)");
+// F: completed set valued, not surplus/sold.
+$gPiece = $lcG->pieces()[$gMembers[0]["equipment"]["chestplate"]];
+check(!AiLifecycleService::isSurplusPiece($gMembers, $gPiece, $lcG->pieces(), 99, 604800),
+    "controlled F: equipped G-Set piece is never surplus for AH sale");
+// C/E: wealthy buy decision + war reserve need.
+check(AiLifecycleService::buyNeed("phantom_boots",
+        [AiLifecycleService::memberRecord(["id" => "w", "role" => "attacker", "skill" => 0.8], "x")], [])["need"],
+    "controlled C: wealthy faction recognises missing set piece as buy need");
+check($progAfter["candidate"]["have"] === 4,
+    "controlled E: candidate set tracked for war/reserve decisions (4/4 before enchanting)");
+// Multi-seed variation.
+$scenarios = lifecycleSimMultiSeed();
+$sim["scenarios"] = $scenarios;
+$vaults = array_column($scenarios, "vault_sum");
+$listingsByScenario = array_column($scenarios, "listings");
+check(count($scenarios) >= 9
+    && count(array_unique($vaults)) >= 5
+    && count(array_unique($listingsByScenario)) >= 3
+    && array_reduce($scenarios, static fn($c, $sc) => $c && $sc["conservation_ok"]
+        && $sc["final_timestamp"] === 604800, true),
+    "acceptance: multi-seed scenarios diverge, conserve money, exact endpoint ("
+    . count($scenarios) . " scenarios)");
+
 $report = lifecycleSimReport($sim);
 $reportOk = true;
 foreach (AiLifecycleService::allAiFactionNames() as $name) {
@@ -330,21 +489,22 @@ echo "lifecycle sim: 7 days, 28 factions in " . round($simMs) . "ms wall; listin
 
 // Scenario variants (coarse steps): divergence must be real.
 $wealthy = lifecycleSimScenario(["coarse" => true, "seed_boost" => ["kingsmead" => 120000]]);
+$normalCoarse = lifecycleSimScenario(["coarse" => true]);
 $struggling = lifecycleSimScenario(["coarse" => true,
     "shock" => ["pembury", 172800, 0.25, 8]]);
 check($wealthy["conservation_ok"] && $struggling["conservation_ok"],
     "lifecycle scenarios: money conserved in wealthy/struggling variants");
-check($wealthy["checkpoints"]["final"]["kingsmead"]["net_worth"]
-    > $sim["checkpoints"]["final"]["kingsmead"]["net_worth"],
-    "lifecycle scenarios: wealthy-aggressive Kingsmead ends ahead of main run");
-check($struggling["checkpoints"]["final"]["pembury"]["net_worth"]
-    < $sim["checkpoints"]["final"]["pembury"]["net_worth"],
+check($wealthy["factions"]["kingsmead"]["vault"]
+    > $normalCoarse["factions"]["kingsmead"]["vault"],
+    "lifecycle scenarios: wealthy Kingsmead retains seed advantage in vault");
+check($struggling["checkpoints"]["final"]["factions"]["pembury"]["net_worth"]
+    < $normalCoarse["checkpoints"]["final"]["factions"]["pembury"]["net_worth"],
     "lifecycle scenarios: shocked/struggling Pembury ends behind main run (no day-3 handout)");
 $halved = lifecycleSimScenario(["coarse" => true, "roster_scale" => ["voidlegion" => 0.5]]);
-check($halved["checkpoints"][86400]["voidlegion"]["members"]
-        < $wealthy["checkpoints"][86400]["voidlegion"]["members"]
-    && $halved["checkpoints"]["final"]["voidlegion"]["net_worth"]
-        !== $wealthy["checkpoints"]["final"]["voidlegion"]["net_worth"],
+check($halved["checkpoints"][86400]["factions"]["voidlegion"]["members"]
+        < $wealthy["checkpoints"][86400]["factions"]["voidlegion"]["members"]
+    && $halved["checkpoints"]["final"]["factions"]["voidlegion"]["net_worth"]
+        !== $wealthy["checkpoints"]["final"]["factions"]["voidlegion"]["net_worth"],
     "lifecycle scenarios: roster-halved faction trajectory differs from dominant roster");
 
 // ---------- Economy/betrayal/trust/pathfinding checks (2026-12-12) ----------

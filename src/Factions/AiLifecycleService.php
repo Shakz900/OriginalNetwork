@@ -200,6 +200,8 @@ final class AiLifecycleService{
             "equipment" => [],          // slot => piece id (equipped)
             "previous_equipment" => [], // slot => last piece id replaced/lost
             "kills" => 0, "deaths" => 0, "assists" => 0,
+            "kill_streak" => 0, "best_kill_streak" => 0, "equipment_lost" => 0,
+            "books_acquired" => 0, "upgrades" => [],
             "combat_xp" => 0, "damage_dealt" => 0.0, "damage_taken" => 0.0,
             "xp" => 0,                  // spendable Enchanter XP (spawner-ground)
             "xp_ground" => 0, "xp_spent" => 0, "souls" => 0,
@@ -356,6 +358,9 @@ final class AiLifecycleService{
             "weapon_kind" => $weaponKind, "enchants" => $enchants,
             "tier" => CosmicProgressionService::derivedTier($enchants, $slot, $weaponKind ?? "sword"),
             "status" => "stored", "owner" => null, "acquired_by" => $acquiredBy,
+            "rarity" => $set === null ? "cosmic weapon" : CosmicProgressionService::setName($set),
+            "original_faction" => $factionId, "original_member" => $acquiredBy,
+            "acquired_at" => $now,
             "source" => $source, "created_at" => $now,
             "provenance" => $provenance + ["source" => $source, "acquired_by" => $acquiredBy, "at" => $now],
             "holy_protected" => false,
@@ -469,6 +474,187 @@ final class AiLifecycleService{
             "set_pieces" => $setPieces];
     }
 
+
+    /**
+     * Faction set-completion intelligence (Shaakir 2026-12-12):
+     * strongest candidate member+set, missing slots, compatible
+     * pieces held anywhere in the faction, and exact bottleneck.
+     * Complete only when one member possesses all 4 compatible
+     * armour pieces; G/God only when every piece is that tier.
+     *
+     * @param array<int,array<string,mixed>> $members
+     * @param array<string,array<string,mixed>> $piecesById
+     * @return array<string,mixed>
+     */
+    public static function setProgress(array $members, array $piecesById, string $factionId) : array{
+        $slots = ["helmet", "chestplate", "leggings", "boots"];
+        $owned = [];
+        foreach($piecesById as $piece){
+            if(($piece["faction"] ?? "") !== $factionId){ continue; }
+            if(in_array($piece["status"] ?? "", ["lost", "retired", "sold"], true)){ continue; }
+            if(($piece["set"] ?? null) === null || !in_array($piece["slot"] ?? "", $slots, true)){ continue; }
+            $owned[] = $piece;
+        }
+        $best = null;
+        foreach($members as $member){
+            $bySet = [];
+            foreach($slots as $slot){
+                $pid = $member["equipment"][$slot] ?? null;
+                $piece = $pid !== null ? ($piecesById[$pid] ?? null) : null;
+                if($piece !== null && ($piece["set"] ?? null) !== null){
+                    $bySet[(string)$piece["set"]][$slot] = $piece;
+                }
+            }
+            foreach($bySet as $set => $have){
+                $enchants = 0; $gPieces = 0; $godPieces = 0;
+                foreach($have as $piece){
+                    $enchants += count($piece["enchants"] ?? []);
+                    if(in_array($piece["tier"] ?? "", ["gset", "god"], true)){ $gPieces++; }
+                    if(($piece["tier"] ?? "") === "god"){ $godPieces++; }
+                }
+                $score = count($have) * 60 + $gPieces * 40 + $enchants * 3
+                    + (float)($member["skill"] ?? 0.5) * 10;
+                if($best === null || $score > $best["score"]){
+                    $missing = array_values(array_diff($slots, array_keys($have)));
+                    $available = [];
+                    foreach($owned as $piece){
+                        if(($piece["set"] ?? "") === $set
+                            && in_array($piece["slot"] ?? "", $missing, true)
+                            && ($piece["owner"] ?? null) !== ($member["id"] ?? null)){
+                            $available[] = (string)$piece["id"];
+                        }
+                    }
+                    $best = ["member_id" => (string)($member["id"] ?? ""),
+                        "member_name" => (string)($member["name"] ?? ""),
+                        "set" => $set, "set_name" => CosmicProgressionService::setName($set),
+                        "have_slots" => array_keys($have), "missing_slots" => $missing,
+                        "have" => count($have), "g_pieces" => $gPieces,
+                        "god_pieces" => $godPieces, "enchants" => $enchants,
+                        "available_compatible" => $available, "score" => $score];
+                }
+            }
+        }
+        if($best === null){
+            $best = ["member_id" => "", "member_name" => "", "set" => null,
+                "set_name" => "", "have_slots" => [], "missing_slots" => $slots,
+                "have" => 0, "g_pieces" => 0, "god_pieces" => 0, "enchants" => 0,
+                "available_compatible" => [], "score" => 0.0];
+        }
+        // Complete sets actually possessed by individual members.
+        $completeCosmic = []; $completeG = []; $completeGod = [];
+        foreach($members as $member){
+            $status = self::memberSetStatus($member, $piecesById);
+            if($status["cosmic_set"] !== null){
+                $completeCosmic[] = ["member" => (string)($member["name"] ?? ""),
+                    "set" => CosmicProgressionService::setName($status["cosmic_set"])];
+            }
+            if($status["gset"] !== null){
+                $completeG[] = ["member" => (string)($member["name"] ?? ""),
+                    "set" => CosmicProgressionService::setName($status["gset"])];
+            }
+            if($status["god"]){
+                $completeGod[] = ["member" => (string)($member["name"] ?? ""),
+                    "set" => CosmicProgressionService::setName($status["gset"])];
+            }
+        }
+        $reason = "no compatible cosmic armour acquired yet";
+        if($completeG !== []){
+            $reason = "complete G-Set possessed";
+        }elseif($best["have"] >= 4 && $best["g_pieces"] < 4){
+            $reason = "complete cosmic set equipped but only " . $best["g_pieces"]
+                . "/4 pieces built to G tier (enchants/XP bottleneck)";
+        }elseif($best["have"] > 0 && $best["available_compatible"] !== []){
+            $reason = "compatible pieces exist in faction but were not consolidated onto "
+                . $best["member_name"] . " (distribution bottleneck)";
+        }elseif($best["have"] > 0){
+            $reason = "candidate " . $best["member_name"] . " has " . $best["have"]
+                . "/4 " . $best["set_name"] . " pieces; missing "
+                . implode("/", $best["missing_slots"]) . " never acquired/traded in";
+        }
+        return ["candidate" => $best, "complete_cosmic" => $completeCosmic,
+            "complete_gset" => $completeG, "complete_god" => $completeGod,
+            "reason" => $reason, "owned_armour_pieces" => count($owned)];
+    }
+
+    /**
+     * Consolidate compatible pieces onto the strongest candidate:
+     * stored pieces and pieces equipped by members with a weaker
+     * claim on that set move to fill the candidate's missing slots.
+     * Never breaks a donor's own complete/near-complete set.
+     * Mutates $members; registry transitions recorded with history.
+     *
+     * @param array<int,array<string,mixed>> $members
+     * @return array<int,array<string,mixed>> moves made
+     */
+    public function consolidateSets(array &$members, string $factionId, int $now) : array{
+        $moves = [];
+        for($guard = 0; $guard < 8; $guard++){
+            $progress = self::setProgress($members, $this->pieces(), $factionId);
+            $cand = $progress["candidate"];
+            if(($cand["set"] ?? null) === null || $cand["missing_slots"] === []){ break; }
+            $moved = false;
+            foreach($cand["missing_slots"] as $slot){
+                $donorPiece = null; $donorMember = null;
+                foreach($this->pieces() as $piece){
+                    if(($piece["faction"] ?? "") !== $factionId
+                        || ($piece["set"] ?? "") !== $cand["set"]
+                        || ($piece["slot"] ?? "") !== $slot){ continue; }
+                    if(($piece["status"] ?? "") === "stored"){
+                        $donorPiece = $piece; $donorMember = null; break;
+                    }
+                    if(($piece["status"] ?? "") === "equipped"
+                        && ($piece["owner"] ?? null) !== $cand["member_id"]){
+                        // Donor claim strength on this set.
+                        $donorCount = 0;
+                        foreach($members as $m){
+                            if((string)($m["id"] ?? "") !== (string)($piece["owner"] ?? "")){ continue; }
+                            foreach($m["equipment"] ?? [] as $eqId){
+                                $eq = $this->pieces()[$eqId] ?? null;
+                                if($eq !== null && ($eq["set"] ?? "") === $cand["set"]){ $donorCount++; }
+                            }
+                            $donorMember = $m;
+                        }
+                        if($donorCount <= (int)$cand["have"] || (int)$cand["have"] >= 3){
+                            $donorPiece = $piece; break;
+                        }
+                        $donorMember = null;
+                    }
+                }
+                if($donorPiece === null){ continue; }
+                foreach($members as &$m){
+                    if($donorMember !== null && (string)$m["id"] === (string)$donorMember["id"]){
+                        unset($m["equipment"][$slot]);
+                        $m["previous_equipment"][$slot] = $donorPiece["id"];
+                    }
+                    if((string)$m["id"] === (string)$cand["member_id"]){
+                        $prev = $m["equipment"][$slot] ?? null;
+                        if($prev !== null){
+                            $m["previous_equipment"][$slot] = $prev;
+                            $this->transitionPiece((string)$prev, "stored", null, $now,
+                                "replaced_by_set_consolidation");
+                        }
+                        $m["equipment"][$slot] = $donorPiece["id"];
+                        $m["received"][] = $donorPiece["id"];
+                        $m["upgrades"][] = ["at" => $now, "piece" => $donorPiece["id"],
+                            "reason" => "set_consolidation"];
+                    }
+                }
+                unset($m);
+                $this->transitionPiece((string)$donorPiece["id"], "equipped",
+                    (string)$cand["member_id"], $now,
+                    "set_consolidation_to_" . $cand["member_name"]);
+                $moves[] = ["piece_id" => (string)$donorPiece["id"],
+                    "piece" => (string)$donorPiece["name"], "slot" => $slot,
+                    "from" => $donorMember["name"] ?? "faction storage",
+                    "to" => $cand["member_name"], "set" => $cand["set_name"]];
+                $moved = true;
+                break;
+            }
+            if(!$moved){ break; }
+        }
+        return $moves;
+    }
+
     // ---- Strategic distribution ----
     /**
      * Who should receive a piece: role/context fit, skill, proven
@@ -522,7 +708,7 @@ final class AiLifecycleService{
             if(($piece["set"] ?? null) !== null){
                 foreach($member["equipment"] ?? [] as $eqId){
                     $eq = $piecesById[$eqId] ?? null;
-                    if($eq !== null && ($eq["set"] ?? null) === $piece["set"]){ $setBonus += 60.0; }
+                    if($eq !== null && ($eq["set"] ?? null) === $piece["set"]){ $setBonus += 140.0; }
                 }
             }
             $score = $roleFit + $setBonus
@@ -770,7 +956,13 @@ final class AiLifecycleService{
                         "killer_faction" => (string)($u["member"]["faction"] ?? ($u["side"] === "attacker" ? $attackerFaction : $defenderFaction)),
                         "victim" => (string)$units[$target]["member"]["id"],
                         "victim_faction" => (string)($units[$target]["member"]["faction"] ?? ($units[$target]["side"] === "attacker" ? $attackerFaction : $defenderFaction)),
-                        "assists" => $assists, "round" => $rounds];
+                        "assists" => $assists, "round" => $rounds,
+                        "at" => $now, "location" => $context, "outcome" => "died",
+                        "killer_stage" => $u["stage"],
+                        "victim_stage" => $units[$target]["stage"],
+                        "killer_equipment" => array_values($u["member"]["equipment"] ?? []),
+                        "victim_equipment" => array_values($units[$target]["member"]["equipment"] ?? []),
+                        "loot" => [], "equipment_lost" => []];
                 }
             }
         }
@@ -791,11 +983,15 @@ final class AiLifecycleService{
                 $member["combat_xp"] = (int)($member["combat_xp"] ?? 0) + (int)round((float)($damageBy[(string)$member["id"]] ?? 0));
                 if(!$u["alive"]){
                     $member["deaths"] = (int)($member["deaths"] ?? 0) + 1;
+                    $member["kill_streak"] = 0;
                     $member["recover_until"] = $now + 7200;
                 }
                 foreach($kills as $kill){
                     if($kill["killer"] === (string)$member["id"]){
                         $member["kills"] = (int)($member["kills"] ?? 0) + 1;
+                        $member["kill_streak"] = (int)($member["kill_streak"] ?? 0) + 1;
+                        $member["best_kill_streak"] = max((int)($member["best_kill_streak"] ?? 0),
+                            (int)$member["kill_streak"]);
                         $member["combat_xp"] = (int)$member["combat_xp"] + 25;
                     }
                     if(in_array((string)$member["id"], $kill["assists"], true)){

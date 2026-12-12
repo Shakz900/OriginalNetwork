@@ -302,6 +302,12 @@ final class CosmicProgressionService{
             default => 7,       // mastery days 2+
         };
         $enchantCount = count($currentEnchants);
+        // Heroic books require a base enchant already on the piece
+        // and mastery books are endgame: buying them for a bare piece
+        // wastes XP on books that cannot apply. Cap by development.
+        $developmentCap = $enchantCount < 3 ? 3 : ($enchantCount < 6 ? 4
+            : ($enchantCount < 9 ? 6 : 7));
+        $maxTierIndex = min($maxTierIndex, $developmentCap);
         // Early piece: cheap books build the core. Developed piece:
         // only high tiers move it toward G/God.
         $preferred = $enchantCount < 3 ? [1, 2, 0, 3]
