@@ -92,6 +92,25 @@ final class LootboxService implements Listener{
         return $items;
     }
 
+    /**
+     * Plugin-default progression bonus on top of the screenshot
+     * lootbox table: specialty cosmic set pieces / books / scrolls
+     * from the shared loot authority, so lootboxes feed the same
+     * cosmic-set progression as envoys and events.
+     *
+     * @param array<int,string> $lines
+     */
+    private function grantCosmicProgressionLoot(Player $player, array &$lines, string $tier) : void{
+        $loot = \Network\Core\Factions\CosmicProgressionService::lootRoll("lootbox", $tier,
+            random_int(1, PHP_INT_MAX), 3);
+        foreach($loot as $descriptor){
+            $item = \Network\Core\Gear\CosmicItemFactory::fromDescriptor($descriptor);
+            if($item === null){ continue; }
+            $this->give($player, [$item]);
+            $lines[] = "§f* §71x " . $item->getName();
+        }
+    }
+
     public function give(Player $player, array $items) : void{
         foreach($items as $item){
             foreach($player->getInventory()->addItem($item) as $leftover){
@@ -112,11 +131,13 @@ final class LootboxService implements Listener{
             case "astronomous_crate":
             case "spring_break_half":
                 foreach(LootboxCatalog::roll() as $e){ $grant($e[2], $e[0], $e[1]); }
+                $this->grantCosmicProgressionLoot($player, $lines, "legendary");
                 break;
             case "mystery_lootbox":
                 $pool = array_merge(LootboxCatalog::RANDOM, LootboxCatalog::BONUS);
                 $e = $pool[random_int(0, count($pool) - 1)];
                 $grant($e[2], $e[0], $e[1]);
+                $this->grantCosmicProgressionLoot($player, $lines, "elite");
                 break;
             case "titan_lootbox":
                 $attrs = ["atlas", "kronos", "ouranos", "prometheus", "hyperion"];

@@ -260,3 +260,14 @@ verification still Shaakir's; live G-Set manufacture jobs partial
   death pact anti-mkit, skill XP ledger for nimble/skilling/training.
 - Suite 2,753 PASS exit 0. Axolotl load not rerun this pass; Bedrock
   NOT verified (Shaakir).
+
+## 2026-12-12 09:58–10:03 GMT — Cosmic progression rework (Shaakir)
+
+- Iron-armour/wood-dirt model killed. Cosmic sets from envoys/
+  bosses/KOTH/lootboxes/crates/AH; spawner XP -> Enchanter books ->
+  applied enchants derive G/God; cosmic-only AH; bases core loop;
+  emergent patrol/ally-call wars with loot disposition; SOTW arc.
+- Commits d53d221, d4753a2, 142e3e3, e717f02 + tests/docs. Suite
+  2,736 PASS exit 0. Sim report replaced (rich leaderboards/fights/
+  AH/episodes, no vanilla items). Axolotl load not rerun; Bedrock
+  NOT done.

@@ -201,6 +201,10 @@ final class AuctionHouseService{
      */
     public function listForFaction(string $factionId, string $factionName, Item $item, int $price) : ?int{
         if($item->isNull() || $item->getCount() < 1 || $price < 1){ return null; }
+        // AI factions trade cosmic content only — set pieces, books,
+        // scrolls, orbs, soul gems, pets, spawners, lootboxes. Wood,
+        // dirt, ingots and vanilla gear never enter the AI economy.
+        if(\Network\Core\Gear\CosmicItemFactory::keyOf($item) === null){ return null; }
         $sellerKey = "faction:" . $factionId;
         if($this->countForSeller($sellerKey) >= self::MAX_LISTINGS_PER_PLAYER){ return null; }
         // AI supply distortion guard (2.4): AI factions together may

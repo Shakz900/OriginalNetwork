@@ -1,1584 +1,1169 @@
-# 7-Day Faction Lifecycle Simulation — 2026-12-12
+# Seven-Day Cosmic Progression Simulation — 2026-12-12
 
-Main named estate factions (Hoxton is the player faction; Homerton, HollyST, Pembury allied; LondonFields, Amhurst, BethnalGreen, RR, Kingsmead hostile) plus the 20 cosmic AI factions, driven through the real lifecycle systems (AiLifecycleService registry/provenance/distribution/combat, AiResourceLedger gathering, AiScheduleService pacing, personality/brain decisions, need-based Auction House). Pieces exist only after production jobs consumed inputs over craft time; kills only from modelled damage by equipped members; money conserved exactly.
+Automated simulation through the live authorities (CosmicProgressionService, AiLifecycleService, AiSocialInitiativeService). This is not Axolotl load testing and not live Bedrock verification — Bedrock verification is Shaakir's client test.
 
-Money: seed $1,134,000 = vaults+gear funds $106,965 + sinks $1,054,208 − player demand $27,173. Conservation: EXACT.
-Battles 33, Hoxton raids 13 (ally help in 13), alliances formed 18, betrayals 0, espionage ops 0, intel shares 39, event participations 0.
-Auction House: 514 listings over 7 days (3.1/hour average, cap is a maximum not a target), 348 sold, 153 expired and returned to storage, 13 still live.
+The loop: specialty cosmic sets from envoys/bosses/KOTH/lootboxes/AH, spawner-room XP grinding, Enchanter books applied to cosmic pieces deriving G-Set/God tiers, bases built/upgraded/defended, cosmic-only AH. No iron armour manufactured, no vanilla resources traded.
 
-## Firsts (exact chains)
-- advanced_piece at 12.8h: LondonFields — enchanted helmet, enchants {"protection":4,"unbreaking":3} — inputs: {"resources":{"gold":4},"market":[],"money":500,"started_at":1700042900,"phase":3,"for_member":"londonfields-m1","base_piece":"piece-687"}
-- gset_piece at 17.4h: SolarOrder — gset boots (Engineer), enchants {"overload":3,"enlighted":3,"gears":3,"springs":3} — inputs: {"resources":{"diamonds":4,"gold":6},"market":{"enchant_book_legendary":1},"money":7000,"started_at":1700051900,"phase":4,"for_member":"solarorder-m13","base_piece":"piece-816"}
-- complete_gset at 23.8h: SolarOrder — Umar-SolarOrder — why: planned manufacture for leader Umar-SolarOrder (set-chain / frontline priority)
-- god_piece at 29.2h: SolarOrder — god helmet (Engineer), enchants {"overload":3,"enlighted":3,"tank":4,"valor":5,"glowing":1,"smoke_bomb":8,"celestial":1,"unbreakable":3} — inputs: {"resources":{"diamonds":4,"gold":8},"market":{"netherite_ingot":2,"enchant_book_legendary":1},"money":16500,"started_at":1700090900,"phase":5,"for_member":"solarorder-m13","base_piece":"piece-1066"}
-- god_set: none in 7 days
-- ah_listing at 18.2h: SolarOrder — diamond_sword $547 — why: genuine surplus after member needs/reserves, phase divergence
-- ah_sale at 18.2h: NebulaKings bought from SolarOrder — diamond_sword $547 — why: member slot upgrade (weapon)
-- kill at 24.0h: HollyST killed BethnalGreen
+## SOTW arc
 
-## Checkpoints
-| Checkpoint | Complete G-Sets | God Sets | Equipped pieces | Avg gear tier | Main-faction avg tier |
-|---|---|---|---|---|---|
-| SOTW | 0 | 0 | 0 | 0.40 | 0.40 |
-| 1h | 0 | 0 | 0 | 0.40 | 0.40 |
-| 3h | 0 | 0 | 68 | 0.40 | 0.40 |
-| 6h | 0 | 0 | 274 | 0.44 | 0.45 |
-| 12h | 0 | 0 | 714 | 0.53 | 0.53 |
-| 24h | 1 | 0 | 1168 | 0.65 | 0.62 |
-| Day 2 | 6 | 0 | 1405 | 0.76 | 0.64 |
-| Day 3 | 9 | 0 | 1416 | 0.79 | 0.69 |
-| Day 5 | 11 | 0 | 1369 | 0.83 | 0.73 |
-| Day 7 | 13 | 0 | 1238 | 0.80 | 0.70 |
+- **First cosmic set piece:** 3h — Celestial, Yeti Helmet (source: envoy)
+- **First complete cosmic set equipped:** not reached in 7 days
+- **First advanced (G/God) piece:** 39h — SkyReapers, Mutant Boots
+- **First G-Set piece:** 39h — SkyReapers, Mutant Boots
+- **First complete G-Set:** not reached in 7 days
+- **First God piece:** not reached in 7 days
+- **First AH listing:** 3h — Celestial, Unique Book Voucher $1,108
+- **First emergent Warzone war:** 20h — 
+- Early game is grind/base/cautious envoys; contested envoys and events build through day 1; multi-faction Warzone wars only once factions have gear worth fighting over. No instant endgame.
 
-## Global comparison (Day 7, main factions first)
-| Faction | Main | Vault | Net worth | Members | Infra | Territory | W/L | Avg tier | G-Sets | God Sets | Kills | Deaths | AH sales | AH revenue |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Homerton | MAIN | $4,047 | $350,164 | 24 | 4 | 2 | 0/2 | 0.55 | 1 | 0 | 7 | 12 | 33 | $57,939 |
-| HollyST | MAIN | $5,803 | $313,623 | 24 | 4 | 2 | 1/4 | 0.53 | 1 | 0 | 16 | 30 | 34 | $57,309 |
-| Pembury | MAIN | $5,688 | $76,039 | 18 | 2 | 1 | 0/4 | 0.96 | 0 | 0 | 3 | 12 | 11 | $22,064 |
-| LondonFields | MAIN | $1,960 | $337,289 | 26 | 4 | 4 | 2/0 | 0.58 | 1 | 0 | 26 | 28 | 32 | $60,144 |
-| Amhurst | MAIN | $2,551 | $360,188 | 22 | 4 | 5 | 4/0 | 0.75 | 1 | 0 | 27 | 17 | 32 | $57,511 |
-| BethnalGreen | MAIN | $4,454 | $349,525 | 24 | 4 | 2 | 0/1 | 0.97 | 1 | 0 | 9 | 16 | 24 | $48,432 |
-| RR | MAIN | $3,751 | $321,112 | 23 | 4 | 4 | 3/0 | 0.61 | 1 | 0 | 20 | 27 | 13 | $24,299 |
-| Kingsmead | MAIN | $4,696 | $367,715 | 28 | 4 | 4 | 3/0 | 0.68 | 1 | 0 | 22 | 30 | 33 | $59,019 |
-| VoidLegion |  | $10,907 | $355,039 | 30 | 4 | 2 | 0/1 | 0.90 | 1 | 0 | 1 | 6 | 24 | $49,264 |
-| SolarOrder |  | $12,285 | $382,804 | 28 | 4 | 5 | 2/0 | 0.71 | 1 | 0 | 13 | 2 | 33 | $60,256 |
-| NebulaKings |  | $3,685 | $342,368 | 26 | 4 | 4 | 1/0 | 0.66 | 1 | 0 | 7 | 3 | 14 | $25,514 |
-| Eclipse |  | $10,999 | $336,665 | 24 | 4 | 3 | 1/0 | 0.65 | 1 | 0 | 6 | 4 | 20 | $34,658 |
-| Starfall |  | $4,578 | $202,943 | 22 | 4 | 2 | 0/1 | 0.77 | 0 | 0 | 3 | 5 | 3 | $5,264 |
-| IronComets |  | $1,917 | $284,005 | 20 | 4 | 3 | 0/0 | 0.88 | 1 | 0 | 0 | 0 | 0 | $0 |
-| NightRaid |  | $2,347 | $194,656 | 18 | 3 | 2 | 0/1 | 1.09 | 0 | 0 | 2 | 4 | 0 | $0 |
-| AstralWolves |  | $2,488 | $194,145 | 16 | 3 | 2 | 0/1 | 1.23 | 0 | 0 | 1 | 3 | 0 | $0 |
-| NovaGuard |  | $2,696 | $333,650 | 22 | 4 | 4 | 1/0 | 0.86 | 1 | 0 | 3 | 1 | 8 | $6,360 |
-| DarkMatter |  | $2,568 | $337,435 | 21 | 4 | 4 | 1/0 | 0.82 | 0 | 0 | 4 | 2 | 8 | $6,867 |
-| SkyReapers |  | $1,514 | $226,175 | 19 | 4 | 3 | 0/0 | 1.05 | 0 | 0 | 0 | 0 | 0 | $0 |
-| Obsidian |  | $2,140 | $296,372 | 21 | 4 | 3 | 0/0 | 0.92 | 0 | 0 | 0 | 0 | 8 | $6,885 |
-| RiftWalkers |  | $2,112 | $289,963 | 23 | 4 | 4 | 1/0 | 0.82 | 0 | 0 | 5 | 3 | 8 | $6,659 |
-| CosmicForge |  | $1,512 | $119,200 | 16 | 3 | 3 | 0/0 | 1.15 | 0 | 0 | 0 | 0 | 0 | $0 |
-| Frostborn |  | $2,315 | $283,236 | 22 | 4 | 2 | 0/2 | 0.50 | 0 | 0 | 7 | 14 | 3 | $2,489 |
-| CrimsonOrbit |  | $2,014 | $294,136 | 21 | 4 | 3 | 0/2 | 0.50 | 0 | 0 | 6 | 12 | 7 | $6,246 |
-| PhantomCore |  | $2,014 | $245,141 | 23 | 4 | 2 | 0/1 | 0.54 | 0 | 0 | 1 | 7 | 0 | $0 |
-| Celestial |  | $2,204 | $208,529 | 16 | 4 | 3 | 0/0 | 1.10 | 0 | 0 | 0 | 0 | 0 | $0 |
-| RogueGalaxy |  | $1,798 | $222,891 | 19 | 4 | 3 | 0/0 | 0.82 | 0 | 0 | 0 | 0 | 0 | $0 |
-| TitanForge |  | $1,922 | $221,867 | 18 | 4 | 3 | 0/0 | 0.86 | 0 | 0 | 0 | 0 | 0 | $0 |
+Money: vaults $856,668 + sinks $670,356 = seed $1,174,000 + player demand $283,024 + event money $70,000 — conserved exactly: yes. Betrayals: 0 (genuine diplomacy decision; zero in a stable run is correct).
 
-## Top AI fighters
-1. HoxtonScout (Hoxton, main) — 15 kills, 1 deaths, 66 assists, KD 15.00, damage 159
-2. Raven-Homerton (Homerton, main) — 8 kills, 3 deaths, 55 assists, KD 2.67, damage 143
-3. HoxtonTank (Hoxton, main) — 6 kills, 1 deaths, 75 assists, KD 6.00, damage 160
-4. HoxtonArcher (Hoxton, main) — 6 kills, 4 deaths, 63 assists, KD 1.50, damage 134
-5. Mira-Homerton (Homerton, main) — 6 kills, 2 deaths, 53 assists, KD 3.00, damage 136
-6. Zola-Pembury (Pembury, main) — 6 kills, 0 deaths, 20 assists, KD 6.00, damage 85
-7. Cyrus-LondonFields (LondonFields, main) — 6 kills, 1 deaths, 19 assists, KD 6.00, damage 223
-8. Freya-LondonFields (LondonFields, main) — 6 kills, 2 deaths, 19 assists, KD 3.00, damage 156
-9. Koda-Amhurst (Amhurst, main) — 6 kills, 2 deaths, 16 assists, KD 3.00, damage 104
-10. Rhea-RR (RR, main) — 6 kills, 0 deaths, 14 assists, KD 6.00, damage 193
-11. HoxtonGuard (Hoxton, main) — 5 kills, 3 deaths, 68 assists, KD 1.67, damage 142
-12. Lena-HollyST (HollyST, main) — 5 kills, 4 deaths, 61 assists, KD 1.25, damage 168
-13. Koda-Homerton (Homerton, main) — 5 kills, 7 deaths, 42 assists, KD 0.71, damage 96
-14. Ivy-Amhurst (Amhurst, main) — 5 kills, 1 deaths, 17 assists, KD 5.00, damage 95
-15. Mira-Kingsmead (Kingsmead, main) — 5 kills, 0 deaths, 12 assists, KD 5.00, damage 70
-16. Idris-RR (RR, main) — 5 kills, 0 deaths, 8 assists, KD 5.00, damage 112
-17. Jett-LondonFields (LondonFields, main) — 5 kills, 1 deaths, 7 assists, KD 5.00, damage 48
-18. HoxtonEngineer (Hoxton, main) — 4 kills, 2 deaths, 71 assists, KD 2.00, damage 144
-19. Umar-Pembury (Pembury, main) — 4 kills, 2 deaths, 62 assists, KD 2.00, damage 199
-20. Tara-Pembury (Pembury, main) — 4 kills, 4 deaths, 47 assists, KD 1.00, damage 155
-21. Silas-Amhurst (Amhurst, main) — 4 kills, 0 deaths, 19 assists, KD 4.00, damage 107
-22. Sable-Kingsmead (Kingsmead, main) — 4 kills, 0 deaths, 13 assists, KD 4.00, damage 128
-23. Dina-HollyST (HollyST, main) — 4 kills, 4 deaths, 11 assists, KD 1.00, damage 71
-24. Jett-Homerton (Homerton, main) — 4 kills, 3 deaths, 11 assists, KD 1.33, damage 38
-25. Kian-BethnalGreen (BethnalGreen, main) — 4 kills, 1 deaths, 5 assists, KD 4.00, damage 68
+## Leaderboards
+
+### Spawner XP grinding (base)
+
+1. Eclipse — 1,651,345 XP ground
+2. NovaGuard — 1,608,840 XP ground
+3. HollyST — 1,491,765 XP ground
+4. LondonFields — 1,285,170 XP ground
+5. Frostborn — 1,195,440 XP ground
+6. AstralWolves — 1,090,410 XP ground
+7. NightRaid — 1,087,355 XP ground
+8. Amhurst — 1,086,665 XP ground
+
+Top grinders: Rhea-TitanForge (TitanForge) 438,035 XP; Orin-RogueGalaxy (RogueGalaxy) 333,010 XP; Juno-Celestial (Celestial) 258,745 XP; Vex-RogueGalaxy (RogueGalaxy) 249,790 XP; Tara-CrimsonOrbit (CrimsonOrbit) 243,415 XP.
+
+### Warzone presence (time + kills + objectives)
+
+1. HollyST — 558,900 warzone score
+2. LondonFields — 463,500 warzone score
+3. Frostborn — 423,000 warzone score
+4. SolarOrder — 416,400 warzone score
+5. Kingsmead — 381,000 warzone score
+6. CrimsonOrbit — 378,900 warzone score
+7. Amhurst — 369,000 warzone score
+8. Eclipse — 365,700 warzone score
+
+- HollyST: 101.3h in Warzone, 24 Warzone kills, 15 objectives held/won
+- SolarOrder: 100.7h in Warzone, 11 Warzone kills, 2 objectives held/won
+- CrimsonOrbit: 98.3h in Warzone, 7 Warzone kills, 0 objectives held/won
+- LondonFields: 97.8h in Warzone, 21 Warzone kills, 5 objectives held/won
+- Kingsmead: 93.8h in Warzone, 12 Warzone kills, 0 objectives held/won
+
+### Envoys looted
+
+1. HollyST — 36 envoy chests
+2. BethnalGreen — 36 envoy chests
+3. SolarOrder — 35 envoy chests
+4. Amhurst — 33 envoy chests
+5. AstralWolves — 30 envoy chests
+6. Homerton — 28 envoy chests
+7. Eclipse — 28 envoy chests
+8. Frostborn — 26 envoy chests
+
+### Bosses slain
+
+1. HollyST — 6 boss kills
+2. Eclipse — 6 boss kills
+3. BethnalGreen — 4 boss kills
+4. Amhurst — 3 boss kills
+5. Frostborn — 2 boss kills
+6. Pembury — 1 boss kills
+7. LondonFields — 1 boss kills
+8. Starfall — 1 boss kills
+
+### Enchantments applied to cosmic pieces
+
+1. HollyST — 164 enchants applied
+2. Obsidian — 81 enchants applied
+3. BethnalGreen — 77 enchants applied
+4. AstralWolves — 74 enchants applied
+5. Amhurst — 72 enchants applied
+6. Eclipse — 72 enchants applied
+7. Homerton — 60 enchants applied
+8. Frostborn — 52 enchants applied
+
+### Kills
+
+1. Homerton — 29 kills
+2. HollyST — 26 kills
+3. LondonFields — 24 kills
+4. Frostborn — 19 kills
+5. Amhurst — 18 kills
+6. AstralWolves — 18 kills
+7. BethnalGreen — 16 kills
+8. Kingsmead — 13 kills
+
+### Richest (vault)
+
+1. HollyST — $126,722
+2. LondonFields — $79,120
+3. Homerton — $59,111
+4. Amhurst — $52,760
+5. SolarOrder — $39,500
+6. CosmicForge — $30,000
+7. VoidLegion — $27,736
+8. NovaGuard — $27,500
+
+### Strongest sets (avg member gear tier)
+
+1. Frostborn — avg tier 0.64
+2. HollyST — avg tier 0.61
+3. CrimsonOrbit — avg tier 0.58
+4. BethnalGreen — avg tier 0.54
+5. Kingsmead — avg tier 0.53
+6. Amhurst — avg tier 0.52
+7. SkyReapers — avg tier 0.51
+8. Celestial — avg tier 0.5
+
+## Enchantments put onto God/G-Set pieces
+
+- 158h Dina-HollyST (HollyST) applied Reforged 2 to Cosmic Weapon → gset (elite book)
+- 159h Yusuf-SkyReapers (SkyReapers) applied Anti Gravity 3 to Mutant Boots → gset (elite book)
+- 159h Wren-Obsidian (Obsidian) applied Ender Shift 1 to Dimensional Traveler Helmet → gset (unique book)
+- 159h Ezra-PhantomCore (PhantomCore) applied Wither 1 to Engineer Leggings → gset (elite book)
+- 160h Bex-AstralWolves (AstralWolves) applied Nutrition 3 to Phantom Leggings → gset (unique book)
+- 160h Sable-Frostborn (Frostborn) applied Sticky 2 to Mutant Boots → gset (ultimate book)
+- 161h Cyrus-Eclipse (Eclipse) applied Death Coffin 3 to Cosmic Weapon → gset (legendary book)
+- 161h Kian-Eclipse (Eclipse) applied Poisoned 2 to Yeti Chestplate → gset (elite book)
+- 161h Ezra-RiftWalkers (RiftWalkers) applied Implants 1 to Dragon Slayer Helmet → gset (ultimate book)
+- 162h Yusuf-SkyReapers (SkyReapers) applied Undead Ruse 1 to Supreme Chestplate → gset (elite book)
+- 162h Wren-Obsidian (Obsidian) applied Resilience 2 to Dimensional Traveler Helmet → gset (elite book)
+- 163h Bex-NightRaid (NightRaid) applied Combat Medic 1 to Cosmic Weapon → gset (ultimate book)
+- 163h Dina-NightRaid (NightRaid) applied Molten 1 to Ancient Helmet → gset (unique book)
+- 163h Tara-Obsidian (Obsidian) applied Hardened 3 to Dragon Slayer Helmet → gset (elite book)
+- 164h Koda-IronComets (IronComets) applied Deep Wounds 1 to Cosmic Weapon → gset (unique book)
+- 164h Dina-NightRaid (NightRaid) applied Healing 3 to Cosmic Weapon → gset (simple book)
+- 164h Wren-AstralWolves (AstralWolves) applied Obliterate 3 to Cosmic Weapon → gset (simple book)
+- 164h Noor-TitanForge (TitanForge) applied Anti Gravity 1 to Dragon Slayer Boots → gset (elite book)
+- 165h Zola-RR (RR) applied Undead Ruse 2 to Dragon Slayer Boots → gset (elite book)
+- 165h Sable-NovaGuard (NovaGuard) applied Molten 3 to Dimensional Traveler Boots → gset (unique book)
+- 166h Koda-Homerton (Homerton) applied Leadership 3 to Phantom Chestplate → gset (legendary book)
+- 166h Dina-HollyST (HollyST) applied Poisoned 1 to Mutant Leggings → gset (elite book)
+- 167h Zola-RR (RR) applied Nimble 3 to Dragon Slayer Boots → gset (unique book)
+- 167h Ash-Eclipse (Eclipse) applied Avenging Angel 3 to Engineer Leggings → gset (ultimate book)
+- 167h Ivy-SkyReapers (SkyReapers) applied Blood Link 1 to Dimensional Traveler Chestplate → gset (legendary book)
+
+## Fights and episodes
+
+### 6h — Frostborn vs RiftWalkers (envoy)
+
+Winner: RiftWalkers. Turning point: defender side retreated after 20 rounds.
+- Dario-Frostborn (frostborn) — no cosmic pieces yet
+- Sable-Frostborn (frostborn) — no cosmic pieces yet
+- Kian-Frostborn (frostborn) — no cosmic pieces yet
+- Rhea-Frostborn (frostborn) — no cosmic pieces yet
+- Vex-Frostborn (frostborn) — no cosmic pieces yet
+- Raven-RiftWalkers (riftwalkers) — no cosmic pieces yet
+- Cyrus-RiftWalkers (riftwalkers) — no cosmic pieces yet
+- Gio-RiftWalkers (riftwalkers) — no cosmic pieces yet
+- Ezra-RiftWalkers (riftwalkers) — no cosmic pieces yet
+- Kofi-RiftWalkers (riftwalkers) — no cosmic pieces yet
+- Kill: Kian-Frostborn (frostborn) killed Ezra-RiftWalkers (riftwalkers)
+- Kill: Gio-RiftWalkers (riftwalkers) killed Vex-Frostborn (frostborn)
+- Kill: Dario-Frostborn (frostborn) killed Raven-RiftWalkers (riftwalkers)
+- Kill: Cyrus-RiftWalkers (riftwalkers) killed Kian-Frostborn (frostborn)
+- Kill: Sable-Frostborn (frostborn) killed Gio-RiftWalkers (riftwalkers)
+- Kill: Kofi-RiftWalkers (riftwalkers) killed Dario-Frostborn (frostborn)
+- Kill: Rhea-Frostborn (frostborn) killed Cyrus-RiftWalkers (riftwalkers)
+
+### 9h — Frostborn vs HollyST (envoy)
+
+Winner: HollyST. Turning point: attacker side retreated after 23 rounds.
+- Dario-Frostborn (frostborn) — no cosmic pieces yet
+- Sable-Frostborn (frostborn) — no cosmic pieces yet
+- Kian-Frostborn (frostborn) — no cosmic pieces yet
+- Rhea-Frostborn (frostborn) — no cosmic pieces yet
+- Vex-Frostborn (frostborn) — no cosmic pieces yet
+- Dario-HollyST (hollyst) — Dimensional Traveler chestplate (cosmic, 0 enchants)
+- Zola-HollyST (hollyst) — no cosmic pieces yet
+- Dina-HollyST (hollyst) — no cosmic pieces yet
+- Rhea-HollyST (hollyst) — no cosmic pieces yet
+- Bex-HollyST (hollyst) — no cosmic pieces yet
+- Kill: Sable-Frostborn (frostborn) killed Dario-HollyST (hollyst)
+- Kill: Dario-HollyST (hollyst) killed Kian-Frostborn (frostborn)
+- Kill: Vex-Frostborn (frostborn) killed Dina-HollyST (hollyst)
+- Kill: Dina-HollyST (hollyst) killed Dario-Frostborn (frostborn)
+- Kill: Rhea-Frostborn (frostborn) killed Rhea-HollyST (hollyst)
+- Kill: Zola-HollyST (hollyst) killed Rhea-Frostborn (frostborn)
+- Kill: Vex-Frostborn (frostborn) killed Bex-HollyST (hollyst)
+- Kill: Zola-HollyST (hollyst) killed Vex-Frostborn (frostborn)
+
+### 12h — LondonFields vs Hoxton (+allies) (raid)
+
+Winner: Hoxton. Turning point: attacker side retreated after 7 rounds.
+- Freya-LondonFields (londonfields) — no cosmic pieces yet
+- Tara-LondonFields (londonfields) — no cosmic pieces yet
+- Juno-LondonFields (londonfields) — no cosmic pieces yet
+- Raven-LondonFields (londonfields) — no cosmic pieces yet
+- Raven-Hoxton (hoxton) — no cosmic pieces yet
+- Koda-Hoxton (hoxton) — no cosmic pieces yet
+- Mira-Hoxton (hoxton) — no cosmic pieces yet
+- Jett-Hoxton (hoxton) — no cosmic pieces yet
+- Sable-Hoxton (hoxton) — no cosmic pieces yet
+- Dina-Homerton (homerton) — no cosmic pieces yet
+- Bex-Homerton (homerton) — Cosmic weapon (enchanted, 1 enchants)
+- Ash-Homerton (homerton) — no cosmic pieces yet
+- Kill: Bex-Homerton (homerton) killed Freya-LondonFields (londonfields)
+- Kill: Sable-Hoxton (hoxton) killed Juno-LondonFields (londonfields)
+- Kill: Raven-LondonFields (londonfields) killed Dina-Homerton (homerton)
+- Kill: Mira-Hoxton (hoxton) killed Tara-LondonFields (londonfields)
+
+### 20h — HollyST+Homerton vs NovaGuard+Celestial (warzone)
+
+Winner: NovaGuard. Turning point: defender side retreated after 9 rounds.
+- Zola-HollyST (hollyst) — Ranger chestplate (enchanted, 1 enchants), Dimensional Traveler leggings (cosmic, 0 enchants)
+- Lena-HollyST (hollyst) — no cosmic pieces yet
+- Ivy-HollyST (hollyst) — no cosmic pieces yet
+- Kian-HollyST (hollyst) — no cosmic pieces yet
+- Umar-HollyST (hollyst) — no cosmic pieces yet
+- Dina-Homerton (homerton) — no cosmic pieces yet
+- Bex-Homerton (homerton) — Cosmic weapon (enchanted, 1 enchants)
+- Ash-Homerton (homerton) — no cosmic pieces yet
+- Koda-Homerton (homerton) — Phantom chestplate (enchanted, 1 enchants)
+- Yusuf-Homerton (homerton) — no cosmic pieces yet
+- Sable-NovaGuard (novaguard) — Ranger leggings (enchanted, 2 enchants)
+- Vex-NovaGuard (novaguard) — no cosmic pieces yet
+- Mira-NovaGuard (novaguard) — no cosmic pieces yet
+- Hana-NovaGuard (novaguard) — no cosmic pieces yet
+- Juno-Celestial (celestial) — no cosmic pieces yet
+- Hana-Celestial (celestial) — Yeti helmet (enchanted, 1 enchants)
+- Kill: Bex-Homerton (homerton) killed Hana-Celestial (celestial)
+- Kill: Lena-HollyST (hollyst) killed Sable-NovaGuard (novaguard)
+- Kill: Sable-NovaGuard (novaguard) killed Dina-Homerton (homerton)
+- Kill: Umar-HollyST (hollyst) killed Juno-Celestial (celestial)
+- Kill: Ash-Homerton (homerton) killed Mira-NovaGuard (novaguard)
+- Kill: Bex-Homerton (homerton) killed Vex-NovaGuard (novaguard)
+- Loot: Hana-Celestial dropped Yeti Helmet (enchanted) — keep
+- Loot: Sable-NovaGuard dropped Ranger Leggings (enchanted) — keep
+
+### 22h — Kingsmead+LondonFields vs PhantomCore+Obsidian (warzone)
+
+Winner: PhantomCore. Turning point: defender side retreated after 19 rounds.
+- Mira-Kingsmead (kingsmead) — no cosmic pieces yet
+- Bex-Kingsmead (kingsmead) — no cosmic pieces yet
+- Cyrus-Kingsmead (kingsmead) — no cosmic pieces yet
+- Dina-Kingsmead (kingsmead) — no cosmic pieces yet
+- Gio-Kingsmead (kingsmead) — no cosmic pieces yet
+- Freya-LondonFields (londonfields) — Mutant boots (cosmic, 0 enchants)
+- Tara-LondonFields (londonfields) — no cosmic pieces yet
+- Juno-LondonFields (londonfields) — no cosmic pieces yet
+- Raven-LondonFields (londonfields) — no cosmic pieces yet
+- Wren-LondonFields (londonfields) — Phantom boots (enchanted, 1 enchants)
+- Ezra-PhantomCore (phantomcore) — no cosmic pieces yet
+- Ash-PhantomCore (phantomcore) — no cosmic pieces yet
+- Cyrus-PhantomCore (phantomcore) — no cosmic pieces yet
+- Zola-PhantomCore (phantomcore) — no cosmic pieces yet
+- Tara-Obsidian (obsidian) — Yeti chestplate (enchanted, 2 enchants)
+- Zola-Obsidian (obsidian) — no cosmic pieces yet
+- Wren-Obsidian (obsidian) — no cosmic pieces yet
+- Freya-Obsidian (obsidian) — no cosmic pieces yet
+- Dina-Obsidian (obsidian) — no cosmic pieces yet
+- Kill: Tara-LondonFields (londonfields) killed Tara-Obsidian (obsidian)
+- Kill: Freya-Obsidian (obsidian) killed Tara-LondonFields (londonfields)
+- Kill: Dina-Kingsmead (kingsmead) killed Cyrus-PhantomCore (phantomcore)
+- Kill: Wren-Obsidian (obsidian) killed Gio-Kingsmead (kingsmead)
+- Kill: Raven-LondonFields (londonfields) killed Ash-PhantomCore (phantomcore)
+- Kill: Freya-Obsidian (obsidian) killed Dina-Kingsmead (kingsmead)
+- Kill: Bex-Kingsmead (kingsmead) killed Zola-Obsidian (obsidian)
+- Kill: Freya-Obsidian (obsidian) killed Bex-Kingsmead (kingsmead)
+- Kill: Mira-Kingsmead (kingsmead) killed Wren-Obsidian (obsidian)
+- Kill: Mira-Kingsmead (kingsmead) killed Dina-Obsidian (obsidian)
+- Kill: Dina-Obsidian (obsidian) killed Mira-Kingsmead (kingsmead)
+- Kill: Cyrus-Kingsmead (kingsmead) killed Ezra-PhantomCore (phantomcore)
+- Loot: Tara-Obsidian dropped Yeti Chestplate (enchanted) — keep
+
+### 27h — BethnalGreen vs VoidLegion (envoy)
+
+Winner: VoidLegion. Turning point: defender side retreated after 9 rounds.
+- Tara-BethnalGreen (bethnalgreen) — no cosmic pieces yet
+- Rhea-BethnalGreen (bethnalgreen) — Dimensional Traveler boots (cosmic, 0 enchants)
+- Idris-BethnalGreen (bethnalgreen) — no cosmic pieces yet
+- Dario-BethnalGreen (bethnalgreen) — no cosmic pieces yet
+- Kian-BethnalGreen (bethnalgreen) — no cosmic pieces yet
+- Zola-VoidLegion (voidlegion) — no cosmic pieces yet
+- Dina-VoidLegion (voidlegion) — Supreme boots (enchanted, 2 enchants)
+- Freya-VoidLegion (voidlegion) — no cosmic pieces yet
+- Wren-VoidLegion (voidlegion) — no cosmic pieces yet
+- Kill: Tara-BethnalGreen (bethnalgreen) killed Zola-VoidLegion (voidlegion)
+- Kill: Freya-VoidLegion (voidlegion) killed Idris-BethnalGreen (bethnalgreen)
+- Kill: Dario-BethnalGreen (bethnalgreen) killed Wren-VoidLegion (voidlegion)
+
+### 33h — Frostborn vs LondonFields (envoy)
+
+Winner: LondonFields. Turning point: defender side retreated after 22 rounds.
+- Dario-Frostborn (frostborn) — no cosmic pieces yet
+- Sable-Frostborn (frostborn) — no cosmic pieces yet
+- Kian-Frostborn (frostborn) — no cosmic pieces yet
+- Rhea-Frostborn (frostborn) — no cosmic pieces yet
+- Vex-Frostborn (frostborn) — no cosmic pieces yet
+- Freya-LondonFields (londonfields) — Mutant boots (enchanted, 2 enchants)
+- Tara-LondonFields (londonfields) — no cosmic pieces yet
+- Juno-LondonFields (londonfields) — no cosmic pieces yet
+- Raven-LondonFields (londonfields) — no cosmic pieces yet
+- Wren-LondonFields (londonfields) — Phantom boots (enchanted, 1 enchants)
+- Kill: Rhea-Frostborn (frostborn) killed Juno-LondonFields (londonfields)
+- Kill: Raven-LondonFields (londonfields) killed Vex-Frostborn (frostborn)
+- Kill: Rhea-Frostborn (frostborn) killed Freya-LondonFields (londonfields)
+- Kill: Tara-LondonFields (londonfields) killed Kian-Frostborn (frostborn)
+- Kill: Dario-Frostborn (frostborn) killed Raven-LondonFields (londonfields)
+- Kill: Tara-LondonFields (londonfields) killed Sable-Frostborn (frostborn)
+- Kill: Rhea-Frostborn (frostborn) killed Wren-LondonFields (londonfields)
+- Kill: Tara-LondonFields (londonfields) killed Rhea-Frostborn (frostborn)
+
+### 36h — BethnalGreen vs Obsidian (envoy)
+
+Winner: Obsidian. Turning point: defender side retreated after 21 rounds.
+- Tara-BethnalGreen (bethnalgreen) — no cosmic pieces yet
+- Rhea-BethnalGreen (bethnalgreen) — Dimensional Traveler boots (enchanted, 1 enchants), Engineer leggings (enchanted, 1 enchants)
+- Idris-BethnalGreen (bethnalgreen) — no cosmic pieces yet
+- Dario-BethnalGreen (bethnalgreen) — KOTH chestplate (enchanted, 2 enchants), Engineer boots (cosmic, 0 enchants), Phantom leggings (cosmic, 0 enchants)
+- Kian-BethnalGreen (bethnalgreen) — no cosmic pieces yet
+- Tara-Obsidian (obsidian) — Dragon Slayer helmet (enchanted, 2 enchants)
+- Zola-Obsidian (obsidian) — no cosmic pieces yet
+- Wren-Obsidian (obsidian) — no cosmic pieces yet
+- Freya-Obsidian (obsidian) — no cosmic pieces yet
+- Dina-Obsidian (obsidian) — no cosmic pieces yet
+- Kill: Tara-BethnalGreen (bethnalgreen) killed Wren-Obsidian (obsidian)
+- Kill: Wren-Obsidian (obsidian) killed Kian-BethnalGreen (bethnalgreen)
+- Kill: Rhea-BethnalGreen (bethnalgreen) killed Tara-Obsidian (obsidian)
+- Kill: Freya-Obsidian (obsidian) killed Tara-BethnalGreen (bethnalgreen)
+- Kill: Dario-BethnalGreen (bethnalgreen) killed Zola-Obsidian (obsidian)
+- Kill: Freya-Obsidian (obsidian) killed Idris-BethnalGreen (bethnalgreen)
+- Kill: Dario-BethnalGreen (bethnalgreen) killed Freya-Obsidian (obsidian)
+
+### 36h — AstralWolves vs Pembury (warzone)
+
+Winner: Pembury. Turning point: attacker side retreated after 10 rounds.
+- Raven-AstralWolves (astralwolves) — no cosmic pieces yet
+- Umar-AstralWolves (astralwolves) — no cosmic pieces yet
+- Wren-AstralWolves (astralwolves) — Ranger leggings (enchanted, 1 enchants), Ranger helmet (enchanted, 3 enchants)
+- Yusuf-AstralWolves (astralwolves) — no cosmic pieces yet
+- Zola-AstralWolves (astralwolves) — no cosmic pieces yet
+- Hana-Pembury (pembury) — Cosmic weapon (cosmic, 0 enchants)
+- Yusuf-Pembury (pembury) — no cosmic pieces yet
+- Ezra-Pembury (pembury) — no cosmic pieces yet
+- Cyrus-Pembury (pembury) — no cosmic pieces yet
+- Raven-Pembury (pembury) — no cosmic pieces yet
+- Kill: Wren-AstralWolves (astralwolves) killed Raven-Pembury (pembury)
+- Kill: Hana-Pembury (pembury) killed Yusuf-AstralWolves (astralwolves)
+- Kill: Hana-Pembury (pembury) killed Raven-AstralWolves (astralwolves)
+- Kill: Zola-AstralWolves (astralwolves) killed Ezra-Pembury (pembury)
+- Kill: Yusuf-Pembury (pembury) killed Zola-AstralWolves (astralwolves)
+
+### 36h — LondonFields vs Hoxton (+allies) (raid)
+
+Winner: Hoxton. Turning point: attacker side retreated after 8 rounds.
+- Freya-LondonFields (londonfields) — Mutant boots (enchanted, 2 enchants)
+- Tara-LondonFields (londonfields) — no cosmic pieces yet
+- Juno-LondonFields (londonfields) — no cosmic pieces yet
+- Raven-LondonFields (londonfields) — no cosmic pieces yet
+- Raven-Hoxton (hoxton) — no cosmic pieces yet
+- Koda-Hoxton (hoxton) — no cosmic pieces yet
+- Mira-Hoxton (hoxton) — no cosmic pieces yet
+- Jett-Hoxton (hoxton) — no cosmic pieces yet
+- Sable-Hoxton (hoxton) — no cosmic pieces yet
+- Dina-Homerton (homerton) — no cosmic pieces yet
+- Bex-Homerton (homerton) — Cosmic weapon (enchanted, 4 enchants)
+- Ash-Homerton (homerton) — no cosmic pieces yet
+- Kill: Bex-Homerton (homerton) killed Tara-LondonFields (londonfields)
+- Kill: Raven-LondonFields (londonfields) killed Ash-Homerton (homerton)
+- Kill: Dina-Homerton (homerton) killed Raven-LondonFields (londonfields)
+- Kill: Jett-Hoxton (hoxton) killed Freya-LondonFields (londonfields)
+
+### 39h — IronComets vs RogueGalaxy (envoy)
+
+Winner: RogueGalaxy. Turning point: attacker side retreated after 10 rounds.
+- Wren-IronComets (ironcomets) — Mutant helmet (enchanted, 1 enchants)
+- Rhea-IronComets (ironcomets) — no cosmic pieces yet
+- Zola-IronComets (ironcomets) — no cosmic pieces yet
+- Bex-IronComets (ironcomets) — no cosmic pieces yet
+- Jett-RogueGalaxy (roguegalaxy) — no cosmic pieces yet
+- Orin-RogueGalaxy (roguegalaxy) — no cosmic pieces yet
+- Mira-RogueGalaxy (roguegalaxy) — no cosmic pieces yet
+- Vex-RogueGalaxy (roguegalaxy) — no cosmic pieces yet
+- Sable-RogueGalaxy (roguegalaxy) — no cosmic pieces yet
+- Kill: Zola-IronComets (ironcomets) killed Mira-RogueGalaxy (roguegalaxy)
+- Kill: Sable-RogueGalaxy (roguegalaxy) killed Bex-IronComets (ironcomets)
+- Kill: Sable-RogueGalaxy (roguegalaxy) killed Zola-IronComets (ironcomets)
+- Kill: Rhea-IronComets (ironcomets) killed Orin-RogueGalaxy (roguegalaxy)
+
+### 48h — NightRaid+VoidLegion vs BethnalGreen+LondonFields (warzone)
+
+Winner: BethnalGreen. Turning point: defender side retreated after 14 rounds.
+- Freya-NightRaid (nightraid) — no cosmic pieces yet
+- Dario-NightRaid (nightraid) — no cosmic pieces yet
+- Kian-NightRaid (nightraid) — no cosmic pieces yet
+- Rhea-NightRaid (nightraid) — no cosmic pieces yet
+- Silas-NightRaid (nightraid) — no cosmic pieces yet
+- Zola-VoidLegion (voidlegion) — no cosmic pieces yet
+- Dina-VoidLegion (voidlegion) — Supreme boots (enchanted, 3 enchants)
+- Freya-VoidLegion (voidlegion) — no cosmic pieces yet
+- Wren-VoidLegion (voidlegion) — no cosmic pieces yet
+- Bex-VoidLegion (voidlegion) — Mutant helmet (enchanted, 2 enchants), Mother of Yijki leggings (cosmic, 0 enchants)
+- Tara-BethnalGreen (bethnalgreen) — no cosmic pieces yet
+- Rhea-BethnalGreen (bethnalgreen) — Dimensional Traveler boots (enchanted, 3 enchants), Engineer leggings (enchanted, 1 enchants)
+- Idris-BethnalGreen (bethnalgreen) — no cosmic pieces yet
+- Freya-LondonFields (londonfields) — Mutant boots (enchanted, 3 enchants), Dragon Slayer chestplate (cosmic, 0 enchants)
+- Tara-LondonFields (londonfields) — Yeti chestplate (enchanted, 1 enchants)
+- Juno-LondonFields (londonfields) — no cosmic pieces yet
+- Raven-LondonFields (londonfields) — no cosmic pieces yet
+- Wren-LondonFields (londonfields) — Phantom boots (enchanted, 1 enchants)
+- Kill: Silas-NightRaid (nightraid) killed Idris-BethnalGreen (bethnalgreen)
+- Kill: Tara-BethnalGreen (bethnalgreen) killed Freya-VoidLegion (voidlegion)
+- Kill: Silas-NightRaid (nightraid) killed Wren-LondonFields (londonfields)
+- Kill: Wren-LondonFields (londonfields) killed Freya-NightRaid (nightraid)
+- Kill: Zola-VoidLegion (voidlegion) killed Juno-LondonFields (londonfields)
+- Kill: Rhea-BethnalGreen (bethnalgreen) killed Zola-VoidLegion (voidlegion)
+- Kill: Kian-NightRaid (nightraid) killed Raven-LondonFields (londonfields)
+- Kill: Silas-NightRaid (nightraid) killed Tara-LondonFields (londonfields)
+- Kill: Rhea-BethnalGreen (bethnalgreen) killed Dina-VoidLegion (voidlegion)
+- Kill: Bex-VoidLegion (voidlegion) killed Tara-BethnalGreen (bethnalgreen)
+- Loot: Wren-LondonFields dropped Phantom Boots (enchanted) — keep
+- Loot: Tara-LondonFields dropped Yeti Chestplate (enchanted) — ah
+- Loot: Dina-VoidLegion dropped Supreme Boots (enchanted) — keep
+
+### 48h — BethnalGreen vs Hoxton (+allies) (raid)
+
+Winner: Hoxton. Turning point: attacker side retreated after 8 rounds.
+- Tara-BethnalGreen (bethnalgreen) — no cosmic pieces yet
+- Rhea-BethnalGreen (bethnalgreen) — Dimensional Traveler boots (enchanted, 3 enchants), Engineer leggings (enchanted, 1 enchants)
+- Idris-BethnalGreen (bethnalgreen) — no cosmic pieces yet
+- Dario-BethnalGreen (bethnalgreen) — KOTH chestplate (enchanted, 6 enchants), Engineer boots (enchanted, 1 enchants), Phantom leggings (cosmic, 0 enchants), Engineer helmet (cosmic, 0 enchants)
+- Raven-Hoxton (hoxton) — no cosmic pieces yet
+- Koda-Hoxton (hoxton) — no cosmic pieces yet
+- Mira-Hoxton (hoxton) — no cosmic pieces yet
+- Jett-Hoxton (hoxton) — no cosmic pieces yet
+- Sable-Hoxton (hoxton) — no cosmic pieces yet
+- Dina-Homerton (homerton) — no cosmic pieces yet
+- Bex-Homerton (homerton) — Cosmic weapon (enchanted, 5 enchants)
+- Ash-Homerton (homerton) — no cosmic pieces yet
+- Kill: Bex-Homerton (homerton) killed Idris-BethnalGreen (bethnalgreen)
+- Kill: Jett-Hoxton (hoxton) killed Tara-BethnalGreen (bethnalgreen)
+- Kill: Dario-BethnalGreen (bethnalgreen) killed Ash-Homerton (homerton)
+- Kill: Bex-Homerton (homerton) killed Rhea-BethnalGreen (bethnalgreen)
+
+### 51h — SkyReapers vs CrimsonOrbit (envoy)
+
+Winner: CrimsonOrbit. Turning point: attacker side retreated after 11 rounds.
+- Yusuf-SkyReapers (skyreapers) — Mutant boots (gset, 8 enchants), Ranger leggings (cosmic, 0 enchants), Supreme chestplate (enchanted, 1 enchants)
+- Ivy-SkyReapers (skyreapers) — no cosmic pieces yet
+- Silas-SkyReapers (skyreapers) — no cosmic pieces yet
+- Umar-SkyReapers (skyreapers) — no cosmic pieces yet
+- Lena-SkyReapers (skyreapers) — no cosmic pieces yet
+- Noor-CrimsonOrbit (crimsonorbit) — Ancient leggings (enchanted, 5 enchants), Cosmic weapon (enchanted, 2 enchants), Ranger helmet (enchanted, 1 enchants), Phantom boots (cosmic, 0 enchants), Dragon Slayer chestplate (cosmic, 0 enchants)
+- Umar-CrimsonOrbit (crimsonorbit) — no cosmic pieces yet
+- Silas-CrimsonOrbit (crimsonorbit) — Supreme leggings (enchanted, 5 enchants)
+- Yusuf-CrimsonOrbit (crimsonorbit) — no cosmic pieces yet
+- Wren-CrimsonOrbit (crimsonorbit) — no cosmic pieces yet
+- Kill: Umar-CrimsonOrbit (crimsonorbit) killed Silas-SkyReapers (skyreapers)
+- Kill: Yusuf-SkyReapers (skyreapers) killed Umar-CrimsonOrbit (crimsonorbit)
+- Kill: Noor-CrimsonOrbit (crimsonorbit) killed Umar-SkyReapers (skyreapers)
+- Kill: Lena-SkyReapers (skyreapers) killed Silas-CrimsonOrbit (crimsonorbit)
+- Kill: Noor-CrimsonOrbit (crimsonorbit) killed Lena-SkyReapers (skyreapers)
+
+### 52h — Starfall+Obsidian vs LondonFields+RR (warzone)
+
+Winner: LondonFields. Turning point: defender side retreated after 16 rounds.
+- Raven-Starfall (starfall) — no cosmic pieces yet
+- Freya-Starfall (starfall) — no cosmic pieces yet
+- Hana-Starfall (starfall) — no cosmic pieces yet
+- Juno-Starfall (starfall) — no cosmic pieces yet
+- Kofi-Starfall (starfall) — no cosmic pieces yet
+- Tara-Obsidian (obsidian) — Dragon Slayer helmet (enchanted, 4 enchants)
+- Zola-Obsidian (obsidian) — no cosmic pieces yet
+- Wren-Obsidian (obsidian) — no cosmic pieces yet
+- Freya-Obsidian (obsidian) — no cosmic pieces yet
+- Dina-Obsidian (obsidian) — no cosmic pieces yet
+- Freya-LondonFields (londonfields) — Mutant boots (enchanted, 3 enchants), Dragon Slayer chestplate (cosmic, 0 enchants)
+- Tara-LondonFields (londonfields) — no cosmic pieces yet
+- Juno-LondonFields (londonfields) — no cosmic pieces yet
+- Ezra-RR (rr) — no cosmic pieces yet
+- Wren-RR (rr) — no cosmic pieces yet
+- Rhea-RR (rr) — Yeti leggings (enchanted, 4 enchants)
+- Idris-RR (rr) — no cosmic pieces yet
+- Zola-RR (rr) — no cosmic pieces yet
+- Kill: Wren-Obsidian (obsidian) killed Wren-RR (rr)
+- Kill: Freya-LondonFields (londonfields) killed Juno-Starfall (starfall)
+- Kill: Hana-Starfall (starfall) killed Tara-LondonFields (londonfields)
+- Kill: Zola-RR (rr) killed Freya-Obsidian (obsidian)
+- Kill: Tara-Obsidian (obsidian) killed Juno-LondonFields (londonfields)
+- Kill: Kofi-Starfall (starfall) killed Zola-RR (rr)
+- Kill: Zola-RR (rr) killed Zola-Obsidian (obsidian)
+- Kill: Kofi-Starfall (starfall) killed Idris-RR (rr)
+- Kill: Dina-Obsidian (obsidian) killed Ezra-RR (rr)
+- Kill: Rhea-RR (rr) killed Raven-Starfall (starfall)
+- Kill: Kofi-Starfall (starfall) killed Rhea-RR (rr)
+- Loot: Rhea-RR dropped Yeti Leggings (enchanted) — keep
+
+### 57h — VoidLegion vs Amhurst (envoy)
+
+Winner: Amhurst. Turning point: attacker side retreated after 12 rounds.
+- Zola-VoidLegion (voidlegion) — no cosmic pieces yet
+- Dina-VoidLegion (voidlegion) — no cosmic pieces yet
+- Freya-VoidLegion (voidlegion) — no cosmic pieces yet
+- Wren-VoidLegion (voidlegion) — no cosmic pieces yet
+- Bex-VoidLegion (voidlegion) — Mutant helmet (enchanted, 2 enchants), Mother of Yijki leggings (cosmic, 0 enchants)
+- Zola-Amhurst (amhurst) — Cosmic weapon (enchanted, 2 enchants)
+- Lena-Amhurst (amhurst) — no cosmic pieces yet
+- Noor-Amhurst (amhurst) — Phantom boots (enchanted, 2 enchants), Ranger chestplate (enchanted, 3 enchants), Phantom leggings (cosmic, 0 enchants)
+- Orin-Amhurst (amhurst) — Ranger boots (enchanted, 2 enchants), Mutant leggings (enchanted, 1 enchants)
+- Umar-Amhurst (amhurst) — Mother of Yijki boots (cosmic, 0 enchants)
+- Kill: Bex-VoidLegion (voidlegion) killed Zola-Amhurst (amhurst)
+- Kill: Zola-Amhurst (amhurst) killed Zola-VoidLegion (voidlegion)
+- Kill: Umar-Amhurst (amhurst) killed Dina-VoidLegion (voidlegion)
+- Kill: Bex-VoidLegion (voidlegion) killed Lena-Amhurst (amhurst)
+- Kill: Umar-Amhurst (amhurst) killed Freya-VoidLegion (voidlegion)
+
+### 60h — Frostborn vs Kingsmead (envoy)
+
+Winner: Kingsmead. Turning point: attacker side retreated after 37 rounds.
+- Dario-Frostborn (frostborn) — no cosmic pieces yet
+- Sable-Frostborn (frostborn) — Engineer leggings (enchanted, 2 enchants), Mutant boots (enchanted, 1 enchants), Mutant chestplate (enchanted, 1 enchants), Supreme helmet (cosmic, 0 enchants)
+- Kian-Frostborn (frostborn) — no cosmic pieces yet
+- Rhea-Frostborn (frostborn) — no cosmic pieces yet
+- Vex-Frostborn (frostborn) — no cosmic pieces yet
+- Sable-Kingsmead (kingsmead) — Yeti helmet (cosmic, 0 enchants)
+- Raven-Kingsmead (kingsmead) — no cosmic pieces yet
+- Dario-Kingsmead (kingsmead) — no cosmic pieces yet
+- Vex-Kingsmead (kingsmead) — no cosmic pieces yet
+- Mira-Kingsmead (kingsmead) — Engineer boots (enchanted, 1 enchants), Phantom chestplate (enchanted, 1 enchants), Ancient helmet (cosmic, 0 enchants)
+- Kill: Vex-Kingsmead (kingsmead) killed Dario-Frostborn (frostborn)
+- Kill: Rhea-Frostborn (frostborn) killed Dario-Kingsmead (kingsmead)
+- Kill: Vex-Frostborn (frostborn) killed Raven-Kingsmead (kingsmead)
+- Kill: Vex-Kingsmead (kingsmead) killed Kian-Frostborn (frostborn)
+- Kill: Vex-Kingsmead (kingsmead) killed Vex-Frostborn (frostborn)
+- Kill: Sable-Frostborn (frostborn) killed Sable-Kingsmead (kingsmead)
+- Kill: Mira-Kingsmead (kingsmead) killed Rhea-Frostborn (frostborn)
+- Kill: Sable-Frostborn (frostborn) killed Vex-Kingsmead (kingsmead)
+
+### 60h — RR vs Hoxton (+allies) (raid)
+
+Winner: Hoxton. Turning point: attacker side retreated after 7 rounds.
+- Ezra-RR (rr) — no cosmic pieces yet
+- Wren-RR (rr) — no cosmic pieces yet
+- Rhea-RR (rr) — no cosmic pieces yet
+- Idris-RR (rr) — no cosmic pieces yet
+- Raven-Hoxton (hoxton) — no cosmic pieces yet
+- Koda-Hoxton (hoxton) — no cosmic pieces yet
+- Mira-Hoxton (hoxton) — no cosmic pieces yet
+- Jett-Hoxton (hoxton) — no cosmic pieces yet
+- Sable-Hoxton (hoxton) — no cosmic pieces yet
+- Dario-HollyST (hollyst) — Dimensional Traveler chestplate (enchanted, 2 enchants), Phantom leggings (enchanted, 1 enchants), Cosmic weapon (enchanted, 3 enchants), Engineer boots (enchanted, 1 enchants), Engineer helmet (cosmic, 0 enchants)
+- Zola-HollyST (hollyst) — Ranger chestplate (enchanted, 3 enchants), Ranger leggings (enchanted, 3 enchants), Cosmic weapon (enchanted, 1 enchants), Supreme boots (cosmic, 0 enchants)
+- Dina-HollyST (hollyst) — Mutant leggings (enchanted, 2 enchants), Mother of Yijki chestplate (cosmic, 0 enchants)
+- Kill: Dario-HollyST (hollyst) killed Ezra-RR (rr)
+- Kill: Koda-Hoxton (hoxton) killed Idris-RR (rr)
+- Kill: Dario-HollyST (hollyst) killed Wren-RR (rr)
+- Kill: Rhea-RR (rr) killed Koda-Hoxton (hoxton)
+
+### 63h — HollyST+Homerton vs TitanForge+SolarOrder (warzone)
+
+Winner: TitanForge. Turning point: defender side retreated after 8 rounds.
+- Bex-HollyST (hollyst) — Ranger chestplate (cosmic, 0 enchants)
+- Dario-HollyST (hollyst) — Dimensional Traveler chestplate (enchanted, 3 enchants), Phantom leggings (enchanted, 1 enchants), Cosmic weapon (enchanted, 4 enchants), Engineer boots (enchanted, 1 enchants), Engineer helmet (cosmic, 0 enchants)
+- Ivy-HollyST (hollyst) — no cosmic pieces yet
+- Kian-HollyST (hollyst) — no cosmic pieces yet
+- Noor-HollyST (hollyst) — no cosmic pieces yet
+- Dina-Homerton (homerton) — no cosmic pieces yet
+- Bex-Homerton (homerton) — Cosmic weapon (enchanted, 5 enchants), Dragon Slayer boots (cosmic, 0 enchants)
+- Ash-Homerton (homerton) — no cosmic pieces yet
+- Koda-Homerton (homerton) — Phantom chestplate (enchanted, 2 enchants), Cosmic weapon (enchanted, 1 enchants), Phantom leggings (cosmic, 0 enchants)
+- Yusuf-Homerton (homerton) — Yeti helmet (enchanted, 2 enchants)
+- Ivy-TitanForge (titanforge) — no cosmic pieces yet
+- Noor-TitanForge (titanforge) — no cosmic pieces yet
+- Kian-TitanForge (titanforge) — no cosmic pieces yet
+- Rhea-TitanForge (titanforge) — no cosmic pieces yet
+- Lena-SolarOrder (solarorder) — no cosmic pieces yet
+- Bex-SolarOrder (solarorder) — no cosmic pieces yet
+- Dina-SolarOrder (solarorder) — no cosmic pieces yet
+- Wren-SolarOrder (solarorder) — Cosmic weapon (enchanted, 2 enchants)
+- Jett-SolarOrder (solarorder) — Mother of Yijki leggings (enchanted, 1 enchants), Mutant boots (cosmic, 0 enchants), Supreme helmet (cosmic, 0 enchants)
+- Kill: Kian-HollyST (hollyst) killed Lena-SolarOrder (solarorder)
+- Kill: Wren-SolarOrder (solarorder) killed Bex-HollyST (hollyst)
+- Kill: Ivy-HollyST (hollyst) killed Dina-SolarOrder (solarorder)
+- Kill: Bex-Homerton (homerton) killed Rhea-TitanForge (titanforge)
+- Kill: Noor-TitanForge (titanforge) killed Bex-Homerton (homerton)
+- Kill: Koda-Homerton (homerton) killed Ivy-TitanForge (titanforge)
+- Kill: Wren-SolarOrder (solarorder) killed Kian-HollyST (hollyst)
+- Kill: Dina-Homerton (homerton) killed Kian-TitanForge (titanforge)
+- Loot: Bex-HollyST dropped Ranger Chestplate (cosmic) — keep
+- Loot: Bex-Homerton dropped Dragon Slayer Boots (cosmic) — keep
+
+### 65h — LondonFields vs AstralWolves (warzone)
+
+Winner: AstralWolves. Turning point: defender side retreated after 9 rounds.
+- Cyrus-LondonFields (londonfields) — no cosmic pieces yet
+- Dina-LondonFields (londonfields) — Yeti chestplate (enchanted, 2 enchants)
+- Idris-LondonFields (londonfields) — no cosmic pieces yet
+- Raven-LondonFields (londonfields) — no cosmic pieces yet
+- Koda-LondonFields (londonfields) — no cosmic pieces yet
+- Bex-AstralWolves (astralwolves) — no cosmic pieces yet
+- Wren-AstralWolves (astralwolves) — Ranger leggings (enchanted, 2 enchants), Ranger helmet (enchanted, 4 enchants), Engineer boots (cosmic, 0 enchants)
+- Freya-AstralWolves (astralwolves) — no cosmic pieces yet
+- Kill: Idris-LondonFields (londonfields) killed Freya-AstralWolves (astralwolves)
+- Kill: Bex-AstralWolves (astralwolves) killed Cyrus-LondonFields (londonfields)
+- Kill: Koda-LondonFields (londonfields) killed Bex-AstralWolves (astralwolves)
+
+- 3h [koth] IronComets held the KOTH hill for 5 minutes and took the cosmic loot.
+- 6h [boss] NovaGuard slew Brood Mother in the Warzone and took the cosmic loot.
+- 9h [koth] SolarOrder held the KOTH hill for 5 minutes and took the cosmic loot.
+- 12h [boss] Eclipse slew Yijki World Destroyer in the Warzone and took the cosmic loot.
+- 12h [raid] LondonFields raided Hoxton; allies answered the call. Hoxton held the base.
+- 15h [koth] HollyST held the KOTH hill for 5 minutes and took the cosmic loot.
+- 18h [boss] IronComets slew Plague Bloater in the Warzone and took the cosmic loot.
+- 20h [warzone_war] Zola-HollyST (HollyST) in faction chat: "Zola-HollyST » bored at spawn, anyone want a warzone patrol?" — 5 went out and spotted 4 NovaGuard outside their derp. HollyST called Homerton ("guys we see some NovaGuard members") and they came. NovaGuard called Celestial for help and they answered. Fight: 10v6, NovaGuard won, 6 kills. Loot: Hana-Celestial dropped Yeti Helmet (enchanted) — keep; Sable-NovaGuard dropped Ranger Leggings (enchanted) — keep.
+- 21h [koth] LondonFields held the KOTH hill for 5 minutes and took the cosmic loot.
+- 22h [warzone_war] Mira-Kingsmead (Kingsmead) in faction chat: "Mira-Kingsmead » lets fly around warzone, see whos out there" — 5 went out and spotted 4 PhantomCore outside their derp. Kingsmead called LondonFields ("guys we see some PhantomCore members") and they came. PhantomCore called Obsidian for help and they answered. Fight: 10v9, PhantomCore won, 12 kills. The losing side retreated to their derp. Loot: Tara-Obsidian dropped Yeti Chestplate (enchanted) — keep.
+- 24h [boss] Starfall slew Undead Assassin in the Warzone and took the cosmic loot.
+- 27h [koth] HollyST held the KOTH hill for 5 minutes and took the cosmic loot.
+- 30h [boss] Eclipse slew Plague Bloater in the Warzone and took the cosmic loot.
+- 33h [koth] Eclipse held the KOTH hill for 5 minutes and took the cosmic loot.
+- 36h [boss] Pembury slew Undead Assassin in the Warzone and took the cosmic loot.
+- 36h [warzone_war] Raven-AstralWolves (AstralWolves) in faction chat: "Raven-AstralWolves » you want to go into warzone and see what enemies are lurking" — 5 went out and spotted 5 Pembury outside their derp. Fight: 5v5, Pembury won, 5 kills.
+- 36h [raid] LondonFields raided Hoxton; allies answered the call. Hoxton held the base.
+- 39h [koth] BethnalGreen held the KOTH hill for 5 minutes and took the cosmic loot.
+- 42h [boss] Amhurst slew Brood Mother in the Warzone and took the cosmic loot.
+- 45h [koth] LondonFields held the KOTH hill for 5 minutes and took the cosmic loot.
+- 48h [boss] Eclipse slew King Slime in the Warzone and took the cosmic loot.
+- 48h [loot_ah] NightRaid listed the looted Yeti Chestplate (enchanted) on /ah for $7,357.
+- 48h [warzone_war] Freya-NightRaid (NightRaid) in faction chat: "Freya-NightRaid » bored at spawn, anyone want a warzone patrol?" — 5 went out and spotted 3 BethnalGreen outside their derp. NightRaid called VoidLegion ("guys we see some BethnalGreen members") and they came. BethnalGreen called LondonFields for help and they answered. Fight: 10v8, BethnalGreen won, 10 kills. Loot: Wren-LondonFields dropped Phantom Boots (enchanted) — keep; Tara-LondonFields dropped Yeti Chestplate (enchanted) — ah; Dina-VoidLegion dropped Supreme Boots (enchanted) — keep.
+- 48h [raid] BethnalGreen raided Hoxton; allies answered the call. Hoxton held the base.
+- 51h [koth] HollyST held the KOTH hill for 5 minutes and took the cosmic loot.
+- 52h [warzone_war] Raven-Starfall (Starfall) in faction chat: "Raven-Starfall » lets fly around warzone, see whos out there" — 5 went out and spotted 3 LondonFields outside their derp. Starfall called Obsidian ("guys we see some LondonFields members") and they came. LondonFields called RR for help and they answered. Fight: 10v8, LondonFields won, 11 kills. The losing side retreated to their derp. Loot: Rhea-RR dropped Yeti Leggings (enchanted) — keep.
+- 54h [boss] Eclipse slew Plague Bloater in the Warzone and took the cosmic loot.
+- 57h [koth] HollyST held the KOTH hill for 5 minutes and took the cosmic loot.
+- 60h [boss] HollyST slew Leviathan in the Warzone and took the cosmic loot.
+- 60h [raid] RR raided Hoxton; allies answered the call. Hoxton held the base.
+- 63h [koth] HollyST held the KOTH hill for 5 minutes and took the cosmic loot.
+- 63h [warzone_war] Bex-HollyST (HollyST) in faction chat: "Bex-HollyST » bored at spawn, anyone want a warzone patrol?" — 5 went out and spotted 4 TitanForge outside their derp. HollyST called Homerton ("guys we see some TitanForge members") and they came. TitanForge called SolarOrder for help and they answered. Fight: 10v9, TitanForge won, 8 kills. The losing side retreated to their derp. Loot: Bex-HollyST dropped Ranger Chestplate (cosmic) — keep; Bex-Homerton dropped Dragon Slayer Boots (cosmic) — keep.
+- 65h [warzone_war] Cyrus-LondonFields (LondonFields) in faction chat: "Cyrus-LondonFields » bored at spawn, anyone want a warzone patrol?" — 5 went out and spotted 3 AstralWolves outside their derp. Fight: 5v3, AstralWolves won, 3 kills.
+- 66h [boss] Amhurst slew Brood Mother in the Warzone and took the cosmic loot.
+- 69h [koth] HollyST held the KOTH hill for 5 minutes and took the cosmic loot.
+- 69h [warzone_war] Noor-CrimsonOrbit (CrimsonOrbit) in faction chat: "Noor-CrimsonOrbit » bored at spawn, anyone want a warzone patrol?" — 5 went out and spotted 3 Eclipse outside their derp. CrimsonOrbit called Celestial ("guys we see some Eclipse members") and they came. Fight: 7v3, Eclipse won, 2 kills. Loot: Kian-Eclipse dropped Dimensional Traveler Chestplate (cosmic) — keep; Cyrus-Eclipse dropped Dragon Slayer Leggings (enchanted) — keep.
+- 70h [warzone_war] Mira-NovaGuard (NovaGuard) in faction chat: "Mira-NovaGuard » lets fly around warzone, see whos out there" — 5 went out and spotted 5 DarkMatter outside their derp. Fight: 5v5, DarkMatter won, 6 kills. The losing side retreated to their derp.
+- 72h [boss] LondonFields slew King Slime in the Warzone and took the cosmic loot.
+- 73h [loot_ah] Pembury listed the looted Yeti Boots (enchanted) on /ah for $6,174.
+- 73h [warzone_war] Juno-CosmicForge (CosmicForge) in faction chat: "Juno-CosmicForge » bored at spawn, anyone want a warzone patrol?" — 5 went out and spotted 3 Homerton outside their derp. Homerton called Pembury for help and they answered. Fight: 5v8, Homerton won, 2 kills. Loot: Kofi-CosmicForge dropped Yeti Boots (enchanted) — ah.
+- 75h [koth] HollyST held the KOTH hill for 5 minutes and took the cosmic loot.
+- 78h [boss] BethnalGreen slew King Slime in the Warzone and took the cosmic loot.
+- 79h [warzone_war] Sable-CosmicForge (CosmicForge) in faction chat: "Sable-CosmicForge » you want to go into warzone and see what enemies are lurking" — 3 went out and spotted 4 SkyReapers outside their derp. Fight: 3v4, SkyReapers won, 2 kills. The losing side retreated to their derp.
+- 81h [koth] LondonFields held the KOTH hill for 5 minutes and took the cosmic loot.
+- 84h [boss] Frostborn slew Plague Bloater in the Warzone and took the cosmic loot.
+- 84h [raid] Kingsmead raided Hoxton; allies answered the call. Hoxton held the base.
+- 86h [warzone_war] Bex-Eclipse (Eclipse) in faction chat: "Bex-Eclipse » you want to go into warzone and see what enemies are lurking" — 5 went out and spotted 4 RiftWalkers outside their derp. RiftWalkers called PhantomCore for help and they answered. Fight: 5v6, RiftWalkers won, 5 kills.
+- 87h [koth] SkyReapers held the KOTH hill for 5 minutes and took the cosmic loot.
+- 90h [boss] HollyST slew Leviathan in the Warzone and took the cosmic loot.
+- 92h [warzone_war] Gio-NovaGuard (NovaGuard) in faction chat: "Gio-NovaGuard » lets fly around warzone, see whos out there" — 5 went out and spotted 5 Homerton outside their derp. Homerton called HollyST for help and they answered. Fight: 5v10, Homerton won, 4 kills. The losing side retreated to their derp.
+- 93h [koth] NightRaid held the KOTH hill for 5 minutes and took the cosmic loot.
+- 96h [boss] HollyST slew Leviathan in the Warzone and took the cosmic loot.
+- 96h [raid] RR raided Hoxton; allies answered the call. Hoxton held the base.
+- 99h [koth] BethnalGreen held the KOTH hill for 5 minutes and took the cosmic loot.
+- 102h [boss] Amhurst slew Brood Mother in the Warzone and took the cosmic loot.
+- 105h [koth] LondonFields held the KOTH hill for 5 minutes and took the cosmic loot.
+- 108h [boss] BethnalGreen slew King Slime in the Warzone and took the cosmic loot.
+- 108h [raid] LondonFields raided Hoxton; allies answered the call. Hoxton held the base.
+- 110h [warzone_war] Noor-BethnalGreen (BethnalGreen) in faction chat: "Noor-BethnalGreen » lets fly around warzone, see whos out there" — 5 went out and spotted 3 AstralWolves outside their derp. BethnalGreen called LondonFields ("guys we see some AstralWolves members") and they came. AstralWolves called NebulaKings for help and they answered. Fight: 10v8, AstralWolves won, 11 kills. The losing side retreated to their derp. Loot: Tara-LondonFields dropped Ranger Chestplate (cosmic) — keep.
+- 111h [koth] SolarOrder held the KOTH hill for 5 minutes and took the cosmic loot.
+- 114h [boss] BethnalGreen slew Undead Assassin in the Warzone and took the cosmic loot.
+- 114h [warzone_war] Vex-Frostborn (Frostborn) in faction chat: "Vex-Frostborn » you want to go into warzone and see what enemies are lurking" — 4 went out and spotted 5 Starfall outside their derp. Starfall called CrimsonOrbit for help and they answered. Fight: 4v7, Starfall won, 4 kills. The losing side retreated to their derp. Loot: Vex-Frostborn dropped Dimensional Traveler Chestplate (enchanted) — keep.
+- 117h [koth] BethnalGreen held the KOTH hill for 5 minutes and took the cosmic loot.
+- 120h [boss] Frostborn slew Undead Assassin in the Warzone and took the cosmic loot.
+- 120h [raid] Amhurst raided Hoxton; allies answered the call. Hoxton held the base.
+- 123h [koth] HollyST held the KOTH hill for 5 minutes and took the cosmic loot.
+- 123h [warzone_war] Sable-Frostborn (Frostborn) in faction chat: "Sable-Frostborn » lets fly around warzone, see whos out there" — 5 went out and spotted 5 SolarOrder outside their derp. SolarOrder called NightRaid for help and they answered. Fight: 5v10, SolarOrder won, 5 kills. The losing side retreated to their derp.
+- 125h [warzone_war] Mira-RogueGalaxy (RogueGalaxy) in faction chat: "Mira-RogueGalaxy » lets fly around warzone, see whos out there" — 4 went out and spotted 3 Celestial outside their derp. Celestial called NovaGuard for help and they answered. Fight: 4v7, Celestial won, 2 kills. The losing side retreated to their derp.
+- 126h [boss] HollyST slew Brood Mother in the Warzone and took the cosmic loot.
+- 128h [warzone_war] Raven-AstralWolves (AstralWolves) in faction chat: "Raven-AstralWolves » bored at spawn, anyone want a warzone patrol?" — 5 went out and spotted 4 CosmicForge outside their derp. Fight: 5v4, CosmicForge won, 3 kills. Loot: Jett-CosmicForge dropped Yeti Boots (enchanted) — keep.
+- 129h [koth] Eclipse held the KOTH hill for 5 minutes and took the cosmic loot.
+- 132h [boss] HollyST slew Brood Mother in the Warzone and took the cosmic loot.
+- 135h [koth] Frostborn held the KOTH hill for 5 minutes and took the cosmic loot.
+- 138h [boss] BethnalGreen slew Undead Assassin in the Warzone and took the cosmic loot.
+- 139h [loot_ah] LondonFields listed the looted Dimensional Traveler Chestplate (enchanted) on /ah for $20,776.
+- 139h [warzone_war] Koda-DarkMatter (DarkMatter) in faction chat: "Koda-DarkMatter » bored at spawn, anyone want a warzone patrol?" — 5 went out and spotted 3 Kingsmead outside their derp. Kingsmead called LondonFields for help and they answered. Fight: 5v8, Kingsmead won, 5 kills. The losing side retreated to their derp. Loot: Sable-DarkMatter dropped Dimensional Traveler Chestplate (enchanted) — ah.
+- 141h [koth] HollyST held the KOTH hill for 5 minutes and took the cosmic loot.
+- 143h [warzone_war] Dina-Kingsmead (Kingsmead) in faction chat: "Dina-Kingsmead » lets fly around warzone, see whos out there" — 5 went out and spotted 4 NovaGuard outside their derp. Kingsmead called Amhurst ("guys we see some NovaGuard members") and they came. NovaGuard called Celestial for help and they answered. Fight: 10v6, NovaGuard won, 7 kills. Loot: Juno-Celestial's white scroll saved their Dragon Slayer Leggings; Vex-NovaGuard dropped Yeti Leggings (enchanted) — keep; Sable-NovaGuard dropped Dimensional Traveler Chestplate (enchanted) — keep; Zola-Amhurst dropped Yeti Chestplate (enchanted) — keep.
+- 144h [boss] Eclipse slew Leviathan in the Warzone and took the cosmic loot.
+- 144h [warzone_war] Yusuf-CrimsonOrbit (CrimsonOrbit) in faction chat: "Yusuf-CrimsonOrbit » lets fly around warzone, see whos out there" — 4 went out and spotted 4 SkyReapers outside their derp. SkyReapers called Obsidian for help and they answered. Fight: 4v9, SkyReapers won, 3 kills. Loot: Umar-CrimsonOrbit dropped Yeti Chestplate (enchanted) — keep.
+- 144h [raid] RR raided Hoxton; allies answered the call. Hoxton held the base.
+- 147h [koth] Homerton held the KOTH hill for 5 minutes and took the cosmic loot.
+- 150h [boss] HollyST slew Brood Mother in the Warzone and took the cosmic loot.
+- 152h [warzone_war] Dina-RR (RR) in faction chat: "Dina-RR » you want to go into warzone and see what enemies are lurking" — 5 went out and spotted 5 AstralWolves outside their derp. RR called Amhurst ("guys we see some AstralWolves members") and they came. Fight: 10v5, AstralWolves won, 5 kills. Loot: Dina-AstralWolves dropped Yeti Boots (enchanted) — keep; Wren-AstralWolves dropped Ranger Leggings (enchanted) — keep.
+- 153h [koth] Obsidian held the KOTH hill for 5 minutes and took the cosmic loot.
+- 155h [warzone_war] Silas-HollyST (HollyST) in faction chat: "Silas-HollyST » lets fly around warzone, see whos out there" — 5 went out and spotted 3 RogueGalaxy outside their derp. Fight: 5v3, RogueGalaxy won, 2 kills. The losing side retreated to their derp.
+- 156h [boss] Eclipse slew Leviathan in the Warzone and took the cosmic loot.
+- 156h [raid] Kingsmead raided Hoxton; allies answered the call. Hoxton held the base.
+- 159h [koth] Eclipse held the KOTH hill for 5 minutes and took the cosmic loot.
+- 162h [boss] AstralWolves slew Leviathan in the Warzone and took the cosmic loot.
+- 162h [warzone_war] Freya-VoidLegion (VoidLegion) in faction chat: "Freya-VoidLegion » you want to go into warzone and see what enemies are lurking" — 5 went out and spotted 4 TitanForge outside their derp. VoidLegion called NightRaid ("guys we see some TitanForge members") and they came. TitanForge called SolarOrder for help and they answered. Fight: 10v9, TitanForge won, 10 kills. Loot: Bex-SolarOrder dropped Ranger Chestplate (enchanted) — keep; Lena-SolarOrder dropped Yeti Chestplate (enchanted) — keep; Noor-TitanForge's white scroll saved their Dragon Slayer Boots.
+- 165h [koth] AstralWolves held the KOTH hill for 5 minutes and took the cosmic loot.
+
+## Auction House — cosmic items only
+
+164 listings, 153 sold, 11 unsold/expired (returned to sellers). Content: cosmic set pieces, books, scrolls, orbs, soul gems, pets, spawners, lootboxes — nothing else.
+
+| Item | Seller | Price | Buyer | Status |
+|---|---|---|---|---|
+| Unique Book Voucher | Celestial | $1,108 | player | sold |
+| Enchantment Orb | IronComets | $4,655 | LondonFields | sold |
+| Enchantment Orb | SolarOrder | $5,415 | Homerton | sold |
+| Soul Gem | SolarOrder | $5,137 | Pembury | sold |
+| Unique Enchant Book | HollyST | $1,468 | player | sold |
+| Legendary Book Voucher | Amhurst | $35,877 | player | sold |
+| Unique Enchant Book | RR | $1,110 | player | sold |
+| Unique Enchant Book | RR | $1,114 | player | sold |
+| Black Scroll | Homerton | $6,647 | BethnalGreen | sold |
+| Black Scroll | HollyST | $6,887 | Amhurst | sold |
+| Unique Enchant Book | Amhurst | $1,496 | player | sold |
+| Enchantment Orb | HollyST | $4,922 | Starfall | sold |
+| Unique Enchant Book | HollyST | $1,226 | player | sold |
+| Unique Enchant Book | Amhurst | $1,348 | player | sold |
+| Unique Enchant Book | RR | $1,146 | — | expired |
+| Simple Enchant Book | Homerton | $675 | player | sold |
+| Unique Enchant Book | Amhurst | $1,433 | player | sold |
+| Enchantment Orb | LondonFields | $6,596 | Pembury | sold |
+| Unique Enchant Book | Amhurst | $1,345 | player | sold |
+| Black Scroll | BethnalGreen | $7,471 | Kingsmead | sold |
+| Enchantment Orb | HollyST | $5,859 | NebulaKings | sold |
+| Simple Enchant Book | Homerton | $722 | player | sold |
+| Unique Enchant Book | Amhurst | $1,543 | player | sold |
+| Enchantment Orb | Eclipse | $5,927 | NightRaid | sold |
+| Black Scroll | BethnalGreen | $6,996 | LondonFields | sold |
+| Unique Enchant Book | RR | $1,107 | player | sold |
+| Enchantment Orb | HollyST | $5,773 | RogueGalaxy | sold |
+| Unique Enchant Book | Amhurst | $1,309 | player | sold |
+| Enchantment Orb | LondonFields | $6,190 | PhantomCore | sold |
+| Simple Enchant Book | Homerton | $654 | player | sold |
+| Unique Enchant Book | RR | $1,282 | player | sold |
+| Simple Enchant Book | Homerton | $624 | player | sold |
+| Unique Enchant Book | Homerton | $1,489 | player | sold |
+| Unique Enchant Book | LondonFields | $1,385 | player | sold |
+| Unique Enchant Book | LondonFields | $1,477 | player | sold |
+| Unique Enchant Book | Homerton | $1,427 | player | sold |
+| Unique Enchant Book | Homerton | $1,283 | player | sold |
+| Unique Enchant Book | Homerton | $1,248 | player | sold |
+| Enchantment Orb | Pembury | $5,452 | RR | sold |
+| Black Scroll | HollyST | $6,839 | Eclipse | sold |
+| Simple Enchant Book | Homerton | $676 | player | sold |
+| Yeti Chestplate | NightRaid | $7,357 | LondonFields | sold |
+| White Scroll | LondonFields | $4,479 | RR | sold |
+| Enchantment Orb | HollyST | $5,822 | TitanForge | sold |
+| Simple Enchant Book | Homerton | $746 | player | sold |
+| Simple Enchant Book | Homerton | $679 | player | sold |
+| Unique Enchant Book | HollyST | $1,327 | player | sold |
+| Unique Enchant Book | NebulaKings | $1,243 | — | expired |
+| Enchantment Orb | LondonFields | $6,485 | RiftWalkers | sold |
+| Simple Enchant Book | Homerton | $742 | player | sold |
+| Simple Enchant Book | Homerton | $610 | player | sold |
+| Simple Enchant Book | Homerton | $663 | player | sold |
+| Simple Enchant Book | DarkMatter | $686 | player | sold |
+| Enchantment Orb | HollyST | $4,907 | player | sold |
+| Unique Enchant Book | HollyST | $1,338 | player | sold |
+| Unique Enchant Book | HollyST | $1,402 | player | sold |
+| White Scroll | LondonFields | $4,646 | AstralWolves | sold |
+| Unique Enchant Book | Pembury | $1,153 | player | sold |
+| White Scroll | Kingsmead | $4,661 | RogueGalaxy | sold |
+| Unique Enchant Book | HollyST | $1,179 | player | sold |
 
 ## Day 1
-### Homerton (MAIN, ally of Hoxton)
-- Overview: balance $51,000 → $49,161, net worth $79,734, members 24 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 319, stone 348, iron 375, gold 11, diamonds 13]; consumed [wood 232, stone 230, iron 285, gold 6, diamonds 6]; market purchases $0; remaining {"wood":87,"stone":118,"iron":90,"gold":5,"diamonds":7}
-- Equipment: made 43 (iron 42, diamond 1, enchanted 0, G-Set 0, God 0), distributed 48, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 43
-- Pieces made: iron helmet, iron weapon, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron leggings, iron boots, iron helmet, iron chestplate, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron chestplate, iron leggings, iron leggings, iron boots, iron helmet … (43 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.63, roster stages [iron 9, starter 15], infrastructure level 2
-### HollyST (MAIN, ally of Hoxton)
-- Overview: balance $45,000 → $25,835, net worth $73,973, members 24 (recruited 4, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 334, stone 380, iron 525, gold 39, diamonds 64]; consumed [wood 244, stone 240, iron 314, gold 34, diamonds 54]; market purchases $12,000; remaining {"wood":90,"stone":140,"iron":211,"gold":5,"diamonds":10}
-- Equipment: made 53 (iron 44, diamond 7, enchanted 2, G-Set 0, God 0), distributed 59, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 48
-- Pieces made: iron weapon, iron helmet, iron chestplate, iron weapon, iron leggings, iron boots, iron helmet, iron chestplate, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron chestplate … (53 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.71, roster stages [iron 10, starter 13, diamond 1], infrastructure level 2
-### Pembury (MAIN, ally of Hoxton)
-- Overview: balance $42,000 → $41,458, net worth $49,066, members 18 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 26, stone 50, iron 137, gold 0, diamonds 0]; consumed [wood 22, stone 2, iron 130, gold 0, diamonds 0]; market purchases $0; remaining {"wood":4,"stone":48,"iron":7,"gold":0,"diamonds":0}
-- Equipment: made 19 (iron 19, diamond 0, enchanted 0, G-Set 0, God 0), distributed 19, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 19
-- Pieces made: iron helmet, iron chestplate, iron boots, iron leggings, iron weapon, iron helmet, iron weapon, iron boots, iron chestplate, iron leggings, iron helmet, iron chestplate, iron boots, iron leggings, iron helmet, iron leggings, iron chestplate, iron boots, iron helmet
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.53, roster stages [starter 14, iron 4], infrastructure level 0
-### LondonFields (MAIN, enemy of Hoxton)
-- Overview: balance $54,000 → $27,512, net worth $95,767, members 26 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 350, stone 571, iron 490, gold 57, diamonds 61]; consumed [wood 232, stone 243, iron 214, gold 52, diamonds 60]; market purchases $18,000; remaining {"wood":118,"stone":328,"iron":276,"gold":5,"diamonds":1}
-- Equipment: made 41 (iron 29, diamond 6, enchanted 4, G-Set 2, God 0), distributed 47, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 34
-- Pieces made: iron helmet, iron chestplate, iron chestplate, iron leggings, iron leggings, iron boots, iron boots, iron boots, iron helmet, iron helmet, iron chestplate, iron chestplate, iron leggings, iron boots, iron weapon, iron weapon, iron helmet, iron chestplate, iron chestplate, iron weapon, iron helmet, iron leggings, iron boots, iron helmet … (41 total)
-- Combat: 3 kills, 7 deaths, KD 0.43, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.65, roster stages [enchanted 1, starter 18, iron 7], infrastructure level 2
-### Amhurst (MAIN, enemy of Hoxton)
-- Overview: balance $48,000 → $46,255, net worth $75,517, members 22 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 243, stone 218, iron 426, gold 5, diamonds 10]; consumed [wood 156, stone 101, iron 347, gold 2, diamonds 6]; market purchases $0; remaining {"wood":87,"stone":117,"iron":79,"gold":3,"diamonds":4}
-- Equipment: made 56 (iron 55, diamond 1, enchanted 0, G-Set 0, God 0), distributed 59, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 56
-- Pieces made: iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron leggings, iron chestplate, iron boots, iron helmet, iron weapon, iron leggings, iron chestplate, iron boots, iron helmet, iron chestplate, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron weapon … (56 total)
-- Combat: 2 kills, 6 deaths, KD 0.33, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.70, roster stages [iron 11, starter 11], infrastructure level 1
-### BethnalGreen (MAIN, enemy of Hoxton)
-- Overview: balance $51,000 → $49,144, net worth $76,161, members 24 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 283, stone 326, iron 288, gold 10, diamonds 25]; consumed [wood 204, stone 217, iron 191, gold 8, diamonds 20]; market purchases $0; remaining {"wood":79,"stone":109,"iron":97,"gold":2,"diamonds":5}
-- Equipment: made 30 (iron 27, diamond 3, enchanted 0, G-Set 0, God 0), distributed 30, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 30
-- Pieces made: iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet … (30 total)
-- Combat: 3 kills, 5 deaths, KD 0.60, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.58, roster stages [iron 7, starter 17], infrastructure level 2
-### RR (MAIN, enemy of Hoxton)
-- Overview: balance $39,000 → $34,941, net worth $74,811, members 23 (recruited 7, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 338, stone 390, iron 515, gold 31, diamonds 27]; consumed [wood 243, stone 244, iron 272, gold 12, diamonds 24]; market purchases $0; remaining {"wood":95,"stone":146,"iron":243,"gold":19,"diamonds":3}
-- Equipment: made 42 (iron 39, diamond 3, enchanted 0, G-Set 0, God 0), distributed 56, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 42
-- Pieces made: iron weapon, iron helmet, iron helmet, iron weapon, iron chestplate, iron leggings, iron boots, iron boots, iron leggings, iron chestplate, iron helmet, iron helmet, iron chestplate, iron helmet, iron helmet, iron chestplate, iron chestplate, iron leggings, iron leggings, iron boots, iron boots, iron chestplate, iron chestplate, iron leggings … (42 total)
-- Combat: 2 kills, 7 deaths, KD 0.29, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.63, roster stages [iron 9, starter 14], infrastructure level 2
-### Kingsmead (MAIN, enemy of Hoxton)
-- Overview: balance $57,000 → $53,416, net worth $113,936, members 28 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 467, stone 930, iron 536, gold 77, diamonds 95]; consumed [wood 254, stone 519, iron 242, gold 24, diamonds 91]; market purchases $0; remaining {"wood":213,"stone":411,"iron":294,"gold":53,"diamonds":4}
-- Equipment: made 38 (iron 25, diamond 13, enchanted 0, G-Set 0, God 0), distributed 53, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 38
-- Pieces made: iron helmet, iron helmet, iron helmet, iron chestplate, iron chestplate, iron chestplate, iron leggings, iron leggings, iron leggings, iron boots, iron boots, iron boots, iron helmet, iron helmet, iron chestplate, iron chestplate, iron leggings, iron leggings, iron boots, iron boots, iron weapon, iron weapon, iron helmet, iron helmet … (38 total)
-- Combat: 2 kills, 7 deaths, KD 0.29, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.62, roster stages [iron 8, starter 19, diamond 1], infrastructure level 3
-### VoidLegion
-- Overview: balance $60,000 → $57,107, net worth $90,754, members 30 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 303, stone 347, iron 385, gold 31, diamonds 34]; consumed [wood 212, stone 225, iron 197, gold 16, diamonds 34]; market purchases $0; remaining {"wood":91,"stone":122,"iron":188,"gold":15,"diamonds":0}
-- Equipment: made 31 (iron 27, diamond 4, enchanted 0, G-Set 0, God 0), distributed 31, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 31
-- Pieces made: iron helmet, iron weapon, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate … (31 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.57, roster stages [starter 23, iron 6, diamond 1], infrastructure level 2
-### SolarOrder
-- Overview: balance $57,000 → $22,569, net worth $143,170, members 28 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 430, stone 891, iron 590, gold 96, diamonds 130]; consumed [wood 261, stone 518, iron 307, gold 71, diamonds 129]; market purchases $24,000; remaining {"wood":169,"stone":373,"iron":283,"gold":25,"diamonds":1}
-- Equipment: made 56 (iron 33, diamond 15, enchanted 4, G-Set 4, God 0), distributed 72, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 46
-- Pieces made: iron helmet, iron helmet, iron weapon, iron chestplate, iron chestplate, iron leggings, iron leggings, iron leggings, iron boots, iron boots, iron boots, iron helmet, iron weapon, iron chestplate, iron chestplate, iron chestplate, iron helmet, iron leggings, iron leggings, iron boots, iron helmet, iron boots, iron helmet, iron chestplate … (56 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 1, sold 1, expired/returned 0, revenue $547, spend $0; items: diamond_sword $547
-- Progression: avg gear tier 0.73, roster stages [iron 8, starter 18, diamond 1, gset 1], infrastructure level 2
-### NebulaKings
-- Overview: balance $54,000 → $26,997, net worth $86,304, members 26 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 437, stone 658, iron 507, gold 56, diamonds 76]; consumed [wood 256, stone 267, iron 218, gold 55, diamonds 72]; market purchases $18,000; remaining {"wood":181,"stone":391,"iron":289,"gold":1,"diamonds":4}
-- Equipment: made 43 (iron 29, diamond 9, enchanted 4, G-Set 1, God 0), distributed 57, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 33
-- Pieces made: iron helmet, iron chestplate, iron chestplate, iron chestplate, iron leggings, iron leggings, iron leggings, iron boots, iron boots, iron boots, iron weapon, iron helmet, iron helmet, iron weapon, iron weapon, iron helmet, iron chestplate, iron chestplate, iron leggings, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings … (43 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 1, sold 1, expired/returned 0, revenue $594, spend $547; items: diamond_sword $594
-- Progression: avg gear tier 0.62, roster stages [iron 6, starter 19, enchanted 1], infrastructure level 2
-### Eclipse
-- Overview: balance $51,000 → $48,823, net worth $75,919, members 24 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 265, stone 301, iron 351, gold 10, diamonds 17]; consumed [wood 221, stone 221, iron 265, gold 8, diamonds 14]; market purchases $0; remaining {"wood":44,"stone":80,"iron":86,"gold":2,"diamonds":3}
-- Equipment: made 43 (iron 40, diamond 2, enchanted 1, G-Set 0, God 0), distributed 43, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 40
-- Pieces made: iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron weapon, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots … (43 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.63, roster stages [diamond 1, starter 16, iron 7], infrastructure level 1
-### Starfall
-- Overview: balance $48,000 → $46,909, net worth $62,880, members 22 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 96, stone 95, iron 279, gold 0, diamonds 0]; consumed [wood 64, stone 23, iron 261, gold 0, diamonds 0]; market purchases $0; remaining {"wood":32,"stone":72,"iron":18,"gold":0,"diamonds":0}
-- Equipment: made 40 (iron 40, diamond 0, enchanted 0, G-Set 0, God 0), distributed 40, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 40
-- Pieces made: iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron leggings, iron weapon, iron weapon, iron boots, iron chestplate, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet … (40 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.62, roster stages [iron 8, starter 14], infrastructure level 0
-### IronComets
-- Overview: balance $45,000 → $43,696, net worth $63,591, members 20 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 181, stone 173, iron 343, gold 0, diamonds 0]; consumed [wood 145, stone 96, iron 312, gold 0, diamonds 0]; market purchases $0; remaining {"wood":36,"stone":77,"iron":31,"gold":0,"diamonds":0}
-- Equipment: made 49 (iron 49, diamond 0, enchanted 0, G-Set 0, God 0), distributed 51, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 49
-- Pieces made: iron helmet, iron chestplate, iron weapon, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron weapon, iron leggings, iron boots, iron weapon, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots … (49 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.70, roster stages [iron 10, starter 10], infrastructure level 1
-### NightRaid
-- Overview: balance $42,000 → $41,032, net worth $55,373, members 18 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 93, stone 100, iron 250, gold 0, diamonds 0]; consumed [wood 61, stone 25, iron 232, gold 0, diamonds 0]; market purchases $0; remaining {"wood":32,"stone":75,"iron":18,"gold":0,"diamonds":0}
-- Equipment: made 35 (iron 35, diamond 0, enchanted 0, G-Set 0, God 0), distributed 35, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 35
-- Pieces made: iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron leggings, iron chestplate, iron weapon, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon … (35 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.63, roster stages [iron 7, starter 11], infrastructure level 0
-### AstralWolves
-- Overview: balance $39,000 → $38,065, net worth $52,109, members 16 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 68, stone 80, iron 240, gold 0, diamonds 0]; consumed [wood 52, stone 16, iron 223, gold 0, diamonds 0]; market purchases $0; remaining {"wood":16,"stone":64,"iron":17,"gold":0,"diamonds":0}
-- Equipment: made 36 (iron 36, diamond 0, enchanted 0, G-Set 0, God 0), distributed 36, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 36
-- Pieces made: iron helmet, iron leggings, iron boots, iron chestplate, iron helmet, iron chestplate, iron boots, iron leggings, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron weapon … (36 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.66, roster stages [iron 7, starter 9], infrastructure level 0
-### NovaGuard
-- Overview: balance $37,500 → $34,164, net worth $63,947, members 22 (recruited 7, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 276, stone 294, iron 471, gold 5, diamonds 8]; consumed [wood 246, stone 225, iron 404, gold 2, diamonds 6]; market purchases $0; remaining {"wood":30,"stone":69,"iron":67,"gold":3,"diamonds":2}
-- Equipment: made 62 (iron 61, diamond 1, enchanted 0, G-Set 0, God 0), distributed 86, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 61
-- Pieces made: iron weapon, iron helmet, iron helmet, iron weapon, iron chestplate, iron leggings, iron boots, iron chestplate, iron weapon, iron leggings, iron boots, iron boots, iron helmet, iron helmet, iron chestplate, iron chestplate, iron leggings, iron leggings, iron boots, iron boots, iron helmet, iron helmet, iron chestplate, iron chestplate … (62 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.75, roster stages [iron 13, starter 9], infrastructure level 1
-### DarkMatter
-- Overview: balance $36,000 → $32,453, net worth $64,436, members 21 (recruited 7, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 287, stone 308, iron 477, gold 6, diamonds 14]; consumed [wood 255, stone 237, iron 384, gold 4, diamonds 12]; market purchases $0; remaining {"wood":32,"stone":71,"iron":93,"gold":2,"diamonds":2}
-- Equipment: made 60 (iron 58, diamond 2, enchanted 0, G-Set 0, God 0), distributed 72, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 60
-- Pieces made: iron helmet, iron leggings, iron chestplate, iron boots, iron helmet, iron chestplate, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron chestplate, iron leggings, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron chestplate, iron leggings, iron leggings, iron boots, iron weapon, iron helmet … (60 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.71, roster stages [iron 11, starter 10], infrastructure level 1
-### SkyReapers
-- Overview: balance $34,500 → $32,545, net worth $43,032, members 19 (recruited 6, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 33, stone 58, iron 180, gold 0, diamonds 0]; consumed [wood 33, stone 4, iron 180, gold 0, diamonds 0]; market purchases $0; remaining {"wood":0,"stone":54,"iron":0,"gold":0,"diamonds":0}
-- Equipment: made 28 (iron 28, diamond 0, enchanted 0, G-Set 0, God 0), distributed 28, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 28
-- Pieces made: iron helmet, iron weapon, iron weapon, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron leggings, iron chestplate, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet … (28 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.56, roster stages [starter 14, iron 5], infrastructure level 0
-### Obsidian
-- Overview: balance $33,000 → $29,077, net worth $59,256, members 21 (recruited 9, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 257, stone 262, iron 481, gold 7, diamonds 7]; consumed [wood 251, stone 230, iron 400, gold 4, diamonds 6]; market purchases $0; remaining {"wood":6,"stone":32,"iron":81,"gold":3,"diamonds":1}
-- Equipment: made 62 (iron 61, diamond 1, enchanted 0, G-Set 0, God 0), distributed 69, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 62
-- Pieces made: iron helmet, iron chestplate, iron weapon, iron leggings, iron boots, iron helmet, iron chestplate, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron leggings, iron boots … (62 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.74, roster stages [iron 12, starter 9], infrastructure level 1
-### RiftWalkers
-- Overview: balance $31,500 → $26,972, net worth $59,001, members 23 (recruited 12, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 299, stone 323, iron 455, gold 9, diamonds 10]; consumed [wood 244, stone 231, iron 354, gold 6, diamonds 6]; market purchases $0; remaining {"wood":55,"stone":92,"iron":101,"gold":3,"diamonds":4}
-- Equipment: made 54 (iron 53, diamond 1, enchanted 0, G-Set 0, God 0), distributed 66, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 54
-- Pieces made: iron helmet, iron chestplate, iron weapon, iron leggings, iron leggings, iron boots, iron helmet, iron chestplate, iron chestplate, iron leggings, iron leggings, iron boots, iron helmet, iron chestplate, iron chestplate, iron boots, iron helmet, iron leggings, iron leggings, iron boots, iron weapon, iron weapon, iron helmet, iron chestplate … (54 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.66, roster stages [iron 10, starter 13], infrastructure level 1
-### CosmicForge
-- Overview: balance $30,000 → $27,941, net worth $40,355, members 16 (recruited 6, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 50, stone 69, iron 211, gold 0, diamonds 0]; consumed [wood 50, stone 17, iron 205, gold 0, diamonds 0]; market purchases $0; remaining {"wood":0,"stone":52,"iron":6,"gold":0,"diamonds":0}
-- Equipment: made 33 (iron 33, diamond 0, enchanted 0, G-Set 0, God 0), distributed 33, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 33
-- Pieces made: iron helmet, iron chestplate, iron weapon, iron leggings, iron boots, iron helmet, iron weapon, iron chestplate, iron leggings, iron boots, iron helmet, iron weapon, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots … (33 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.63, roster stages [iron 6, starter 10], infrastructure level 0
-### Frostborn
-- Overview: balance $28,500 → $22,929, net worth $54,600, members 22 (recruited 13, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 318, stone 339, iron 440, gold 15, diamonds 16]; consumed [wood 231, stone 221, iron 343, gold 12, diamonds 12]; market purchases $0; remaining {"wood":87,"stone":118,"iron":97,"gold":3,"diamonds":4}
-- Equipment: made 53 (iron 50, diamond 2, enchanted 1, G-Set 0, God 0), distributed 66, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 49
-- Pieces made: iron helmet, iron helmet, iron boots, iron chestplate, iron leggings, iron leggings, iron weapon, iron chestplate, iron chestplate, iron boots, iron weapon, iron helmet, iron chestplate, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron chestplate, iron leggings, iron leggings, iron boots, iron weapon, iron helmet … (53 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.68, roster stages [diamond 1, starter 13, iron 8], infrastructure level 1
-### CrimsonOrbit
-- Overview: balance $27,000 → $21,149, net worth $59,244, members 21 (recruited 13, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 326, stone 353, iron 466, gold 20, diamonds 23]; consumed [wood 235, stone 233, iron 286, gold 12, diamonds 18]; market purchases $0; remaining {"wood":91,"stone":120,"iron":180,"gold":8,"diamonds":5}
-- Equipment: made 45 (iron 42, diamond 3, enchanted 0, G-Set 0, God 0), distributed 55, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 45
-- Pieces made: iron weapon, iron helmet, iron helmet, iron chestplate, iron leggings, iron leggings, iron boots, iron helmet, iron chestplate, iron chestplate, iron leggings, iron leggings, iron boots, iron helmet, iron chestplate, iron chestplate, iron leggings, iron leggings, iron boots, iron helmet, iron chestplate, iron chestplate, iron boots, iron weapon … (45 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 1, sold 0, expired/returned 0, revenue $0, spend $594; items: diamond_sword $725
-- Progression: avg gear tier 0.63, roster stages [iron 8, starter 13], infrastructure level 2
-### PhantomCore
-- Overview: balance $25,500 → $19,766, net worth $54,817, members 23 (recruited 16, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 317, stone 376, iron 493, gold 25, diamonds 19]; consumed [wood 226, stone 228, iron 264, gold 12, diamonds 18]; market purchases $0; remaining {"wood":91,"stone":148,"iron":229,"gold":13,"diamonds":1}
-- Equipment: made 40 (iron 38, diamond 2, enchanted 0, G-Set 0, God 0), distributed 45, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 40
-- Pieces made: iron helmet, iron helmet, iron chestplate, iron chestplate, iron leggings, iron boots, iron chestplate, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron leggings, iron boots, iron helmet, iron chestplate, iron chestplate, iron leggings … (40 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.61, roster stages [iron 8, starter 15], infrastructure level 2
-### Celestial
-- Overview: balance $24,000 → $20,830, net worth $38,503, members 16 (recruited 10, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 98, stone 102, iron 302, gold 0, diamonds 0]; consumed [wood 69, stone 24, iron 279, gold 0, diamonds 0]; market purchases $0; remaining {"wood":29,"stone":78,"iron":23,"gold":0,"diamonds":0}
-- Equipment: made 45 (iron 45, diamond 0, enchanted 0, G-Set 0, God 0), distributed 45, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 45
-- Pieces made: iron helmet, iron leggings, iron chestplate, iron boots, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron leggings, iron boots, iron chestplate, iron helmet, iron weapon, iron chestplate, iron leggings, iron boots, iron weapon, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots … (45 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.74, roster stages [iron 9, starter 7], infrastructure level 0
-### RogueGalaxy
-- Overview: balance $22,500 → $18,541, net worth $38,694, members 19 (recruited 14, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 197, stone 184, iron 320, gold 0, diamonds 2]; consumed [wood 137, stone 93, iron 277, gold 0, diamonds 0]; market purchases $0; remaining {"wood":60,"stone":91,"iron":43,"gold":0,"diamonds":2}
-- Equipment: made 44 (iron 44, diamond 0, enchanted 0, G-Set 0, God 0), distributed 44, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 44
-- Pieces made: iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet … (44 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.68, roster stages [iron 9, starter 10], infrastructure level 1
-### TitanForge
-- Overview: balance $21,000 → $16,893, net worth $38,033, members 18 (recruited 14, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 139, stone 124, iron 357, gold 0, diamonds 1]; consumed [wood 80, stone 30, iron 312, gold 0, diamonds 0]; market purchases $0; remaining {"wood":59,"stone":94,"iron":45,"gold":0,"diamonds":1}
-- Equipment: made 49 (iron 49, diamond 0, enchanted 0, G-Set 0, God 0), distributed 49, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 49
-- Pieces made: iron helmet, iron chestplate, iron boots, iron leggings, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron weapon, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots … (49 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.73, roster stages [iron 10, starter 8], infrastructure level 0
+
+| Faction | XP ground | XP spent | Envoys | Bosses | KOTH | Books applied | Warzone h | Base | Spawners | Vault |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Homerton | 155,845 | 16,000 | 3 | 0 | 0 | 3 | 3.5 | lvl 4 | 2 | $59,111 |
+| HollyST | 155,715 | 15,900 | 7 | 0 | 1 | 4 | 7 | lvl 4 | 4 | $126,722 |
+| Pembury | 154,570 | 0 | 0 | 0 | 0 | 0 | 0.8 | lvl 4 | 2 | $20,119 |
+| LondonFields | 154,760 | 6,000 | 2 | 0 | 1 | 1 | 5.8 | lvl 4 | 3 | $79,120 |
+| Amhurst | 154,645 | 6,000 | 3 | 0 | 0 | 2 | 5.3 | lvl 4 | 2 | $52,760 |
+| BethnalGreen | 155,915 | 0 | 0 | 0 | 0 | 0 | 3 | lvl 4 | 2 | $20,598 |
+| RR | 155,200 | 6,800 | 2 | 0 | 0 | 3 | 4.3 | lvl 3 | 2 | $17,500 |
+| Kingsmead | 155,190 | 2,400 | 4 | 0 | 0 | 2 | 5 | lvl 4 | 2 | $24,981 |
+| VoidLegion | 154,515 | 10,800 | 7 | 0 | 0 | 4 | 5 | lvl 4 | 2 | $27,736 |
+| SolarOrder | 155,640 | 8,400 | 4 | 0 | 1 | 2 | 3.8 | lvl 4 | 2 | $39,500 |
+| NebulaKings | 154,445 | 0 | 0 | 0 | 0 | 0 | 1.5 | lvl 3 | 2 | $24,146 |
+| Eclipse | 154,840 | 0 | 0 | 1 | 0 | 0 | 4 | lvl 4 | 4 | $17,598 |
+| Starfall | 156,575 | 0 | 1 | 0 | 0 | 0 | 3.5 | lvl 2 | 2 | $19,457 |
+| IronComets | 156,620 | 3,600 | 5 | 1 | 1 | 4 | 4.3 | lvl 3 | 2 | $19,490 |
+| NightRaid | 155,820 | 4,800 | 2 | 0 | 0 | 1 | 4 | lvl 3 | 2 | $10,607 |
+| AstralWolves | 157,180 | 8,000 | 5 | 0 | 0 | 5 | 4.8 | lvl 2 | 2 | $26,854 |
+| NovaGuard | 210,135 | 7,600 | 2 | 1 | 0 | 2 | 3.5 | lvl 2 | 3 | $27,500 |
+| DarkMatter | 157,455 | 4,800 | 3 | 0 | 0 | 2 | 6 | lvl 2 | 2 | $19,277 |
+| SkyReapers | 148,830 | 7,200 | 2 | 0 | 0 | 2 | 6.3 | lvl 3 | 2 | $18,393 |
+| Obsidian | 156,010 | 6,400 | 1 | 0 | 0 | 2 | 4 | lvl 2 | 2 | $25,500 |
+| RiftWalkers | 154,850 | 0 | 2 | 0 | 0 | 0 | 3 | lvl 2 | 2 | $15,015 |
+| CosmicForge | 143,520 | 0 | 1 | 0 | 0 | 0 | 2 | lvl 1 | 2 | $30,000 |
+| Frostborn | 147,810 | 0 | 5 | 0 | 0 | 0 | 5.5 | lvl 2 | 3 | $21,000 |
+| CrimsonOrbit | 156,170 | 8,800 | 3 | 0 | 0 | 5 | 5.5 | lvl 1 | 2 | $27,000 |
+| PhantomCore | 149,530 | 0 | 0 | 0 | 0 | 0 | 1.5 | lvl 1 | 2 | $8,913 |
+| Celestial | 148,555 | 12,000 | 4 | 0 | 0 | 1 | 4.3 | lvl 1 | 2 | $17,755 |
+| RogueGalaxy | 149,045 | 0 | 0 | 0 | 0 | 0 | 5.3 | lvl 1 | 2 | $12,066 |
+| TitanForge | 141,455 | 0 | 2 | 0 | 0 | 0 | 4.5 | lvl 1 | 2 | $7,950 |
 
 ## Day 2
-### Homerton (MAIN, ally of Hoxton)
-- Overview: balance $49,161 → $8,016, net worth $67,294, members 24 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 94, stone 509, iron 241, gold 60, diamonds 58]; consumed [wood 56, stone 306, iron 54, gold 59, diamonds 63]; market purchases $32,000; remaining {"wood":125,"stone":321,"iron":277,"gold":6,"diamonds":2}
-- Equipment: made 12 (iron 0, diamond 7, enchanted 3, G-Set 2, God 0), distributed 12, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 47
-- Pieces made: diamond leggings, diamond helmet, diamond leggings, diamond boots, diamond helmet, diamond leggings, enchanted boots, enchanted leggings, gset boots (Phantom), diamond helmet, enchanted helmet, gset leggings (Phantom)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.72, roster stages [iron 9, starter 14, enchanted 1], infrastructure level 3
-### HollyST (MAIN, ally of Hoxton)
-- Overview: balance $25,835 → $4,832, net worth $154,399, members 24 (recruited 0, casualties 9), wars 1W/1L, territory 3, objective gear_up
-- Resources: gathered [wood 286, stone 799, iron 178, gold 103, diamonds 123]; consumed [wood 68, stone 818, iron 155, gold 78, diamonds 90]; market purchases $18,000; remaining {"wood":308,"stone":121,"iron":234,"gold":30,"diamonds":43}
-- Equipment: made 16 (iron 0, diamond 7, enchanted 4, G-Set 5, God 0), distributed 16, stored 0, lost 38, complete G-Sets 1, God Sets 0, equipped pieces 17
-- Pieces made: gset boots (Engineer), diamond chestplate, gset helmet (Engineer), enchanted chestplate, diamond leggings, enchanted leggings, diamond helmet, diamond leggings, gset chestplate (Engineer), diamond boots, enchanted helmet, gset leggings (Engineer), diamond weapon, gset helmet (Phantom), enchanted weapon, diamond chestplate
-- Combat: 7 kills, 9 deaths, KD 0.78, potions used 7, kills vs BethnalGreen x5, Amhurst x2
-- Auction House: listed 9, sold 1, expired/returned 0, revenue $641, spend $0; items: diamond_sword $641, diamond_sword $899, diamond_sword $899, diamond_sword $899, diamond_sword $899, diamond_sword $899, diamond_sword $899, diamond_sword $899, diamond_sword $899
-- Progression: avg gear tier 0.58, roster stages [iron 2, starter 21, gset 1], infrastructure level 3
-### Pembury (MAIN, ally of Hoxton)
-- Overview: balance $41,458 → $38,322, net worth $50,296, members 18 (recruited 0, casualties 3), wars 0W/1L, territory 2, objective gear_up
-- Resources: gathered [wood 30, stone 9, iron 159, gold 0, diamonds 0]; consumed [wood 34, stone 7, iron 162, gold 0, diamonds 0]; market purchases $0; remaining {"wood":0,"stone":50,"iron":4,"gold":0,"diamonds":0}
-- Equipment: made 28 (iron 28, diamond 0, enchanted 0, G-Set 0, God 0), distributed 28, stored 0, lost 15, complete G-Sets 0, God Sets 0, equipped pieces 32
-- Pieces made: iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron weapon, iron weapon, iron helmet, iron chestplate, iron leggings, iron weapon, iron weapon, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron leggings, iron helmet … (28 total)
-- Combat: 1 kills, 3 deaths, KD 0.33, potions used 0, kills vs Kingsmead x1
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.60, roster stages [iron 6, starter 12], infrastructure level 0
-### LondonFields (MAIN, enemy of Hoxton)
-- Overview: balance $27,512 → $12,812, net worth $182,702, members 26 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 294, stone 1021, iron 188, gold 111, diamonds 114]; consumed [wood 73, stone 823, iron 148, gold 54, diamonds 66]; market purchases $12,000; remaining {"wood":339,"stone":526,"iron":316,"gold":62,"diamonds":49}
-- Equipment: made 10 (iron 0, diamond 6, enchanted 1, G-Set 3, God 0), distributed 10, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 41
-- Pieces made: diamond boots, diamond boots, gset chestplate (Engineer), diamond helmet, diamond chestplate, gset leggings (Engineer), diamond weapon, enchanted weapon, diamond boots, gset weapon (Engineer)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 0, expired/returned 0, revenue $0, spend $0; items: diamond_sword $1011, diamond_sword $1011, diamond_sword $1011, diamond_sword $1011, diamond_sword $1011, diamond_sword $1011, diamond_sword $1011, diamond_sword $1011
-- Progression: avg gear tier 0.70, roster stages [gset 1, starter 17, iron 8], infrastructure level 3
-### Amhurst (MAIN, enemy of Hoxton)
-- Overview: balance $46,255 → $29,593, net worth $88,826, members 22 (recruited 0, casualties 2), wars 1W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 154, stone 462, iron 230, gold 47, diamonds 52]; consumed [wood 131, stone 421, iron 64, gold 42, diamonds 54]; market purchases $12,000; remaining {"wood":110,"stone":158,"iron":245,"gold":8,"diamonds":2}
-- Equipment: made 10 (iron 0, diamond 7, enchanted 2, G-Set 1, God 0), distributed 10, stored 0, lost 9, complete G-Sets 0, God Sets 0, equipped pieces 53
-- Pieces made: diamond boots, diamond leggings, diamond helmet, diamond leggings, diamond boots, diamond helmet, enchanted helmet, gset helmet (Phantom), diamond leggings, enchanted leggings
-- Combat: 7 kills, 2 deaths, KD 3.50, potions used 8, kills vs HollyST x7
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.73, roster stages [iron 12, starter 10], infrastructure level 2
-### BethnalGreen (MAIN, enemy of Hoxton)
-- Overview: balance $49,144 → $44,605, net worth $93,136, members 24 (recruited 0, casualties 5), wars 0W/1L, territory 2, objective gear_up
-- Resources: gathered [wood 74, stone 458, iron 234, gold 58, diamonds 70]; consumed [wood 42, stone 292, iron 64, gold 14, diamonds 72]; market purchases $0; remaining {"wood":111,"stone":275,"iron":267,"gold":46,"diamonds":3}
-- Equipment: made 11 (iron 0, diamond 11, enchanted 0, G-Set 0, God 0), distributed 11, stored 0, lost 16, complete G-Sets 0, God Sets 0, equipped pieces 25
-- Pieces made: diamond helmet, diamond helmet, diamond chestplate, diamond leggings, diamond helmet, diamond chestplate, diamond boots, diamond boots, diamond helmet, diamond leggings, diamond boots
-- Combat: 2 kills, 5 deaths, KD 0.40, potions used 0, kills vs HollyST x2
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.58, roster stages [iron 5, starter 18, diamond 1], infrastructure level 3
-### RR (MAIN, enemy of Hoxton)
-- Overview: balance $34,941 → $18,651, net worth $108,304, members 23 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 350, stone 731, iron 134, gold 67, diamonds 54]; consumed [wood 67, stone 317, iron 54, gold 35, diamonds 51]; market purchases $12,000; remaining {"wood":378,"stone":560,"iron":323,"gold":51,"diamonds":6}
-- Equipment: made 12 (iron 0, diamond 8, enchanted 2, G-Set 2, God 0), distributed 12, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 46
-- Pieces made: diamond helmet, diamond helmet, diamond boots, diamond helmet, diamond boots, diamond helmet, enchanted helmet, diamond boots, enchanted boots, gset helmet (Engineer), gset boots (Engineer), diamond leggings
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.73, roster stages [enchanted 1, starter 13, iron 9], infrastructure level 3
-### Kingsmead (MAIN, enemy of Hoxton)
-- Overview: balance $53,416 → $6,571, net worth $206,541, members 28 (recruited 0, casualties 1), wars 1W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 521, stone 972, iron 187, gold 100, diamonds 124]; consumed [wood 76, stone 576, iron 111, gold 96, diamonds 88]; market purchases $38,000; remaining {"wood":658,"stone":807,"iron":370,"gold":57,"diamonds":40}
-- Equipment: made 19 (iron 0, diamond 7, enchanted 7, G-Set 4, God 1), distributed 20, stored 0, lost 2, complete G-Sets 1, God Sets 0, equipped pieces 41
-- Pieces made: diamond leggings, diamond helmet, diamond chestplate, diamond boots, enchanted leggings, enchanted boots, enchanted helmet, enchanted leggings, enchanted boots, enchanted chestplate, gset helmet (Engineer), gset boots (Engineer), diamond helmet, gset chestplate (Engineer), enchanted helmet, gset leggings (Engineer), diamond chestplate, diamond weapon, god helmet (Engineer)
-- Combat: 3 kills, 1 deaths, KD 3.00, potions used 5, kills vs Pembury x3
-- Auction House: listed 9, sold 1, expired/returned 0, revenue $754, spend $641; items: diamond_sword $754, diamond_sword $980, diamond_sword $980, diamond_sword $980, diamond_sword $980, diamond_sword $980, diamond_sword $980, diamond_sword $980, diamond_sword $980
-- Progression: avg gear tier 0.76, roster stages [iron 6, starter 19, diamond 1, gset 1, enchanted 1], infrastructure level 4
-### VoidLegion
-- Overview: balance $57,107 → $52,442, net worth $114,921, members 30 (recruited 0, casualties 6), wars 0W/1L, territory 2, objective gear_up
-- Resources: gathered [wood 290, stone 693, iron 187, gold 69, diamonds 78]; consumed [wood 53, stone 303, iron 65, gold 10, diamonds 77]; market purchases $0; remaining {"wood":328,"stone":512,"iron":310,"gold":74,"diamonds":1}
-- Equipment: made 12 (iron 0, diamond 12, enchanted 0, G-Set 0, God 0), distributed 12, stored 0, lost 17, complete G-Sets 0, God Sets 0, equipped pieces 26
-- Pieces made: diamond leggings, diamond boots, diamond helmet, diamond boots, diamond helmet, diamond boots, diamond leggings, diamond helmet, diamond leggings, diamond boots, diamond helmet, diamond leggings
-- Combat: 1 kills, 6 deaths, KD 0.17, potions used 0, kills vs SolarOrder x1
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.55, roster stages [iron 5, starter 24, diamond 1], infrastructure level 3
-### SolarOrder
-- Overview: balance $22,569 → $8,619, net worth $271,808, members 28 (recruited 0, casualties 1), wars 1W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 550, stone 1000, iron 185, gold 120, diamonds 151]; consumed [wood 76, stone 576, iron 100, gold 44, diamonds 40]; market purchases $14,000; remaining {"wood":643,"stone":797,"iron":368,"gold":101,"diamonds":112}
-- Equipment: made 6 (iron 0, diamond 3, enchanted 2, G-Set 0, God 1), distributed 10, stored 0, lost 5, complete G-Sets 1, God Sets 0, equipped pieces 44
-- Pieces made: diamond chestplate, diamond weapon, diamond weapon, enchanted weapon, enchanted weapon, god helmet (Engineer)
-- Combat: 6 kills, 1 deaths, KD 6.00, potions used 5, kills vs VoidLegion x6
-- Auction House: listed 8, sold 0, expired/returned 0, revenue $0, spend $0; items: diamond_sword $1005, diamond_sword $1005, diamond_sword $1005, diamond_sword $1005, diamond_sword $1005, diamond_sword $1005, diamond_sword $1005, diamond_sword $1005
-- Progression: avg gear tier 0.71, roster stages [starter 19, iron 7, diamond 1, gset 1], infrastructure level 4
-### NebulaKings
-- Overview: balance $26,997 → $12,072, net worth $164,354, members 26 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 327, stone 899, iron 153, gold 73, diamonds 92]; consumed [wood 72, stone 822, iron 137, gold 53, diamonds 70]; market purchases $12,000; remaining {"wood":436,"stone":468,"iron":305,"gold":21,"diamonds":26}
-- Equipment: made 13 (iron 0, diamond 8, enchanted 1, G-Set 4, God 0), distributed 13, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 42
-- Pieces made: diamond leggings, gset chestplate (Engineer), gset leggings (Engineer), diamond boots, gset boots (Engineer), diamond weapon, enchanted weapon, diamond chestplate, gset weapon (Engineer), diamond leggings, diamond helmet, diamond chestplate, diamond leggings
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.73, roster stages [iron 7, starter 17, diamond 1, gset 1], infrastructure level 3
-### Eclipse
-- Overview: balance $48,823 → $16,483, net worth $125,837, members 24 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 124, stone 345, iron 213, gold 61, diamonds 78]; consumed [wood 44, stone 294, iron 59, gold 62, diamonds 79]; market purchases $24,000; remaining {"wood":124,"stone":131,"iron":240,"gold":1,"diamonds":2}
-- Equipment: made 18 (iron 0, diamond 10, enchanted 4, G-Set 4, God 0), distributed 18, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 47
-- Pieces made: diamond leggings, diamond boots, gset helmet (Engineer), enchanted chestplate, diamond leggings, enchanted leggings, diamond boots, enchanted boots, diamond helmet, diamond boots, gset chestplate (Engineer), gset boots (Engineer), diamond leggings, diamond helmet, gset leggings (Engineer), diamond weapon, enchanted weapon, diamond boots
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.75, roster stages [gset 1, starter 14, iron 9], infrastructure level 2
-### Starfall
-- Overview: balance $46,909 → $45,240, net worth $72,787, members 22 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 247, stone 264, iron 181, gold 11, diamonds 19]; consumed [wood 191, stone 218, iron 101, gold 8, diamonds 19]; market purchases $0; remaining {"wood":88,"stone":118,"iron":98,"gold":3,"diamonds":0}
-- Equipment: made 17 (iron 14, diamond 2, enchanted 1, G-Set 0, God 0), distributed 17, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 52
-- Pieces made: iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron leggings, diamond helmet, enchanted helmet, diamond boots
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.74, roster stages [iron 10, starter 11, diamond 1], infrastructure level 2
-### IronComets
-- Overview: balance $43,696 → $26,341, net worth $81,714, members 20 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 174, stone 212, iron 210, gold 38, diamonds 49]; consumed [wood 118, stone 158, iron 22, gold 36, diamonds 47]; market purchases $12,000; remaining {"wood":92,"stone":131,"iron":219,"gold":2,"diamonds":2}
-- Equipment: made 10 (iron 0, diamond 6, enchanted 3, G-Set 1, God 0), distributed 10, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 51
-- Pieces made: diamond boots, diamond leggings, diamond helmet, enchanted helmet, diamond leggings, enchanted leggings, diamond boots, enchanted boots, gset helmet (Engineer), diamond helmet
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.81, roster stages [enchanted 1, starter 9, iron 10], infrastructure level 2
-### NightRaid
-- Overview: balance $41,032 → $39,801, net worth $70,870, members 18 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 87, stone 45, iron 282, gold 0, diamonds 0]; consumed [wood 79, stone 31, iron 293, gold 0, diamonds 0]; market purchases $0; remaining {"wood":40,"stone":89,"iron":7,"gold":0,"diamonds":0}
-- Equipment: made 48 (iron 48, diamond 0, enchanted 0, G-Set 0, God 0), distributed 48, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 83
-- Pieces made: iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron weapon, iron weapon, iron weapon, iron weapon … (48 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.97, roster stages [iron 17, starter 1], infrastructure level 0
-### AstralWolves
-- Overview: balance $38,065 → $36,920, net worth $67,097, members 16 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 72, stone 29, iron 279, gold 0, diamonds 0]; consumed [wood 70, stone 26, iron 273, gold 0, diamonds 0]; market purchases $0; remaining {"wood":18,"stone":67,"iron":23,"gold":0,"diamonds":0}
-- Equipment: made 44 (iron 44, diamond 0, enchanted 0, G-Set 0, God 0), distributed 44, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 80
-- Pieces made: iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron boots, iron leggings, iron helmet, iron leggings, iron chestplate, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron weapon, iron weapon, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet … (44 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 1.00, roster stages [iron 16], infrastructure level 0
-### NovaGuard
-- Overview: balance $34,164 → $9,029, net worth $118,240, members 22 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 217, stone 540, iron 259, gold 70, diamonds 70]; consumed [wood 63, stone 313, iron 55, gold 57, diamonds 59]; market purchases $18,000; remaining {"wood":184,"stone":296,"iron":271,"gold":16,"diamonds":13}
-- Equipment: made 14 (iron 0, diamond 7, enchanted 4, G-Set 3, God 0), distributed 14, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 65
-- Pieces made: enchanted helmet, diamond boots, enchanted boots, diamond leggings, enchanted leggings, diamond helmet, diamond boots, gset helmet (Engineer), gset boots (Engineer), diamond chestplate, gset leggings (Engineer), enchanted chestplate, diamond helmet, diamond leggings
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.89, roster stages [iron 13, starter 8, gset 1], infrastructure level 2
-### DarkMatter
-- Overview: balance $32,453 → $22,633, net worth $78,579, members 21 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 139, stone 560, iron 241, gold 54, diamonds 60]; consumed [wood 62, stone 312, iron 58, gold 33, diamonds 61]; market purchases $6,000; remaining {"wood":109,"stone":319,"iron":276,"gold":23,"diamonds":1}
-- Equipment: made 10 (iron 0, diamond 9, enchanted 1, G-Set 0, God 0), distributed 10, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 65
-- Pieces made: diamond helmet, diamond leggings, diamond leggings, diamond boots, diamond helmet, diamond boots, diamond helmet, diamond helmet, enchanted helmet, diamond leggings
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.84, roster stages [diamond 1, iron 13, starter 7], infrastructure level 3
-### SkyReapers
-- Overview: balance $32,545 → $31,552, net worth $57,465, members 19 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 87, stone 39, iron 266, gold 0, diamonds 0]; consumed [wood 54, stone 17, iron 238, gold 0, diamonds 0]; market purchases $0; remaining {"wood":33,"stone":76,"iron":28,"gold":0,"diamonds":0}
-- Equipment: made 38 (iron 38, diamond 0, enchanted 0, G-Set 0, God 0), distributed 38, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 66
-- Pieces made: iron weapon, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron leggings, iron chestplate, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron leggings … (38 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.84, roster stages [iron 14, starter 5], infrastructure level 0
-### Obsidian
-- Overview: balance $29,077 → $11,662, net worth $89,441, members 21 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 205, stone 503, iron 230, gold 56, diamonds 44]; consumed [wood 52, stone 302, iron 52, gold 46, diamonds 45]; market purchases $12,000; remaining {"wood":159,"stone":233,"iron":259,"gold":13,"diamonds":0}
-- Equipment: made 11 (iron 0, diamond 6, enchanted 3, G-Set 2, God 0), distributed 11, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 63
-- Pieces made: diamond boots, diamond leggings, diamond helmet, enchanted helmet, diamond boots, gset helmet (Phantom), enchanted boots, gset boots (Phantom), diamond helmet, enchanted helmet, diamond boots
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.85, roster stages [diamond 2, iron 11, starter 8], infrastructure level 3
-### RiftWalkers
-- Overview: balance $26,972 → $25,657, net worth $84,681, members 23 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 171, stone 574, iron 237, gold 57, diamonds 42]; consumed [wood 56, stone 306, iron 54, gold 16, diamonds 43]; market purchases $0; remaining {"wood":170,"stone":360,"iron":284,"gold":44,"diamonds":3}
-- Equipment: made 7 (iron 0, diamond 7, enchanted 0, G-Set 0, God 0), distributed 7, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 61
-- Pieces made: diamond boots, diamond helmet, diamond helmet, diamond boots, diamond leggings, diamond boots, diamond boots
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.74, roster stages [iron 13, starter 10], infrastructure level 3
-### CosmicForge
-- Overview: balance $27,941 → $26,904, net worth $53,374, members 16 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 71, stone 21, iron 247, gold 0, diamonds 0]; consumed [wood 59, stone 20, iron 248, gold 0, diamonds 0]; market purchases $0; remaining {"wood":12,"stone":53,"iron":5,"gold":0,"diamonds":0}
-- Equipment: made 38 (iron 38, diamond 0, enchanted 0, G-Set 0, God 0), distributed 38, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 71
-- Pieces made: iron chestplate, iron weapon, iron helmet, iron chestplate, iron weapon, iron leggings, iron boots, iron helmet, iron boots, iron weapon, iron chestplate, iron leggings, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate … (38 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.93, roster stages [iron 14, starter 2], infrastructure level 0
-### Frostborn
-- Overview: balance $22,929 → $6,749, net worth $103,035, members 22 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 145, stone 569, iron 259, gold 80, diamonds 76]; consumed [wood 48, stone 298, iron 71, gold 35, diamonds 68]; market purchases $12,000; remaining {"wood":184,"stone":389,"iron":285,"gold":48,"diamonds":12}
-- Equipment: made 11 (iron 0, diamond 7, enchanted 2, G-Set 2, God 0), distributed 11, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 56
-- Pieces made: enchanted boots, diamond helmet, diamond boots, gset helmet (Engineer), diamond boots, gset boots (Engineer), diamond helmet, diamond boots, diamond chestplate, diamond helmet, enchanted chestplate
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 7, sold 0, expired/returned 0, revenue $0, spend $0; items: diamond_sword $935, diamond_sword $935, diamond_sword $935, diamond_sword $933, diamond_sword $929, diamond_sword $928, diamond_sword $927
-- Progression: avg gear tier 0.77, roster stages [enchanted 1, starter 11, iron 10], infrastructure level 3
-### CrimsonOrbit
-- Overview: balance $21,149 → $5,519, net worth $86,582, members 21 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 286, stone 776, iron 188, gold 74, diamonds 61]; consumed [wood 63, stone 813, iron 136, gold 66, diamonds 61]; market purchases $12,000; remaining {"wood":314,"stone":83,"iron":232,"gold":16,"diamonds":5}
-- Equipment: made 11 (iron 0, diamond 6, enchanted 3, G-Set 2, God 0), distributed 11, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 48
-- Pieces made: diamond leggings, diamond helmet, diamond boots, diamond helmet, enchanted helmet, gset helmet (Engineer), diamond leggings, enchanted leggings, diamond boots, enchanted boots, gset leggings (Engineer)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 2, sold 1, expired/returned 0, revenue $725, spend $0; items: diamond_sword $1006, diamond_sword $1005
-- Progression: avg gear tier 0.73, roster stages [enchanted 1, starter 12, iron 8], infrastructure level 3
-### PhantomCore
-- Overview: balance $19,766 → $19,051, net worth $80,112, members 23 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 307, stone 687, iron 143, gold 62, diamonds 43]; consumed [wood 48, stone 298, iron 54, gold 10, diamonds 43]; market purchases $0; remaining {"wood":350,"stone":537,"iron":318,"gold":65,"diamonds":1}
-- Equipment: made 8 (iron 0, diamond 8, enchanted 0, G-Set 0, God 0), distributed 8, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 48
-- Pieces made: diamond helmet, diamond boots, diamond helmet, diamond boots, diamond helmet, diamond boots, diamond helmet, diamond leggings
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.66, roster stages [iron 10, starter 13], infrastructure level 3
-### Celestial
-- Overview: balance $20,830 → $19,874, net worth $54,561, members 16 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 178, stone 131, iron 249, gold 6, diamonds 9]; consumed [wood 200, stone 208, iron 217, gold 0, diamonds 6]; market purchases $0; remaining {"wood":7,"stone":1,"iron":55,"gold":6,"diamonds":3}
-- Equipment: made 33 (iron 32, diamond 1, enchanted 0, G-Set 0, God 0), distributed 33, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 77
-- Pieces made: iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots … (33 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 1.00, roster stages [iron 16], infrastructure level 1
-### RogueGalaxy
-- Overview: balance $18,541 → $15,336, net worth $63,319, members 19 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 148, stone 206, iron 210, gold 27, diamonds 39]; consumed [wood 115, stone 155, iron 22, gold 23, diamonds 38]; market purchases $0; remaining {"wood":93,"stone":142,"iron":231,"gold":4,"diamonds":3}
-- Equipment: made 9 (iron 0, diamond 6, enchanted 3, G-Set 0, God 0), distributed 9, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 50
-- Pieces made: diamond boots, diamond helmet, diamond leggings, diamond leggings, enchanted helmet, enchanted leggings, diamond boots, enchanted boots, diamond helmet
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.79, roster stages [iron 10, starter 8, diamond 1], infrastructure level 2
-### TitanForge
-- Overview: balance $16,893 → $13,873, net worth $58,183, members 18 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 204, stone 235, iron 190, gold 26, diamonds 21]; consumed [wood 175, stone 210, iron 47, gold 23, diamonds 19]; market purchases $0; remaining {"wood":88,"stone":119,"iron":188,"gold":3,"diamonds":3}
-- Equipment: made 12 (iron 6, diamond 3, enchanted 3, G-Set 0, God 0), distributed 12, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 55
-- Pieces made: iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, diamond helmet, enchanted helmet, diamond leggings, enchanted leggings, diamond boots, enchanted boots
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.81, roster stages [diamond 1, starter 7, iron 10], infrastructure level 2
+
+| Faction | XP ground | XP spent | Envoys | Bosses | KOTH | Books applied | Warzone h | Base | Spawners | Vault |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Homerton | 155,570 | 22,800 | 3 | 0 | 0 | 5 | 4.3 | lvl 4 | 2 | $59,111 |
+| HollyST | 154,180 | 31,300 | 4 | 0 | 1 | 5 | 4.8 | lvl 4 | 4 | $126,722 |
+| Pembury | 155,575 | 8,800 | 1 | 1 | 0 | 3 | 2.8 | lvl 4 | 2 | $20,119 |
+| LondonFields | 155,965 | 33,200 | 2 | 0 | 1 | 6 | 4.3 | lvl 4 | 3 | $79,120 |
+| Amhurst | 154,610 | 14,400 | 3 | 1 | 0 | 3 | 6 | lvl 4 | 2 | $52,760 |
+| BethnalGreen | 155,960 | 35,900 | 8 | 0 | 1 | 12 | 6 | lvl 4 | 2 | $20,598 |
+| RR | 154,725 | 9,600 | 0 | 0 | 0 | 2 | 5 | lvl 3 | 2 | $17,500 |
+| Kingsmead | 155,200 | 33,200 | 7 | 0 | 0 | 6 | 6 | lvl 4 | 2 | $24,981 |
+| VoidLegion | 154,910 | 8,800 | 3 | 0 | 0 | 5 | 5.5 | lvl 4 | 2 | $27,736 |
+| SolarOrder | 155,740 | 10,800 | 4 | 0 | 0 | 3 | 5.8 | lvl 4 | 2 | $39,500 |
+| NebulaKings | 154,855 | 7,200 | 2 | 0 | 0 | 2 | 4.8 | lvl 3 | 2 | $24,146 |
+| Eclipse | 208,940 | 20,400 | 4 | 1 | 1 | 2 | 3.5 | lvl 4 | 4 | $17,598 |
+| Starfall | 154,575 | 10,000 | 0 | 1 | 0 | 2 | 4 | lvl 2 | 2 | $19,457 |
+| IronComets | 154,880 | 24,200 | 5 | 0 | 0 | 8 | 4.8 | lvl 3 | 2 | $19,490 |
+| NightRaid | 154,680 | 8,000 | 0 | 0 | 0 | 2 | 0.8 | lvl 3 | 2 | $10,607 |
+| AstralWolves | 153,150 | 21,400 | 2 | 0 | 0 | 3 | 2.8 | lvl 2 | 2 | $26,854 |
+| NovaGuard | 233,055 | 0 | 1 | 0 | 0 | 0 | 3 | lvl 2 | 3 | $27,500 |
+| DarkMatter | 155,795 | 45,400 | 7 | 0 | 0 | 11 | 7.3 | lvl 2 | 2 | $19,277 |
+| SkyReapers | 155,185 | 34,200 | 2 | 0 | 0 | 6 | 4.3 | lvl 3 | 2 | $18,393 |
+| Obsidian | 148,650 | 11,800 | 4 | 0 | 0 | 4 | 7 | lvl 2 | 2 | $25,500 |
+| RiftWalkers | 149,460 | 12,800 | 2 | 0 | 0 | 2 | 3.8 | lvl 2 | 2 | $15,015 |
+| CosmicForge | 142,485 | 14,500 | 4 | 0 | 0 | 4 | 4.3 | lvl 1 | 2 | $30,000 |
+| Frostborn | 155,575 | 0 | 4 | 0 | 0 | 0 | 5.3 | lvl 2 | 3 | $21,000 |
+| CrimsonOrbit | 155,265 | 55,500 | 4 | 0 | 0 | 7 | 7.8 | lvl 1 | 2 | $27,000 |
+| PhantomCore | 154,050 | 0 | 0 | 0 | 0 | 0 | 5 | lvl 1 | 2 | $8,913 |
+| Celestial | 143,790 | 11,200 | 2 | 0 | 0 | 2 | 3.8 | lvl 1 | 2 | $17,755 |
+| RogueGalaxy | 157,245 | 0 | 1 | 0 | 0 | 0 | 3.8 | lvl 1 | 2 | $12,066 |
+| TitanForge | 142,410 | 0 | 1 | 0 | 0 | 0 | 4.5 | lvl 1 | 2 | $7,950 |
 
 ## Day 3
-### Homerton (MAIN, ally of Hoxton)
-- Overview: balance $8,016 → $7,136, net worth $141,942, members 24 (recruited 0, casualties 6), wars 0W/1L, territory 3, objective gear_up
-- Resources: gathered [wood 227, stone 635, iron 111, gold 61, diamonds 46]; consumed [wood 52, stone 552, iron 97, gold 35, diamonds 36]; market purchases $0; remaining {"wood":300,"stone":404,"iron":291,"gold":32,"diamonds":12}
-- Equipment: made 5 (iron 0, diamond 2, enchanted 1, G-Set 1, God 1), distributed 5, stored 0, lost 27, complete G-Sets 0, God Sets 0, equipped pieces 23
-- Pieces made: gset helmet (Phantom), diamond chestplate, god leggings (Phantom), enchanted chestplate, diamond helmet
-- Combat: 5 kills, 6 deaths, KD 0.83, potions used 11, kills vs LondonFields x5
-- Auction House: listed 6, sold 0, expired/returned 0, revenue $0, spend $0; items: diamond_sword $895, diamond_sword $895, diamond_sword $893, diamond_sword $890, diamond_sword $889, diamond_sword $886
-- Progression: avg gear tier 0.60, roster stages [starter 20, iron 3, gset 1], infrastructure level 3
-### HollyST (MAIN, ally of Hoxton)
-- Overview: balance $4,832 → $4,832, net worth $248,109, members 24 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 516, stone 840, iron 154, gold 79, diamonds 87]; consumed [wood 68, stone 68, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":756,"stone":893,"iron":388,"gold":109,"diamonds":130}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 17
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 0, expired/returned 8, revenue $0, spend $0; items: diamond_sword $884, diamond_sword $862, diamond_sword $860, diamond_sword $859, diamond_sword $858, diamond_sword $857, diamond_sword $855, diamond_sword $855
-- Progression: avg gear tier 0.58, roster stages [iron 2, starter 21, gset 1], infrastructure level 4
-### Pembury (MAIN, ally of Hoxton)
-- Overview: balance $38,322 → $35,459, net worth $49,802, members 18 (recruited 0, casualties 3), wars 0W/1L, territory 1, objective gear_up
-- Resources: gathered [wood 21, stone 2, iron 133, gold 0, diamonds 0]; consumed [wood 21, stone 0, iron 137, gold 0, diamonds 0]; market purchases $0; remaining {"wood":0,"stone":52,"iron":0,"gold":0,"diamonds":0}
-- Equipment: made 21 (iron 21, diamond 0, enchanted 0, G-Set 0, God 0), distributed 21, stored 0, lost 15, complete G-Sets 0, God Sets 0, equipped pieces 38
-- Pieces made: iron helmet, iron chestplate, iron weapon, iron leggings, iron boots, iron helmet, iron chestplate, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings
-- Combat: 1 kills, 3 deaths, KD 0.33, potions used 0, kills vs RR x1
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.63, roster stages [starter 11, iron 7], infrastructure level 0
-### LondonFields (MAIN, enemy of Hoxton)
-- Overview: balance $12,812 → $12,812, net worth $269,901, members 26 (recruited 0, casualties 5), wars 1W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 853, stone 766, iron 133, gold 70, diamonds 97]; consumed [wood 72, stone 72, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":1120,"stone":1220,"iron":449,"gold":132,"diamonds":146}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 21, complete G-Sets 1, God Sets 0, equipped pieces 20
-- Combat: 6 kills, 5 deaths, KD 1.20, potions used 0, kills vs Homerton x6
-- Auction House: listed 8, sold 0, expired/returned 8, revenue $0, spend $0; items: diamond_sword $975, diamond_sword $974, diamond_sword $971, diamond_sword $970, diamond_sword $970, diamond_sword $962, diamond_sword $960, diamond_sword $959
-- Progression: avg gear tier 0.58, roster stages [gset 1, starter 22, iron 3], infrastructure level 4
-### Amhurst (MAIN, enemy of Hoxton)
-- Overview: balance $29,593 → $4,513, net worth $131,721, members 22 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 306, stone 635, iron 117, gold 50, diamonds 56]; consumed [wood 55, stone 555, iron 103, gold 53, diamonds 58]; market purchases $20,000; remaining {"wood":361,"stone":238,"iron":259,"gold":5,"diamonds":0}
-- Equipment: made 8 (iron 0, diamond 3, enchanted 2, G-Set 2, God 1), distributed 8, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 57
-- Pieces made: diamond boots, gset leggings (Phantom), enchanted boots, gset boots (Phantom), god helmet (Phantom), diamond chestplate, enchanted chestplate, diamond helmet
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 7, sold 0, expired/returned 0, revenue $0, spend $0; items: diamond_sword $924, diamond_sword $922, diamond_sword $919, diamond_sword $918, diamond_sword $917, diamond_sword $915, diamond_sword $914
-- Progression: avg gear tier 0.84, roster stages [iron 11, starter 10, gset 1], infrastructure level 3
-### BethnalGreen (MAIN, enemy of Hoxton)
-- Overview: balance $44,605 → $43,285, net worth $122,506, members 24 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 407, stone 413, iron 98, gold 43, diamonds 79]; consumed [wood 42, stone 42, iron 26, gold 0, diamonds 80]; market purchases $0; remaining {"wood":476,"stone":646,"iron":339,"gold":89,"diamonds":2}
-- Equipment: made 12 (iron 0, diamond 12, enchanted 0, G-Set 0, God 0), distributed 12, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 37
-- Pieces made: diamond helmet, diamond chestplate, diamond leggings, diamond leggings, diamond boots, diamond leggings, diamond boots, diamond chestplate, diamond helmet, diamond boots, diamond leggings, diamond helmet
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.76, roster stages [iron 5, starter 15, diamond 4], infrastructure level 3
-### RR (MAIN, enemy of Hoxton)
-- Overview: balance $18,651 → $5,713, net worth $163,209, members 23 (recruited 0, casualties 1), wars 1W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 294, stone 732, iron 115, gold 80, diamonds 60]; consumed [wood 66, stone 566, iron 83, gold 50, diamonds 28]; market purchases $12,000; remaining {"wood":606,"stone":726,"iron":355,"gold":81,"diamonds":38}
-- Equipment: made 5 (iron 0, diamond 1, enchanted 2, G-Set 2, God 0), distributed 5, stored 0, lost 5, complete G-Sets 1, God Sets 0, equipped pieces 42
-- Pieces made: enchanted leggings, diamond chestplate, gset leggings (Engineer), enchanted chestplate, gset chestplate (Engineer)
-- Combat: 3 kills, 1 deaths, KD 3.00, potions used 5, kills vs Pembury x3
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.74, roster stages [gset 1, starter 14, iron 8], infrastructure level 3
-### Kingsmead (MAIN, enemy of Hoxton)
-- Overview: balance $6,571 → $6,571, net worth $333,306, members 28 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 866, stone 781, iron 136, gold 103, diamonds 123]; consumed [wood 76, stone 76, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":1448,"stone":1512,"iron":506,"gold":160,"diamonds":163}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 41
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 0, expired/returned 8, revenue $0, spend $0; items: diamond_sword $940, diamond_sword $929, diamond_sword $928, diamond_sword $928, diamond_sword $926, diamond_sword $923, diamond_sword $923, diamond_sword $922
-- Progression: avg gear tier 0.76, roster stages [iron 6, starter 19, diamond 1, gset 1, enchanted 1], infrastructure level 4
-### VoidLegion
-- Overview: balance $52,442 → $51,092, net worth $148,286, members 30 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 634, stone 569, iron 129, gold 46, diamonds 81]; consumed [wood 55, stone 55, iron 28, gold 0, diamonds 82]; market purchases $0; remaining {"wood":907,"stone":1026,"iron":411,"gold":120,"diamonds":0}
-- Equipment: made 12 (iron 0, diamond 12, enchanted 0, G-Set 0, God 0), distributed 12, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 38
-- Pieces made: diamond chestplate, diamond boots, diamond helmet, diamond leggings, diamond boots, diamond helmet, diamond boots, diamond helmet, diamond chestplate, diamond chestplate, diamond chestplate, diamond chestplate
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.71, roster stages [diamond 5, starter 21, iron 4], infrastructure level 3
-### SolarOrder
-- Overview: balance $8,619 → $8,619, net worth $351,373, members 28 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 1056, stone 945, iron 168, gold 72, diamonds 66]; consumed [wood 76, stone 76, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":1623,"stone":1666,"iron":536,"gold":173,"diamonds":178}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 44
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 0, expired/returned 8, revenue $0, spend $0; items: diamond_sword $984, diamond_sword $983, diamond_sword $982, diamond_sword $976, diamond_sword $975, diamond_sword $974, diamond_sword $973, diamond_sword $971
-- Progression: avg gear tier 0.71, roster stages [starter 19, iron 7, diamond 1, gset 1], infrastructure level 4
-### NebulaKings
-- Overview: balance $12,072 → $12,477, net worth $252,040, members 26 (recruited 0, casualties 3), wars 1W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 627, stone 707, iron 123, gold 81, diamonds 89]; consumed [wood 73, stone 73, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":990,"stone":1102,"iron":428,"gold":102,"diamonds":115}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 12, complete G-Sets 1, God Sets 0, equipped pieces 30
-- Combat: 7 kills, 3 deaths, KD 2.33, potions used 11, kills vs Frostborn x7
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.66, roster stages [iron 4, starter 20, diamond 1, gset 1], infrastructure level 4
-### Eclipse
-- Overview: balance $16,483 → $9,183, net worth $172,037, members 24 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 230, stone 446, iron 89, gold 64, diamonds 83]; consumed [wood 43, stone 543, iron 98, gold 38, diamonds 35]; market purchases $6,000; remaining {"wood":311,"stone":34,"iron":231,"gold":27,"diamonds":50}
-- Equipment: made 3 (iron 0, diamond 1, enchanted 1, G-Set 1, God 0), distributed 3, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 47
-- Pieces made: diamond helmet, gset weapon (Engineer), enchanted helmet
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 0, expired/returned 0, revenue $0, spend $0; items: diamond_sword $890, diamond_sword $888, diamond_sword $887, diamond_sword $886, diamond_sword $885, diamond_sword $883, diamond_sword $882, diamond_sword $880
-- Progression: avg gear tier 0.75, roster stages [gset 1, starter 14, iron 9], infrastructure level 3
-### Starfall
-- Overview: balance $45,240 → $29,065, net worth $100,402, members 22 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 55, stone 213, iron 179, gold 37, diamonds 32]; consumed [wood 37, stone 287, iron 48, gold 39, diamonds 32]; market purchases $12,000; remaining {"wood":106,"stone":44,"iron":229,"gold":1,"diamonds":0}
-- Equipment: made 8 (iron 0, diamond 4, enchanted 2, G-Set 2, God 0), distributed 8, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 56
-- Pieces made: enchanted boots, diamond leggings, enchanted leggings, diamond boots, diamond helmet, gset helmet (Engineer), gset boots (Engineer), diamond boots
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.80, roster stages [iron 11, starter 10, enchanted 1], infrastructure level 2
-### IronComets
-- Overview: balance $26,341 → $10,246, net worth $136,444, members 20 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 58, stone 480, iron 111, gold 51, diamonds 58]; consumed [wood 39, stone 289, iron 53, gold 33, diamonds 48]; market purchases $12,000; remaining {"wood":111,"stone":322,"iron":277,"gold":20,"diamonds":12}
-- Equipment: made 11 (iron 0, diamond 6, enchanted 2, G-Set 3, God 0), distributed 11, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 56
-- Pieces made: gset leggings (Engineer), diamond boots, gset boots (Engineer), diamond helmet, diamond chestplate, diamond boots, enchanted chestplate, diamond leggings, gset chestplate (Engineer), diamond helmet, enchanted helmet
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.88, roster stages [gset 1, starter 8, iron 11], infrastructure level 3
-### NightRaid
-- Overview: balance $39,801 → $37,670, net worth $80,439, members 18 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 225, stone 243, iron 130, gold 16, diamonds 25]; consumed [wood 180, stone 214, iron 51, gold 13, diamonds 25]; market purchases $0; remaining {"wood":85,"stone":118,"iron":86,"gold":3,"diamonds":0}
-- Equipment: made 12 (iron 7, diamond 3, enchanted 2, G-Set 0, God 0), distributed 12, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 88
-- Pieces made: iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron weapon, iron weapon, diamond helmet, diamond leggings, enchanted helmet, diamond boots, enchanted leggings
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 1.04, roster stages [iron 17, diamond 1], infrastructure level 1
-### AstralWolves
-- Overview: balance $36,920 → $31,777, net worth $74,931, members 16 (recruited 0, casualties 3), wars 0W/1L, territory 2, objective gear_up
-- Resources: gathered [wood 171, stone 203, iron 108, gold 20, diamonds 33]; consumed [wood 165, stone 205, iron 21, gold 20, diamonds 33]; market purchases $0; remaining {"wood":24,"stone":65,"iron":110,"gold":0,"diamonds":0}
-- Equipment: made 9 (iron 0, diamond 5, enchanted 4, G-Set 0, God 0), distributed 9, stored 0, lost 15, complete G-Sets 0, God Sets 0, equipped pieces 66
-- Pieces made: diamond helmet, diamond boots, enchanted helmet, enchanted boots, diamond chestplate, enchanted chestplate, diamond leggings, diamond helmet, enchanted leggings
-- Combat: 1 kills, 3 deaths, KD 0.33, potions used 0, kills vs NovaGuard x1
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.99, roster stages [iron 12, starter 3, enchanted 1], infrastructure level 1
-### NovaGuard
-- Overview: balance $9,029 → $3,902, net worth $158,896, members 22 (recruited 0, casualties 1), wars 1W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 220, stone 794, iron 142, gold 66, diamonds 61]; consumed [wood 61, stone 561, iron 96, gold 38, diamonds 31]; market purchases $6,000; remaining {"wood":343,"stone":529,"iron":317,"gold":44,"diamonds":43}
-- Equipment: made 1 (iron 0, diamond 0, enchanted 0, G-Set 1, God 0), distributed 1, stored 0, lost 4, complete G-Sets 1, God Sets 0, equipped pieces 61
-- Pieces made: gset chestplate (Engineer)
-- Combat: 3 kills, 1 deaths, KD 3.00, potions used 5, kills vs AstralWolves x3
-- Auction House: listed 8, sold 0, expired/returned 0, revenue $0, spend $0; items: diamond_sword $887, diamond_sword $886, diamond_sword $881, diamond_sword $880, diamond_sword $879, diamond_sword $877, diamond_sword $876, diamond_sword $874
-- Progression: avg gear tier 0.86, roster stages [iron 12, starter 9, gset 1], infrastructure level 3
-### DarkMatter
-- Overview: balance $22,633 → $6,133, net worth $133,279, members 21 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 277, stone 755, iron 134, gold 53, diamonds 53]; consumed [wood 63, stone 563, iron 98, gold 38, diamonds 32]; market purchases $14,000; remaining {"wood":323,"stone":511,"iron":312,"gold":38,"diamonds":22}
-- Equipment: made 3 (iron 0, diamond 0, enchanted 1, G-Set 1, God 1), distributed 3, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 67
-- Pieces made: gset helmet (Engineer), enchanted leggings, god helmet (Engineer)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 0, expired/returned 0, revenue $0, spend $0; items: diamond_sword $921, diamond_sword $918, diamond_sword $917, diamond_sword $897, diamond_sword $894, diamond_sword $893, diamond_sword $892, diamond_sword $891
-- Progression: avg gear tier 0.84, roster stages [diamond 1, iron 13, starter 7], infrastructure level 3
-### SkyReapers
-- Overview: balance $31,552 → $21,703, net worth $77,896, members 19 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 241, stone 261, iron 188, gold 29, diamonds 25]; consumed [wood 185, stone 218, iron 53, gold 27, diamonds 23]; market purchases $6,000; remaining {"wood":89,"stone":119,"iron":163,"gold":2,"diamonds":2}
-- Equipment: made 13 (iron 7, diamond 3, enchanted 2, G-Set 1, God 0), distributed 13, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 72
-- Pieces made: iron weapon, iron weapon, iron weapon, iron weapon, iron helmet, iron chestplate, iron leggings, diamond helmet, enchanted helmet, diamond boots, enchanted boots, gset helmet (Engineer), diamond leggings
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.88, roster stages [iron 13, starter 5, diamond 1], infrastructure level 2
-### Obsidian
-- Overview: balance $11,662 → $2,892, net worth $121,974, members 21 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 262, stone 666, iron 108, gold 67, diamonds 43]; consumed [wood 53, stone 553, iron 85, gold 48, diamonds 30]; market purchases $6,000; remaining {"wood":368,"stone":346,"iron":282,"gold":32,"diamonds":13}
-- Equipment: made 6 (iron 0, diamond 2, enchanted 3, G-Set 1, God 0), distributed 6, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 64
-- Pieces made: enchanted boots, diamond chestplate, enchanted chestplate, gset chestplate (Phantom), diamond leggings, enchanted leggings
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.92, roster stages [diamond 1, iron 11, starter 8, gset 1], infrastructure level 3
-### RiftWalkers
-- Overview: balance $25,657 → $10,027, net worth $102,896, members 23 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 571, stone 528, iron 102, gold 48, diamonds 47]; consumed [wood 57, stone 57, iron 12, gold 20, diamonds 46]; market purchases $12,000; remaining {"wood":684,"stone":831,"iron":374,"gold":72,"diamonds":4}
-- Equipment: made 9 (iron 0, diamond 6, enchanted 2, G-Set 1, God 0), distributed 9, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 64
-- Pieces made: diamond leggings, diamond helmet, diamond boots, diamond leggings, diamond helmet, enchanted helmet, gset helmet (Phantom), diamond boots, enchanted boots
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.83, roster stages [iron 14, starter 8, diamond 1], infrastructure level 3
-### CosmicForge
-- Overview: balance $26,904 → $25,720, net worth $65,022, members 16 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 171, stone 202, iron 130, gold 9, diamonds 9]; consumed [wood 176, stone 208, iron 55, gold 8, diamonds 6]; market purchases $0; remaining {"wood":7,"stone":47,"iron":80,"gold":1,"diamonds":3}
-- Equipment: made 11 (iron 9, diamond 1, enchanted 1, G-Set 0, God 0), distributed 11, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 80
-- Pieces made: iron boots, iron weapon, iron weapon, iron helmet, iron chestplate, iron boots, iron leggings, iron weapon, iron weapon, diamond helmet, enchanted helmet
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 1.00, roster stages [iron 16], infrastructure level 1
-### Frostborn
-- Overview: balance $6,749 → $6,344, net worth $148,601, members 22 (recruited 0, casualties 7), wars 0W/1L, territory 2, objective gear_up
-- Resources: gathered [wood 283, stone 753, iron 127, gold 54, diamonds 77]; consumed [wood 48, stone 548, iron 82, gold 30, diamonds 12]; market purchases $0; remaining {"wood":419,"stone":594,"iron":330,"gold":72,"diamonds":77}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 31, complete G-Sets 0, God Sets 0, equipped pieces 25
-- Combat: 3 kills, 7 deaths, KD 0.43, potions used 0, kills vs NebulaKings x3
-- Auction House: listed 5, sold 0, expired/returned 7, revenue $0, spend $0; items: diamond_sword $925, diamond_sword $878, diamond_sword $877, diamond_sword $877, diamond_sword $876
-- Progression: avg gear tier 0.58, roster stages [enchanted 1, starter 18, iron 3], infrastructure level 4
-### CrimsonOrbit
-- Overview: balance $5,519 → $5,519, net worth $152,822, members 21 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 345, stone 735, iron 142, gold 77, diamonds 70]; consumed [wood 63, stone 63, iron 14, gold 0, diamonds 14]; market purchases $0; remaining {"wood":596,"stone":755,"iron":360,"gold":93,"diamonds":61}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 48
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 6, sold 0, expired/returned 2, revenue $0, spend $0; items: diamond_sword $991, diamond_sword $987, diamond_sword $986, diamond_sword $984, diamond_sword $983, diamond_sword $974
-- Progression: avg gear tier 0.73, roster stages [enchanted 1, starter 12, iron 8], infrastructure level 4
-### PhantomCore
-- Overview: balance $19,051 → $3,111, net worth $102,392, members 23 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 585, stone 597, iron 95, gold 56, diamonds 33]; consumed [wood 48, stone 548, iron 84, gold 56, diamonds 32]; market purchases $12,000; remaining {"wood":887,"stone":586,"iron":329,"gold":65,"diamonds":2}
-- Equipment: made 7 (iron 0, diamond 2, enchanted 3, G-Set 2, God 0), distributed 7, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 50
-- Pieces made: diamond boots, diamond leggings, enchanted helmet, enchanted leggings, enchanted boots, gset helmet (Phantom), gset leggings (Phantom)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.72, roster stages [iron 10, starter 12, diamond 1], infrastructure level 3
-### Celestial
-- Overview: balance $19,874 → $2,204, net worth $69,384, members 16 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 112, stone 164, iron 170, gold 40, diamonds 33]; consumed [wood 28, stone 28, iron 7, gold 40, diamonds 30]; market purchases $12,000; remaining {"wood":91,"stone":137,"iron":218,"gold":6,"diamonds":6}
-- Equipment: made 8 (iron 0, diamond 3, enchanted 4, G-Set 1, God 0), distributed 8, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 76
-- Pieces made: enchanted helmet, diamond chestplate, enchanted chestplate, diamond leggings, enchanted leggings, gset helmet (Phantom), diamond boots, enchanted boots
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 1.10, roster stages [iron 15, enchanted 1], infrastructure level 2
-### RogueGalaxy
-- Overview: balance $15,336 → $8,121, net worth $92,659, members 19 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 100, stone 481, iron 99, gold 38, diamonds 42]; consumed [wood 37, stone 287, iron 50, gold 16, diamonds 23]; market purchases $6,000; remaining {"wood":156,"stone":336,"iron":280,"gold":26,"diamonds":22}
-- Equipment: made 3 (iron 0, diamond 2, enchanted 0, G-Set 1, God 0), distributed 3, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 52
-- Pieces made: gset helmet (Phantom), diamond leggings, diamond boots
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 1, sold 0, expired/returned 0, revenue $0, spend $0; items: diamond_sword $883
-- Progression: avg gear tier 0.82, roster stages [iron 11, starter 7, diamond 1], infrastructure level 3
-### TitanForge
-- Overview: balance $13,873 → $6,873, net worth $84,938, members 18 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 85, stone 456, iron 129, gold 48, diamonds 28]; consumed [wood 34, stone 284, iron 48, gold 16, diamonds 12]; market purchases $6,000; remaining {"wood":139,"stone":291,"iron":269,"gold":35,"diamonds":19}
-- Equipment: made 1 (iron 0, diamond 0, enchanted 0, G-Set 1, God 0), distributed 1, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 55
-- Pieces made: gset helmet (Engineer)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 2, sold 0, expired/returned 0, revenue $0, spend $0; items: diamond_sword $926, diamond_sword $921
-- Progression: avg gear tier 0.86, roster stages [enchanted 1, starter 7, iron 10], infrastructure level 3
+
+| Faction | XP ground | XP spent | Envoys | Bosses | KOTH | Books applied | Warzone h | Base | Spawners | Vault |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Homerton | 155,915 | 16,000 | 3 | 0 | 0 | 5 | 3 | lvl 4 | 2 | $59,111 |
+| HollyST | 198,255 | 40,600 | 4 | 1 | 4 | 16 | 4.3 | lvl 4 | 4 | $126,722 |
+| Pembury | 155,475 | 56,500 | 2 | 0 | 0 | 6 | 2 | lvl 4 | 2 | $20,119 |
+| LondonFields | 154,325 | 29,600 | 7 | 0 | 0 | 7 | 7.5 | lvl 4 | 3 | $79,120 |
+| Amhurst | 155,220 | 61,400 | 6 | 1 | 0 | 14 | 8 | lvl 4 | 2 | $52,760 |
+| BethnalGreen | 155,990 | 55,600 | 4 | 0 | 0 | 9 | 4.8 | lvl 4 | 2 | $20,598 |
+| RR | 154,155 | 400 | 2 | 0 | 0 | 0 | 4.5 | lvl 3 | 2 | $17,500 |
+| Kingsmead | 155,140 | 32,400 | 2 | 0 | 0 | 5 | 5.5 | lvl 4 | 2 | $24,981 |
+| VoidLegion | 155,645 | 7,200 | 2 | 0 | 0 | 0 | 3.3 | lvl 4 | 2 | $27,736 |
+| SolarOrder | 154,795 | 14,800 | 6 | 0 | 0 | 4 | 6.8 | lvl 4 | 2 | $39,500 |
+| NebulaKings | 153,795 | 8,400 | 0 | 0 | 0 | 2 | 4.3 | lvl 3 | 2 | $24,146 |
+| Eclipse | 233,130 | 31,300 | 6 | 2 | 0 | 12 | 4.5 | lvl 4 | 4 | $17,598 |
+| Starfall | 154,290 | 19,800 | 1 | 0 | 0 | 3 | 2.5 | lvl 2 | 2 | $19,457 |
+| IronComets | 154,780 | 16,900 | 1 | 0 | 0 | 3 | 3.3 | lvl 3 | 2 | $19,490 |
+| NightRaid | 155,345 | 36,500 | 0 | 0 | 0 | 4 | 3.5 | lvl 3 | 2 | $10,607 |
+| AstralWolves | 155,925 | 10,800 | 2 | 0 | 0 | 4 | 1.8 | lvl 2 | 2 | $26,854 |
+| NovaGuard | 231,225 | 0 | 2 | 0 | 0 | 0 | 5.8 | lvl 2 | 3 | $27,500 |
+| DarkMatter | 155,710 | 28,400 | 2 | 0 | 0 | 6 | 5.3 | lvl 2 | 2 | $19,277 |
+| SkyReapers | 154,610 | 40,800 | 9 | 0 | 0 | 4 | 6.8 | lvl 3 | 2 | $18,393 |
+| Obsidian | 149,670 | 13,000 | 1 | 0 | 0 | 2 | 4.8 | lvl 2 | 2 | $25,500 |
+| RiftWalkers | 146,550 | 18,500 | 1 | 0 | 0 | 3 | 5 | lvl 2 | 2 | $15,015 |
+| CosmicForge | 157,780 | 30,400 | 5 | 0 | 0 | 7 | 6.5 | lvl 1 | 2 | $30,000 |
+| Frostborn | 154,490 | 28,000 | 5 | 0 | 0 | 8 | 5.8 | lvl 2 | 3 | $21,000 |
+| CrimsonOrbit | 156,155 | 30,500 | 3 | 0 | 0 | 8 | 4.3 | lvl 1 | 2 | $27,000 |
+| PhantomCore | 153,555 | 0 | 0 | 0 | 0 | 0 | 5 | lvl 1 | 2 | $8,913 |
+| Celestial | 155,555 | 87,500 | 3 | 0 | 0 | 9 | 5.5 | lvl 1 | 2 | $17,755 |
+| RogueGalaxy | 156,605 | 0 | 0 | 0 | 0 | 0 | 4.8 | lvl 1 | 2 | $12,066 |
+| TitanForge | 136,495 | 3,200 | 1 | 0 | 0 | 1 | 4 | lvl 1 | 2 | $7,950 |
 
 ## Day 4
-### Homerton (MAIN, ally of Hoxton)
-- Overview: balance $7,136 → $7,136, net worth $197,462, members 24 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 430, stone 478, iron 89, gold 60, diamonds 55]; consumed [wood 54, stone 54, iron 6, gold 0, diamonds 6]; market purchases $0; remaining {"wood":676,"stone":828,"iron":374,"gold":92,"diamonds":61}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 23
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 0, expired/returned 6, revenue $0, spend $0; items: diamond_sword $885, diamond_sword $884, diamond_sword $852, diamond_sword $851, diamond_sword $850, diamond_sword $848, diamond_sword $848, diamond_sword $844
-- Progression: avg gear tier 0.60, roster stages [starter 20, iron 3, gset 1], infrastructure level 4
-### HollyST (MAIN, ally of Hoxton)
-- Overview: balance $4,832 → $4,832, net worth $293,547, members 24 (recruited 0, casualties 7), wars 0W/1L, territory 3, objective gear_up
-- Resources: gathered [wood 823, stone 739, iron 128, gold 55, diamonds 42]; consumed [wood 68, stone 68, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":1511,"stone":1564,"iron":516,"gold":164,"diamonds":172}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 9, complete G-Sets 1, God Sets 0, equipped pieces 8
-- Combat: 3 kills, 7 deaths, KD 0.43, potions used 10, kills vs Kingsmead x3
-- Auction House: listed 8, sold 0, expired/returned 8, revenue $0, spend $0; items: diamond_sword $836, diamond_sword $818, diamond_sword $817, diamond_sword $816, diamond_sword $815, diamond_sword $814, diamond_sword $814, diamond_sword $813
-- Progression: avg gear tier 0.53, roster stages [starter 23, gset 1], infrastructure level 4
-### Pembury (MAIN, ally of Hoxton)
-- Overview: balance $35,459 → $34,672, net worth $60,745, members 18 (recruited 0, casualties 0), wars 0W/0L, territory 1, objective gear_up
-- Resources: gathered [wood 77, stone 38, iron 210, gold 0, diamonds 0]; consumed [wood 47, stone 16, iron 187, gold 0, diamonds 0]; market purchases $0; remaining {"wood":30,"stone":74,"iron":23,"gold":0,"diamonds":0}
-- Equipment: made 30 (iron 30, diamond 0, enchanted 0, G-Set 0, God 0), distributed 30, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 68
-- Pieces made: iron boots, iron weapon, iron weapon, iron weapon, iron chestplate, iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron weapon, iron boots, iron leggings, iron chestplate, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron helmet, iron chestplate, iron leggings, iron boots … (30 total)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.83, roster stages [iron 13, starter 5], infrastructure level 0
-### LondonFields (MAIN, enemy of Hoxton)
-- Overview: balance $12,812 → $12,812, net worth $334,116, members 26 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 917, stone 820, iron 146, gold 64, diamonds 51]; consumed [wood 71, stone 71, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":1966,"stone":1969,"iron":595,"gold":196,"diamonds":197}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 20
-- Combat: 5 kills, 7 deaths, KD 0.71, potions used 0
-- Auction House: listed 8, sold 0, expired/returned 8, revenue $0, spend $0; items: diamond_sword $925, diamond_sword $923, diamond_sword $922, diamond_sword $921, diamond_sword $920, diamond_sword $914, diamond_sword $914, diamond_sword $913
-- Progression: avg gear tier 0.58, roster stages [gset 1, starter 22, iron 3], infrastructure level 4
-### Amhurst (MAIN, enemy of Hoxton)
-- Overview: balance $4,513 → $4,513, net worth $189,486, members 22 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 345, stone 620, iron 115, gold 51, diamonds 54]; consumed [wood 55, stone 55, iron 4, gold 0, diamonds 4]; market purchases $0; remaining {"wood":651,"stone":803,"iron":370,"gold":56,"diamonds":50}
-- Equipment: made 1 (iron 0, diamond 1, enchanted 0, G-Set 0, God 0), distributed 1, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 58
-- Pieces made: diamond boots
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 0, expired/returned 7, revenue $0, spend $0; items: diamond_sword $894, diamond_sword $877, diamond_sword $876, diamond_sword $874, diamond_sword $874, diamond_sword $872, diamond_sword $870, diamond_sword $870
-- Progression: avg gear tier 0.84, roster stages [iron 11, starter 10, gset 1], infrastructure level 4
-### BethnalGreen (MAIN, enemy of Hoxton)
-- Overview: balance $43,285 → $25,655, net worth $143,776, members 24 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 452, stone 408, iron 92, gold 34, diamonds 77]; consumed [wood 42, stone 42, iron 22, gold 32, diamonds 76]; market purchases $12,000; remaining {"wood":886,"stone":1012,"iron":409,"gold":91,"diamonds":3}
-- Equipment: made 15 (iron 0, diamond 10, enchanted 4, G-Set 1, God 0), distributed 15, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 46
-- Pieces made: diamond leggings, diamond boots, diamond helmet, diamond boots, diamond leggings, diamond chestplate, diamond chestplate, diamond helmet, diamond leggings, diamond boots, enchanted helmet, enchanted leggings, enchanted chestplate, enchanted boots, gset helmet (Phantom)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.93, roster stages [iron 6, starter 12, enchanted 1, diamond 5], infrastructure level 3
-### RR (MAIN, enemy of Hoxton)
-- Overview: balance $5,713 → $5,713, net worth $228,194, members 23 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 613, stone 584, iron 98, gold 57, diamonds 59]; consumed [wood 67, stone 67, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":1152,"stone":1243,"iron":453,"gold":138,"diamonds":97}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 42
-- Combat: 2 kills, 7 deaths, KD 0.29, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.74, roster stages [gset 1, starter 14, iron 8], infrastructure level 4
-### Kingsmead (MAIN, enemy of Hoxton)
-- Overview: balance $6,571 → $6,571, net worth $372,949, members 28 (recruited 0, casualties 3), wars 1W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 598, stone 534, iron 94, gold 40, diamonds 37]; consumed [wood 46, stone 46, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 7, complete G-Sets 1, God Sets 0, equipped pieces 34
-- Combat: 8 kills, 10 deaths, KD 0.80, potions used 0, kills vs HollyST x7
-- Auction House: listed 8, sold 0, expired/returned 8, revenue $0, spend $0; items: diamond_sword $891, diamond_sword $884, diamond_sword $883, diamond_sword $883, diamond_sword $880, diamond_sword $879, diamond_sword $879, diamond_sword $878
-- Progression: avg gear tier 0.72, roster stages [starter 21, diamond 1, iron 4, gset 1, enchanted 1], infrastructure level 4
-### VoidLegion
-- Overview: balance $51,092 → $49,932, net worth $179,341, members 30 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 637, stone 576, iron 122, gold 43, diamonds 70]; consumed [wood 54, stone 54, iron 22, gold 0, diamonds 70]; market purchases $0; remaining {"wood":1490,"stone":1548,"iron":511,"gold":163,"diamonds":0}
-- Equipment: made 11 (iron 0, diamond 11, enchanted 0, G-Set 0, God 0), distributed 11, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 49
-- Pieces made: diamond leggings, diamond boots, diamond helmet, diamond leggings, diamond leggings, diamond leggings, diamond boots, diamond helmet, diamond boots, diamond helmet, diamond boots
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.80, roster stages [diamond 6, starter 18, iron 6], infrastructure level 3
-### SolarOrder
-- Overview: balance $8,619 → $8,619, net worth $379,138, members 28 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 408, stone 365, iron 64, gold 27, diamonds 22]; consumed [wood 31, stone 31, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 44
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 0, expired/returned 8, revenue $0, spend $0; items: diamond_sword $931, diamond_sword $930, diamond_sword $930, diamond_sword $925, diamond_sword $924, diamond_sword $923, diamond_sword $921, diamond_sword $920
-- Progression: avg gear tier 0.71, roster stages [starter 19, iron 7, diamond 1, gset 1], infrastructure level 4
-### NebulaKings
-- Overview: balance $12,477 → $12,477, net worth $328,205, members 26 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 778, stone 701, iron 120, gold 74, diamonds 67]; consumed [wood 73, stone 73, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":1695,"stone":1730,"iron":548,"gold":176,"diamonds":182}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 30
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.66, roster stages [iron 4, starter 20, diamond 1, gset 1], infrastructure level 4
-### Eclipse
-- Overview: balance $9,183 → $9,183, net worth $224,254, members 24 (recruited 0, casualties 4), wars 1W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 186, stone 638, iron 106, gold 49, diamonds 57]; consumed [wood 45, stone 45, iron 2, gold 0, diamonds 2]; market purchases $0; remaining {"wood":452,"stone":627,"iron":335,"gold":76,"diamonds":105}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 19, complete G-Sets 1, God Sets 0, equipped pieces 28
-- Combat: 6 kills, 4 deaths, KD 1.50, potions used 0, kills vs CrimsonOrbit x6
-- Auction House: listed 8, sold 0, expired/returned 8, revenue $0, spend $0; items: diamond_sword $843, diamond_sword $842, diamond_sword $841, diamond_sword $839, diamond_sword $838, diamond_sword $837, diamond_sword $836, diamond_sword $835
-- Progression: avg gear tier 0.65, roster stages [gset 1, starter 18, iron 5], infrastructure level 4
-### Starfall
-- Overview: balance $29,065 → $12,495, net worth $125,800, members 22 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 167, stone 430, iron 76, gold 31, diamonds 34]; consumed [wood 40, stone 40, iron 7, gold 30, diamonds 29]; market purchases $12,000; remaining {"wood":233,"stone":434,"iron":298,"gold":2,"diamonds":5}
-- Equipment: made 9 (iron 0, diamond 4, enchanted 3, G-Set 2, God 0), distributed 9, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 56
-- Pieces made: diamond helmet, enchanted helmet, diamond leggings, enchanted leggings, diamond boots, enchanted boots, gset helmet (Engineer), gset boots (Engineer), diamond chestplate
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.87, roster stages [enchanted 2, starter 10, iron 10], infrastructure level 3
-### IronComets
-- Overview: balance $10,246 → $10,246, net worth $181,174, members 20 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 230, stone 448, iron 61, gold 42, diamonds 64]; consumed [wood 40, stone 540, iron 80, gold 30, diamonds 10]; market purchases $0; remaining {"wood":301,"stone":230,"iron":258,"gold":32,"diamonds":66}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 56
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.88, roster stages [gset 1, starter 8, iron 11], infrastructure level 3
-### NightRaid
-- Overview: balance $37,670 → $25,720, net worth $112,842, members 18 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 42, stone 79, iron 172, gold 40, diamonds 43]; consumed [wood 31, stone 31, iron 12, gold 43, diamonds 39]; market purchases $6,000; remaining {"wood":96,"stone":166,"iron":246,"gold":0,"diamonds":4}
-- Equipment: made 13 (iron 0, diamond 6, enchanted 6, G-Set 1, God 0), distributed 13, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 89
-- Pieces made: enchanted boots, diamond helmet, enchanted helmet, diamond chestplate, enchanted chestplate, gset helmet (Engineer), diamond boots, diamond helmet, enchanted boots, enchanted helmet, diamond chestplate, diamond leggings, enchanted chestplate
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 1.18, roster stages [iron 16, enchanted 2], infrastructure level 2
-### AstralWolves
-- Overview: balance $31,777 → $14,507, net worth $90,751, members 16 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 103, stone 121, iron 145, gold 38, diamonds 37]; consumed [wood 26, stone 26, iron 9, gold 36, diamonds 35]; market purchases $12,000; remaining {"wood":101,"stone":160,"iron":246,"gold":2,"diamonds":2}
-- Equipment: made 9 (iron 0, diamond 4, enchanted 4, G-Set 1, God 0), distributed 9, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 68
-- Pieces made: diamond chestplate, enchanted helmet, diamond boots, enchanted chestplate, enchanted boots, diamond leggings, enchanted leggings, gset helmet (Engineer), diamond helmet
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 1.13, roster stages [iron 12, enchanted 2, starter 2], infrastructure level 2
-### NovaGuard
-- Overview: balance $3,902 → $3,902, net worth $226,001, members 22 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 591, stone 532, iron 91, gold 65, diamonds 63]; consumed [wood 62, stone 62, iron 2, gold 0, diamonds 2]; market purchases $0; remaining {"wood":872,"stone":999,"iron":406,"gold":109,"diamonds":104}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 61
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 0, expired/returned 8, revenue $0, spend $0; items: diamond_sword $837, diamond_sword $837, diamond_sword $833, diamond_sword $832, diamond_sword $832, diamond_sword $831, diamond_sword $830, diamond_sword $828
-- Progression: avg gear tier 0.86, roster stages [iron 12, starter 9, gset 1], infrastructure level 4
-### DarkMatter
-- Overview: balance $6,133 → $6,133, net worth $193,359, members 21 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 571, stone 517, iron 88, gold 57, diamonds 54]; consumed [wood 63, stone 63, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":831,"stone":965,"iron":400,"gold":95,"diamonds":76}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 67
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 7, sold 0, expired/returned 8, revenue $0, spend $0; items: diamond_sword $873, diamond_sword $871, diamond_sword $870, diamond_sword $854, diamond_sword $851, diamond_sword $851, diamond_sword $849
-- Progression: avg gear tier 0.84, roster stages [diamond 1, iron 13, starter 7], infrastructure level 4
-### SkyReapers
-- Overview: balance $21,703 → $4,643, net worth $110,751, members 19 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 92, stone 379, iron 144, gold 45, diamonds 45]; consumed [wood 39, stone 289, iron 52, gold 42, diamonds 43]; market purchases $12,000; remaining {"wood":142,"stone":209,"iron":255,"gold":5,"diamonds":4}
-- Equipment: made 12 (iron 0, diamond 5, enchanted 5, G-Set 2, God 0), distributed 12, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 73
-- Pieces made: enchanted leggings, diamond helmet, gset boots (Engineer), enchanted helmet, diamond boots, enchanted boots, diamond helmet, gset leggings (Engineer), enchanted helmet, diamond chestplate, diamond chestplate, enchanted chestplate
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 1.01, roster stages [iron 12, starter 5, diamond 1, gset 1], infrastructure level 2
-### Obsidian
-- Overview: balance $2,892 → $2,892, net worth $158,224, members 21 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 386, stone 560, iron 114, gold 60, diamonds 42]; consumed [wood 52, stone 52, iron 18, gold 0, diamonds 18]; market purchases $0; remaining {"wood":702,"stone":854,"iron":378,"gold":92,"diamonds":37}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 64
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 0, expired/returned 0, revenue $0, spend $0; items: diamond_sword $897, diamond_sword $894, diamond_sword $891, diamond_sword $885, diamond_sword $884, diamond_sword $883, diamond_sword $877, diamond_sword $876
-- Progression: avg gear tier 0.92, roster stages [diamond 1, iron 11, starter 8, gset 1], infrastructure level 4
-### RiftWalkers
-- Overview: balance $10,027 → $9,247, net worth $139,101, members 23 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 273, stone 749, iron 132, gold 54, diamonds 47]; consumed [wood 58, stone 558, iron 97, gold 35, diamonds 32]; market purchases $0; remaining {"wood":899,"stone":1022,"iron":409,"gold":91,"diamonds":19}
-- Equipment: made 3 (iron 0, diamond 1, enchanted 1, G-Set 1, God 0), distributed 3, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 65
-- Pieces made: gset boots (Phantom), diamond chestplate, enchanted chestplate
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 5, sold 0, expired/returned 0, revenue $0, spend $0; items: diamond_sword $844, diamond_sword $835, diamond_sword $833, diamond_sword $832, diamond_sword $831
-- Progression: avg gear tier 0.86, roster stages [iron 14, starter 8, enchanted 1], infrastructure level 4
-### CosmicForge
-- Overview: balance $25,720 → $17,005, net worth $67,795, members 16 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 117, stone 133, iron 153, gold 19, diamonds 22]; consumed [wood 30, stone 30, iron 6, gold 18, diamonds 23]; market purchases $6,000; remaining {"wood":94,"stone":150,"iron":227,"gold":2,"diamonds":2}
-- Equipment: made 5 (iron 0, diamond 3, enchanted 2, G-Set 0, God 0), distributed 5, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 79
-- Pieces made: diamond boots, enchanted boots, diamond helmet, enchanted helmet, diamond leggings
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 1.05, roster stages [diamond 1, iron 15], infrastructure level 2
-### Frostborn
-- Overview: balance $6,344 → $6,344, net worth $217,896, members 22 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 623, stone 558, iron 98, gold 53, diamonds 65]; consumed [wood 48, stone 48, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":994,"stone":1104,"iron":428,"gold":125,"diamonds":142}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 25
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 4, sold 0, expired/returned 5, revenue $0, spend $0; items: diamond_sword $872, diamond_sword $871, diamond_sword $870, diamond_sword $868
-- Progression: avg gear tier 0.58, roster stages [enchanted 1, starter 18, iron 3], infrastructure level 4
-### CrimsonOrbit
-- Overview: balance $5,519 → $5,519, net worth $215,545, members 21 (recruited 0, casualties 6), wars 0W/1L, territory 3, objective gear_up
-- Resources: gathered [wood 670, stone 600, iron 105, gold 49, diamonds 70]; consumed [wood 61, stone 61, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":1205,"stone":1294,"iron":465,"gold":142,"diamonds":131}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 29, complete G-Sets 0, God Sets 0, equipped pieces 19
-- Combat: 4 kills, 6 deaths, KD 0.67, potions used 10, kills vs Eclipse x4
-- Auction House: listed 8, sold 0, expired/returned 6, revenue $0, spend $0; items: diamond_sword $941, diamond_sword $940, diamond_sword $922, diamond_sword $922, diamond_sword $921, diamond_sword $920, diamond_sword $919, diamond_sword $917
-- Progression: avg gear tier 0.56, roster stages [enchanted 1, starter 18, iron 2], infrastructure level 4
-### PhantomCore
-- Overview: balance $3,111 → $3,111, net worth $147,227, members 23 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 348, stone 739, iron 136, gold 60, diamonds 36]; consumed [wood 48, stone 48, iron 4, gold 0, diamonds 4]; market purchases $0; remaining {"wood":1187,"stone":1277,"iron":461,"gold":125,"diamonds":34}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 50
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.72, roster stages [iron 10, starter 12, diamond 1], infrastructure level 4
-### Celestial
-- Overview: balance $2,204 → $2,204, net worth $123,179, members 16 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 72, stone 363, iron 84, gold 37, diamonds 39]; consumed [wood 28, stone 278, iron 44, gold 10, diamonds 4]; market purchases $0; remaining {"wood":135,"stone":222,"iron":258,"gold":33,"diamonds":41}
-- Equipment: made 1 (iron 0, diamond 0, enchanted 0, G-Set 1, God 0), distributed 1, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 77
-- Pieces made: gset chestplate (Phantom)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 1.10, roster stages [iron 15, enchanted 1], infrastructure level 3
-### RogueGalaxy
-- Overview: balance $8,121 → $8,121, net worth $113,214, members 19 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 191, stone 514, iron 75, gold 36, diamonds 34]; consumed [wood 37, stone 537, iron 80, gold 30, diamonds 10]; market purchases $0; remaining {"wood":310,"stone":313,"iron":275,"gold":32,"diamonds":46}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 52
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 1, revenue $0, spend $0
-- Progression: avg gear tier 0.82, roster stages [iron 11, starter 7, diamond 1], infrastructure level 3
-### TitanForge
-- Overview: balance $6,873 → $6,873, net worth $106,463, members 18 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 190, stone 455, iron 67, gold 41, diamonds 35]; consumed [wood 33, stone 533, iron 80, gold 30, diamonds 10]; market purchases $0; remaining {"wood":296,"stone":213,"iron":256,"gold":46,"diamonds":44}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 55
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 2, revenue $0, spend $0
-- Progression: avg gear tier 0.86, roster stages [enchanted 1, starter 7, iron 10], infrastructure level 3
+
+| Faction | XP ground | XP spent | Envoys | Bosses | KOTH | Books applied | Warzone h | Base | Spawners | Vault |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Homerton | 154,395 | 39,200 | 6 | 0 | 0 | 12 | 5 | lvl 4 | 2 | $59,111 |
+| HollyST | 231,610 | 142,000 | 6 | 1 | 1 | 35 | 7 | lvl 4 | 4 | $126,722 |
+| Pembury | 154,965 | 18,500 | 0 | 0 | 0 | 2 | 1 | lvl 4 | 2 | $20,119 |
+| LondonFields | 154,275 | 52,800 | 5 | 1 | 1 | 10 | 5.5 | lvl 4 | 3 | $79,120 |
+| Amhurst | 155,445 | 40,900 | 7 | 0 | 0 | 13 | 4 | lvl 4 | 2 | $52,760 |
+| BethnalGreen | 154,270 | 45,200 | 5 | 1 | 0 | 8 | 4.8 | lvl 4 | 2 | $20,598 |
+| RR | 154,920 | 0 | 0 | 0 | 0 | 0 | 5.5 | lvl 3 | 2 | $17,500 |
+| Kingsmead | 155,105 | 26,800 | 5 | 0 | 0 | 10 | 4.5 | lvl 4 | 2 | $24,981 |
+| VoidLegion | 154,570 | 15,300 | 4 | 0 | 0 | 6 | 5.3 | lvl 4 | 2 | $27,736 |
+| SolarOrder | 155,125 | 42,100 | 4 | 0 | 0 | 9 | 5.3 | lvl 4 | 2 | $39,500 |
+| NebulaKings | 154,520 | 10,400 | 4 | 0 | 0 | 1 | 4 | lvl 3 | 2 | $24,146 |
+| Eclipse | 232,020 | 24,800 | 3 | 0 | 0 | 9 | 3.8 | lvl 4 | 4 | $17,598 |
+| Starfall | 155,410 | 17,600 | 2 | 0 | 0 | 3 | 4.3 | lvl 2 | 2 | $19,457 |
+| IronComets | 153,675 | 12,000 | 0 | 0 | 0 | 6 | 2 | lvl 3 | 2 | $19,490 |
+| NightRaid | 156,800 | 15,200 | 0 | 0 | 1 | 2 | 1.5 | lvl 3 | 2 | $10,607 |
+| AstralWolves | 157,500 | 59,800 | 5 | 0 | 0 | 11 | 5.8 | lvl 2 | 2 | $26,854 |
+| NovaGuard | 233,470 | 0 | 2 | 0 | 0 | 0 | 1 | lvl 2 | 3 | $27,500 |
+| DarkMatter | 148,805 | 26,100 | 3 | 0 | 0 | 9 | 5.3 | lvl 2 | 2 | $19,277 |
+| SkyReapers | 154,595 | 64,600 | 2 | 0 | 1 | 10 | 4 | lvl 3 | 2 | $18,393 |
+| Obsidian | 155,640 | 50,000 | 4 | 0 | 0 | 8 | 5.5 | lvl 2 | 2 | $25,500 |
+| RiftWalkers | 148,185 | 21,600 | 1 | 0 | 0 | 2 | 4 | lvl 2 | 2 | $15,015 |
+| CosmicForge | 148,350 | 101,600 | 1 | 0 | 0 | 9 | 5 | lvl 1 | 2 | $30,000 |
+| Frostborn | 154,785 | 67,600 | 7 | 1 | 0 | 10 | 7.3 | lvl 2 | 3 | $21,000 |
+| CrimsonOrbit | 148,995 | 38,900 | 1 | 0 | 0 | 4 | 2.3 | lvl 1 | 2 | $27,000 |
+| PhantomCore | 156,485 | 0 | 0 | 0 | 0 | 0 | 4 | lvl 1 | 2 | $8,913 |
+| Celestial | 148,925 | 114,800 | 3 | 0 | 0 | 14 | 6.3 | lvl 1 | 2 | $17,755 |
+| RogueGalaxy | 153,060 | 0 | 0 | 0 | 0 | 0 | 5.3 | lvl 1 | 2 | $12,066 |
+| TitanForge | 141,645 | 19,200 | 0 | 0 | 0 | 2 | 4.5 | lvl 1 | 2 | $7,950 |
 
 ## Day 5
-### Homerton (MAIN, ally of Hoxton)
-- Overview: balance $7,136 → $2,762, net worth $254,314, members 24 (recruited 0, casualties 6), wars 0W/1L, territory 2, objective gear_up
-- Resources: gathered [wood 559, stone 502, iron 93, gold 55, diamonds 62]; consumed [wood 60, stone 60, iron 8, gold 8, diamonds 13]; market purchases $6,000; remaining {"wood":1175,"stone":1270,"iron":459,"gold":139,"diamonds":110}
-- Equipment: made 1 (iron 0, diamond 0, enchanted 0, G-Set 1, God 0), distributed 1, stored 0, lost 11, complete G-Sets 1, God Sets 0, equipped pieces 12
-- Pieces made: gset chestplate (Phantom)
-- Combat: 2 kills, 6 deaths, KD 0.33, potions used 0, kills vs LondonFields x2
-- Auction House: listed 10, sold 8, expired/returned 2, revenue $6,778, spend $3,502; items: diamond_sword $843, diamond_sword $842, diamond_sword $1282, diamond_sword $1253, diamond_sword $1253, diamond_sword $1253, diamond_sword $1253, diamond_sword $1253, diamond_sword $1253, diamond_sword $1253
-- Progression: avg gear tier 0.55, roster stages [starter 22, iron 1, gset 1], infrastructure level 4
-### HollyST (MAIN, ally of Hoxton)
-- Overview: balance $4,832 → $6,621, net worth $331,121, members 24 (recruited 0, casualties 7), wars 0W/1L, territory 2, objective gear_up
-- Resources: gathered [wood 535, stone 482, iron 90, gold 36, diamonds 34]; consumed [wood 46, stone 46, iron 6, gold 0, diamonds 6]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 8
-- Combat: 1 kills, 7 deaths, KD 0.14, potions used 0, kills vs Amhurst x1
-- Auction House: listed 9, sold 8, expired/returned 1, revenue $6,505, spend $4,217; items: diamond_sword $798, diamond_sword $1304, diamond_sword $1193, diamond_sword $1191, diamond_sword $1191, diamond_sword $1191, diamond_sword $1191, diamond_sword $1191, diamond_sword $1191
-- Progression: avg gear tier 0.53, roster stages [starter 23, gset 1], infrastructure level 4
-### Pembury (MAIN, ally of Hoxton)
-- Overview: balance $34,672 → $30,181, net worth $65,835, members 18 (recruited 0, casualties 3), wars 0W/1L, territory 1, objective gear_up
-- Resources: gathered [wood 154, stone 113, iron 213, gold 0, diamonds 3]; consumed [wood 123, stone 92, iron 190, gold 0, diamonds 0]; market purchases $0; remaining {"wood":61,"stone":95,"iron":46,"gold":0,"diamonds":3}
-- Equipment: made 32 (iron 32, diamond 0, enchanted 0, G-Set 0, God 0), distributed 32, stored 0, lost 15, complete G-Sets 0, God Sets 0, equipped pieces 85
-- Pieces made: iron boots, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron weapon, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate, iron leggings, iron boots, iron weapon, iron helmet, iron chestplate … (32 total)
-- Combat: 1 kills, 3 deaths, KD 0.33, potions used 0, kills vs RR x1
-- Auction House: listed 2, sold 0, expired/returned 0, revenue $0, spend $1,668; items: diamond_sword $1153, diamond_sword $1094
-- Progression: avg gear tier 0.97, roster stages [iron 17, starter 1], infrastructure level 1
-### LondonFields (MAIN, enemy of Hoxton)
-- Overview: balance $12,812 → $15,840, net worth $340,669, members 26 (recruited 0, casualties 2), wars 1W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 45, stone 42, iron 11, gold 4, diamonds 9]; consumed [wood 11, stone 11, iron 6, gold 0, diamonds 6]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 20
-- Combat: 6 kills, 2 deaths, KD 3.00, potions used 5, kills vs Homerton x6
-- Auction House: listed 8, sold 8, expired/returned 0, revenue $7,352, spend $4,288; items: diamond_sword $1338, diamond_sword $1338, diamond_sword $1338, diamond_sword $1338, diamond_sword $1338, diamond_sword $1338, diamond_sword $1338, diamond_sword $1338
-- Progression: avg gear tier 0.58, roster stages [gset 1, starter 22, iron 3], infrastructure level 4
-### Amhurst (MAIN, enemy of Hoxton)
-- Overview: balance $4,513 → $8,132, net worth $246,768, members 22 (recruited 0, casualties 1), wars 1W/0L, territory 5, objective gear_up
-- Resources: gathered [wood 528, stone 475, iron 88, gold 52, diamonds 58]; consumed [wood 55, stone 55, iron 8, gold 0, diamonds 8]; market purchases $0; remaining {"wood":1124,"stone":1223,"iron":450,"gold":108,"diamonds":100}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 5, complete G-Sets 0, God Sets 0, equipped pieces 53
-- Combat: 9 kills, 7 deaths, KD 1.29, potions used 8, kills vs HollyST x7
-- Auction House: listed 9, sold 8, expired/returned 1, revenue $6,967, spend $3,466; items: diamond_sword $854, diamond_sword $1281, diamond_sword $1281, diamond_sword $1281, diamond_sword $1281, diamond_sword $1281, diamond_sword $1281, diamond_sword $1281, diamond_sword $1281
-- Progression: avg gear tier 0.81, roster stages [iron 10, starter 11, gset 1], infrastructure level 4
-### BethnalGreen (MAIN, enemy of Hoxton)
-- Overview: balance $25,655 → $8,756, net worth $219,532, members 24 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 147, stone 636, iron 110, gold 73, diamonds 83]; consumed [wood 45, stone 545, iron 92, gold 43, diamonds 31]; market purchases $12,000; remaining {"wood":988,"stone":1103,"iron":427,"gold":121,"diamonds":55}
-- Equipment: made 3 (iron 0, diamond 0, enchanted 0, G-Set 3, God 0), distributed 3, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 47
-- Pieces made: gset chestplate (Phantom), gset boots (Phantom), gset leggings (Phantom)
-- Combat: 4 kills, 6 deaths, KD 0.67, potions used 0
-- Auction House: listed 8, sold 0, expired/returned 0, revenue $0, spend $2,620; items: diamond_sword $1228, diamond_sword $1228, diamond_sword $1228, diamond_sword $1228, diamond_sword $1228, diamond_sword $1228, diamond_sword $1228, diamond_sword $1228
-- Progression: avg gear tier 0.97, roster stages [iron 6, starter 12, gset 1, diamond 5], infrastructure level 4
-### RR (MAIN, enemy of Hoxton)
-- Overview: balance $5,713 → $4,003, net worth $286,322, members 23 (recruited 0, casualties 1), wars 1W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 676, stone 611, iron 106, gold 44, diamonds 56]; consumed [wood 68, stone 68, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":1760,"stone":1786,"iron":559,"gold":182,"diamonds":153}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 4, complete G-Sets 1, God Sets 0, equipped pieces 38
-- Combat: 3 kills, 1 deaths, KD 3.00, potions used 4, kills vs Pembury x3
-- Auction House: listed 4, sold 0, expired/returned 0, revenue $0, spend $3,481; items: diamond_sword $1142, diamond_sword $1142, diamond_sword $1142, diamond_sword $1142
-- Progression: avg gear tier 0.71, roster stages [gset 1, starter 15, iron 7], infrastructure level 4
-### Kingsmead (MAIN, enemy of Hoxton)
-- Overview: balance $6,571 → $10,038, net worth $376,416, members 28 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 7, stone 7, iron 8, gold 0, diamonds 8]; consumed [wood 7, stone 7, iron 8, gold 0, diamonds 8]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 34
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 8, expired/returned 0, revenue $7,057, spend $3,421; items: diamond_sword $1298, diamond_sword $1298, diamond_sword $1298, diamond_sword $1298, diamond_sword $1298, diamond_sword $1298, diamond_sword $1298, diamond_sword $1298
-- Progression: avg gear tier 0.72, roster stages [starter 21, diamond 1, iron 4, gset 1, enchanted 1], infrastructure level 4
-### VoidLegion
-- Overview: balance $49,932 → $6,055, net worth $228,122, members 30 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 514, stone 633, iron 109, gold 58, diamonds 71]; consumed [wood 53, stone 553, iron 93, gold 75, diamonds 58]; market purchases $32,000; remaining {"wood":1951,"stone":1628,"iron":527,"gold":146,"diamonds":13}
-- Equipment: made 13 (iron 0, diamond 5, enchanted 4, G-Set 3, God 1), distributed 13, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 50
-- Pieces made: diamond leggings, diamond helmet, enchanted helmet, diamond leggings, gset helmet (Engineer), enchanted leggings, gset leggings (Engineer), diamond boots, god helmet (Engineer), enchanted boots, gset boots (Engineer), diamond chestplate, enchanted chestplate
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 6, sold 0, expired/returned 0, revenue $0, spend $3,391; items: diamond_sword $1249, diamond_sword $1249, diamond_sword $1249, diamond_sword $1249, diamond_sword $1249, diamond_sword $1249
-- Progression: avg gear tier 0.90, roster stages [diamond 6, starter 17, iron 6, gset 1], infrastructure level 3
-### SolarOrder
-- Overview: balance $8,619 → $12,370, net worth $381,209, members 28 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 4, stone 4, iron 4, gold 0, diamonds 4]; consumed [wood 4, stone 4, iron 6, gold 0, diamonds 6]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":598,"gold":200,"diamonds":198}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 44
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 9, sold 8, expired/returned 3, revenue $7,278, spend $3,362; items: diamond_sword $889, diamond_sword $888, diamond_sword $888, diamond_sword $1281, diamond_sword $1330, diamond_sword $1330, diamond_sword $1330, diamond_sword $1330, diamond_sword $1330
-- Progression: avg gear tier 0.71, roster stages [starter 19, iron 7, diamond 1, gset 1], infrastructure level 4
-### NebulaKings
-- Overview: balance $12,477 → $8,839, net worth $347,522, members 26 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 335, stone 300, iron 52, gold 24, diamonds 18]; consumed [wood 30, stone 30, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 30
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 1, sold 0, expired/returned 0, revenue $0, spend $3,466; items: diamond_sword $1172
-- Progression: avg gear tier 0.66, roster stages [iron 4, starter 20, diamond 1, gset 1], infrastructure level 4
-### Eclipse
-- Overview: balance $9,183 → $11,399, net worth $266,210, members 24 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 519, stone 463, iron 81, gold 43, diamonds 32]; consumed [wood 46, stone 46, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":925,"stone":1044,"iron":416,"gold":119,"diamonds":137}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 28
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 2, sold 7, expired/returned 3, revenue $5,794, spend $3,410; items: diamond_sword $805, diamond_sword $804
-- Progression: avg gear tier 0.65, roster stages [gset 1, starter 18, iron 5], infrastructure level 4
-### Starfall
-- Overview: balance $12,495 → $8,548, net worth $146,103, members 22 (recruited 0, casualties 5), wars 0W/1L, territory 2, objective gear_up
-- Resources: gathered [wood 344, stone 305, iron 55, gold 24, diamonds 30]; consumed [wood 38, stone 38, iron 3, gold 5, diamonds 8]; market purchases $0; remaining {"wood":539,"stone":701,"iron":350,"gold":21,"diamonds":27}
-- Equipment: made 3 (iron 0, diamond 1, enchanted 2, G-Set 0, God 0), distributed 3, stored 0, lost 25, complete G-Sets 0, God Sets 0, equipped pieces 32
-- Pieces made: enchanted chestplate, diamond chestplate, enchanted chestplate
-- Combat: 3 kills, 5 deaths, KD 0.60, potions used 0, kills vs RiftWalkers x3
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $2,498
-- Progression: avg gear tier 0.74, roster stages [enchanted 2, starter 15, iron 5], infrastructure level 3
-### IronComets
-- Overview: balance $10,246 → $6,651, net worth $224,984, members 20 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 198, stone 449, iron 79, gold 52, diamonds 42]; consumed [wood 39, stone 39, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":460,"stone":640,"iron":337,"gold":84,"diamonds":108}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 56
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $3,426
-- Progression: avg gear tier 0.88, roster stages [gset 1, starter 8, iron 11], infrastructure level 4
-### NightRaid
-- Overview: balance $25,720 → $2,497, net worth $147,862, members 18 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 131, stone 311, iron 53, gold 35, diamonds 49]; consumed [wood 33, stone 283, iron 47, gold 29, diamonds 34]; market purchases $18,000; remaining {"wood":194,"stone":194,"iron":252,"gold":6,"diamonds":19}
-- Equipment: made 7 (iron 0, diamond 3, enchanted 1, G-Set 3, God 0), distributed 7, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 90
-- Pieces made: enchanted leggings, diamond chestplate, gset leggings (Engineer), diamond leggings, gset boots (Engineer), diamond boots, gset helmet (Phantom)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $1,647
-- Progression: avg gear tier 1.27, roster stages [diamond 1, iron 15, gset 1, enchanted 1], infrastructure level 2
-### AstralWolves
-- Overview: balance $14,507 → $3,687, net worth $132,134, members 16 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 30, stone 324, iron 56, gold 39, diamonds 42]; consumed [wood 26, stone 276, iron 47, gold 30, diamonds 25]; market purchases $6,000; remaining {"wood":105,"stone":208,"iron":255,"gold":11,"diamonds":19}
-- Equipment: made 8 (iron 0, diamond 3, enchanted 3, G-Set 2, God 0), distributed 8, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 69
-- Pieces made: gset boots (Engineer), gset helmet (Phantom), diamond boots, enchanted helmet, diamond leggings, diamond chestplate, enchanted chestplate, enchanted leggings
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $1,668
-- Progression: avg gear tier 1.23, roster stages [enchanted 3, iron 11, starter 2], infrastructure level 3
-### NovaGuard
-- Overview: balance $3,902 → $6,510, net worth $293,644, members 22 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 645, stone 580, iron 103, gold 50, diamonds 62]; consumed [wood 63, stone 63, iron 2, gold 0, diamonds 2]; market purchases $0; remaining {"wood":1454,"stone":1516,"iron":507,"gold":159,"diamonds":164}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 61
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 8, expired/returned 8, revenue $6,360, spend $3,575; items: diamond_sword $799, diamond_sword $798, diamond_sword $795, diamond_sword $795, diamond_sword $794, diamond_sword $794, diamond_sword $793, diamond_sword $792
-- Progression: avg gear tier 0.86, roster stages [iron 12, starter 9, gset 1], infrastructure level 4
-### DarkMatter
-- Overview: balance $6,133 → $2,418, net worth $253,684, members 21 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 546, stone 487, iron 88, gold 58, diamonds 55]; consumed [wood 62, stone 62, iron 5, gold 12, diamonds 15]; market purchases $6,000; remaining {"wood":1315,"stone":1390,"iron":483,"gold":141,"diamonds":116}
-- Equipment: made 3 (iron 0, diamond 1, enchanted 1, G-Set 1, God 0), distributed 3, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 67
-- Pieces made: diamond chestplate, enchanted chestplate, gset leggings (Engineer)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 1, sold 8, expired/returned 0, revenue $6,867, spend $2,527; items: diamond_sword $848
-- Progression: avg gear tier 0.88, roster stages [enchanted 1, iron 13, starter 7], infrastructure level 4
-### SkyReapers
-- Overview: balance $4,643 → $1,514, net worth $135,695, members 19 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 216, stone 447, iron 60, gold 38, diamonds 46]; consumed [wood 38, stone 538, iron 82, gold 40, diamonds 17]; market purchases $0; remaining {"wood":320,"stone":118,"iron":233,"gold":3,"diamonds":33}
-- Equipment: made 3 (iron 0, diamond 1, enchanted 2, G-Set 0, God 0), distributed 3, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 73
-- Pieces made: enchanted chestplate, diamond leggings, enchanted leggings
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $1,705
-- Progression: avg gear tier 1.05, roster stages [iron 12, starter 5, enchanted 1, gset 1], infrastructure level 3
-### Obsidian
-- Overview: balance $2,892 → $6,141, net worth $209,923, members 21 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 573, stone 511, iron 91, gold 48, diamonds 43]; consumed [wood 53, stone 53, iron 2, gold 0, diamonds 2]; market purchases $0; remaining {"wood":1222,"stone":1312,"iron":467,"gold":140,"diamonds":78}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 64
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 5, sold 8, expired/returned 5, revenue $6,885, spend $3,465; items: diamond_sword $855, diamond_sword $852, diamond_sword $850, diamond_sword $846, diamond_sword $846
-- Progression: avg gear tier 0.92, roster stages [diamond 1, iron 11, starter 8, gset 1], infrastructure level 4
-### RiftWalkers
-- Overview: balance $9,247 → $4,802, net worth $189,893, members 23 (recruited 0, casualties 3), wars 1W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 583, stone 524, iron 99, gold 54, diamonds 50]; consumed [wood 58, stone 58, iron 6, gold 13, diamonds 16]; market purchases $6,000; remaining {"wood":1424,"stone":1488,"iron":502,"gold":132,"diamonds":53}
-- Equipment: made 3 (iron 0, diamond 1, enchanted 1, G-Set 1, God 0), distributed 3, stored 0, lost 15, complete G-Sets 0, God Sets 0, equipped pieces 50
-- Pieces made: diamond leggings, enchanted leggings, gset chestplate (Phantom)
-- Combat: 5 kills, 3 deaths, KD 1.67, potions used 9, kills vs Starfall x5
-- Auction House: listed 3, sold 8, expired/returned 0, revenue $6,659, spend $3,488; items: diamond_sword $829, diamond_sword $828, diamond_sword $827
-- Progression: avg gear tier 0.82, roster stages [iron 11, starter 11, gset 1], infrastructure level 4
-### CosmicForge
-- Overview: balance $17,005 → $4,000, net worth $96,348, members 16 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 137, stone 277, iron 71, gold 25, diamonds 22]; consumed [wood 31, stone 31, iron 6, gold 24, diamonds 23]; market purchases $6,000; remaining {"wood":200,"stone":396,"iron":292,"gold":3,"diamonds":1}
-- Equipment: made 9 (iron 0, diamond 3, enchanted 4, G-Set 2, God 0), distributed 9, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 80
-- Pieces made: gset helmet (Engineer), enchanted leggings, diamond boots, enchanted boots, diamond leggings, enchanted leggings, gset boots (Engineer), diamond helmet, enchanted helmet
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $3,374
-- Progression: avg gear tier 1.15, roster stages [enchanted 1, iron 14, diamond 1], infrastructure level 2
-### Frostborn
-- Overview: balance $6,344 → $5,088, net worth $263,865, members 22 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 684, stone 617, iron 110, gold 48, diamonds 37]; consumed [wood 48, stone 48, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":1630,"stone":1673,"iron":538,"gold":173,"diamonds":179}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 25
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 3, sold 3, expired/returned 4, revenue $2,489, spend $3,568; items: diamond_sword $831, diamond_sword $830, diamond_sword $828
-- Progression: avg gear tier 0.58, roster stages [enchanted 1, starter 18, iron 3], infrastructure level 4
-### CrimsonOrbit
-- Overview: balance $5,519 → $2,014, net worth $288,255, members 21 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 669, stone 603, iron 107, gold 51, diamonds 70]; consumed [wood 62, stone 62, iron 3, gold 6, diamonds 12]; market purchases $6,000; remaining {"wood":1812,"stone":1835,"iron":569,"gold":187,"diamonds":189}
-- Equipment: made 2 (iron 0, diamond 1, enchanted 0, G-Set 1, God 0), distributed 2, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 19
-- Pieces made: diamond chestplate, gset boots (Engineer)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 6, expired/returned 2, revenue $5,521, spend $1,806
-- Progression: avg gear tier 0.56, roster stages [enchanted 1, starter 18, iron 2], infrastructure level 4
-### PhantomCore
-- Overview: balance $3,111 → $2,143, net worth $193,129, members 23 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 611, stone 551, iron 96, gold 54, diamonds 37]; consumed [wood 48, stone 48, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":1750,"stone":1780,"iron":557,"gold":179,"diamonds":71}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 50
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $922
-- Progression: avg gear tier 0.72, roster stages [iron 10, starter 12, diamond 1], infrastructure level 4
-### Celestial
-- Overview: balance $2,204 → $2,204, net worth $153,824, members 16 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 208, stone 317, iron 54, gold 29, diamonds 50]; consumed [wood 29, stone 529, iron 80, gold 30, diamonds 10]; market purchases $0; remaining {"wood":314,"stone":10,"iron":232,"gold":32,"diamonds":81}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 77
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 1.10, roster stages [iron 15, enchanted 1], infrastructure level 3
-### RogueGalaxy
-- Overview: balance $8,121 → $4,452, net worth $152,125, members 19 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 269, stone 427, iron 75, gold 46, diamonds 37]; consumed [wood 40, stone 40, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":539,"stone":700,"iron":350,"gold":78,"diamonds":83}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 52
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $3,496
-- Progression: avg gear tier 0.82, roster stages [iron 11, starter 7, diamond 1], infrastructure level 4
-### TitanForge
-- Overview: balance $6,873 → $3,237, net worth $149,187, members 18 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 161, stone 427, iron 75, gold 37, diamonds 44]; consumed [wood 33, stone 33, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":424,"stone":607,"iron":331,"gold":83,"diamonds":88}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 55
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $3,464
-- Progression: avg gear tier 0.86, roster stages [enchanted 1, starter 7, iron 10], infrastructure level 4
+
+| Faction | XP ground | XP spent | Envoys | Bosses | KOTH | Books applied | Warzone h | Base | Spawners | Vault |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Homerton | 154,915 | 37,400 | 1 | 0 | 0 | 9 | 6.5 | lvl 4 | 2 | $59,111 |
+| HollyST | 232,955 | 191,100 | 5 | 1 | 0 | 43 | 4.8 | lvl 4 | 4 | $126,722 |
+| Pembury | 154,550 | 22,800 | 3 | 0 | 0 | 6 | 4.5 | lvl 4 | 2 | $20,119 |
+| LondonFields | 200,880 | 47,300 | 3 | 0 | 1 | 7 | 4.8 | lvl 4 | 3 | $79,120 |
+| Amhurst | 155,475 | 56,100 | 4 | 1 | 0 | 12 | 7 | lvl 4 | 2 | $52,760 |
+| BethnalGreen | 155,095 | 49,600 | 7 | 2 | 2 | 10 | 6.8 | lvl 4 | 2 | $20,598 |
+| RR | 154,535 | 4,000 | 3 | 0 | 0 | 1 | 3.5 | lvl 3 | 2 | $17,500 |
+| Kingsmead | 154,280 | 31,200 | 0 | 0 | 0 | 6 | 4.3 | lvl 4 | 2 | $24,981 |
+| VoidLegion | 154,490 | 10,000 | 2 | 0 | 0 | 4 | 6 | lvl 4 | 2 | $27,736 |
+| SolarOrder | 155,195 | 21,200 | 5 | 0 | 1 | 5 | 5.8 | lvl 4 | 2 | $39,500 |
+| NebulaKings | 154,545 | 10,800 | 2 | 0 | 0 | 2 | 5 | lvl 3 | 2 | $24,146 |
+| Eclipse | 233,100 | 55,100 | 4 | 0 | 0 | 8 | 6.8 | lvl 4 | 4 | $17,598 |
+| Starfall | 155,140 | 31,600 | 1 | 0 | 0 | 5 | 4.5 | lvl 2 | 2 | $19,457 |
+| IronComets | 153,995 | 14,400 | 0 | 0 | 0 | 0 | 0.8 | lvl 3 | 2 | $19,490 |
+| NightRaid | 153,150 | 32,100 | 4 | 0 | 0 | 9 | 4 | lvl 3 | 2 | $10,607 |
+| AstralWolves | 156,495 | 34,700 | 3 | 0 | 0 | 14 | 4 | lvl 2 | 2 | $26,854 |
+| NovaGuard | 233,195 | 21,000 | 5 | 0 | 0 | 3 | 4.5 | lvl 2 | 3 | $27,500 |
+| DarkMatter | 155,810 | 42,000 | 2 | 0 | 0 | 3 | 5.5 | lvl 2 | 2 | $19,277 |
+| SkyReapers | 156,815 | 45,000 | 0 | 0 | 0 | 6 | 3.3 | lvl 3 | 2 | $18,393 |
+| Obsidian | 148,255 | 176,400 | 6 | 0 | 0 | 19 | 7.3 | lvl 2 | 2 | $25,500 |
+| RiftWalkers | 156,165 | 58,800 | 6 | 0 | 0 | 13 | 7.3 | lvl 2 | 2 | $15,015 |
+| CosmicForge | 154,650 | 82,700 | 4 | 0 | 0 | 9 | 6.5 | lvl 1 | 2 | $30,000 |
+| Frostborn | 140,570 | 131,300 | 0 | 0 | 0 | 14 | 3 | lvl 2 | 3 | $21,000 |
+| CrimsonOrbit | 148,995 | 102,900 | 5 | 0 | 0 | 10 | 5.3 | lvl 1 | 2 | $27,000 |
+| PhantomCore | 149,690 | 4,800 | 2 | 0 | 0 | 2 | 3 | lvl 1 | 2 | $8,913 |
+| Celestial | 157,460 | 125,600 | 2 | 0 | 0 | 15 | 5.3 | lvl 1 | 2 | $17,755 |
+| RogueGalaxy | 154,540 | 0 | 0 | 0 | 0 | 0 | 6 | lvl 1 | 2 | $12,066 |
+| TitanForge | 140,375 | 88,800 | 1 | 0 | 0 | 4 | 6.5 | lvl 1 | 2 | $7,950 |
 
 ## Day 6
-### Homerton (MAIN, ally of Hoxton)
-- Overview: balance $2,762 → $11,954, net worth $316,811, members 24 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 581, stone 520, iron 95, gold 38, diamonds 57]; consumed [wood 58, stone 58, iron 8, gold 0, diamonds 8]; market purchases $0; remaining {"wood":1698,"stone":1732,"iron":546,"gold":177,"diamonds":159}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 12
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 9, sold 12, expired/returned 0, revenue $17,585, spend $7,997; items: diamond_sword $1740, diamond_sword $1893, diamond_sword $1960, diamond_sword $1939, diamond_sword $1939, diamond_sword $1939, diamond_sword $1939, diamond_sword $1939, diamond_sword $2220
-- Progression: avg gear tier 0.55, roster stages [starter 22, iron 1, gset 1], infrastructure level 4
-### HollyST (MAIN, ally of Hoxton)
-- Overview: balance $6,621 → $12,925, net worth $337,425, members 24 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 4, stone 4, iron 6, gold 0, diamonds 6]; consumed [wood 4, stone 4, iron 6, gold 0, diamonds 6]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 8
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 11, expired/returned 0, revenue $15,144, spend $8,422; items: diamond_sword $1844, diamond_sword $1815, diamond_sword $1842, diamond_sword $1842, diamond_sword $1842, diamond_sword $1842, diamond_sword $1842, diamond_sword $1842
-- Progression: avg gear tier 0.53, roster stages [starter 23, gset 1], infrastructure level 4
-### Pembury (MAIN, ally of Hoxton)
-- Overview: balance $30,181 → $31,840, net worth $81,317, members 18 (recruited 0, casualties 0), wars 0W/0L, territory 1, objective gear_up
-- Resources: gathered [wood 144, stone 177, iron 145, gold 19, diamonds 22]; consumed [wood 114, stone 154, iron 18, gold 17, diamonds 25]; market purchases $0; remaining {"wood":91,"stone":118,"iron":173,"gold":2,"diamonds":0}
-- Equipment: made 6 (iron 0, diamond 3, enchanted 3, G-Set 0, God 0), distributed 6, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 85
-- Pieces made: diamond helmet, enchanted helmet, diamond leggings, enchanted leggings, diamond boots, enchanted boots
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 4, sold 6, expired/returned 0, revenue $9,019, spend $4,735; items: diamond_sword $1693, diamond_sword $1693, diamond_sword $1693, diamond_sword $1693
-- Progression: avg gear tier 1.01, roster stages [iron 16, starter 1, diamond 1], infrastructure level 2
-### LondonFields (MAIN, enemy of Hoxton)
-- Overview: balance $15,840 → $1,611, net worth $356,440, members 26 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 7, stone 7, iron 6, gold 8, diamonds 10]; consumed [wood 7, stone 7, iron 6, gold 8, diamonds 10]; market purchases $14,000; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 1 (iron 0, diamond 0, enchanted 0, G-Set 0, God 1), distributed 1, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 20
-- Pieces made: god helmet (Engineer)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 8, expired/returned 0, revenue $10,704, spend $8,034; items: diamond_sword $2070, diamond_sword $2070, diamond_sword $2070, diamond_sword $2070, diamond_sword $2070, diamond_sword $2070, diamond_sword $2070, diamond_sword $2070
-- Progression: avg gear tier 0.58, roster stages [gset 1, starter 22, iron 3], infrastructure level 4
-### Amhurst (MAIN, enemy of Hoxton)
-- Overview: balance $8,132 → $3,948, net worth $307,599, members 22 (recruited 0, casualties 0), wars 0W/0L, territory 5, objective gear_up
-- Resources: gathered [wood 540, stone 483, iron 91, gold 52, diamonds 57]; consumed [wood 56, stone 56, iron 8, gold 8, diamonds 13]; market purchases $6,000; remaining {"wood":1608,"stone":1650,"iron":533,"gold":152,"diamonds":144}
-- Equipment: made 1 (iron 0, diamond 0, enchanted 0, G-Set 1, God 0), distributed 1, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 53
-- Pieces made: gset chestplate (Phantom)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 8, expired/returned 0, revenue $10,248, spend $6,795; items: diamond_sword $1982, diamond_sword $1982, diamond_sword $1982, diamond_sword $1982, diamond_sword $1982, diamond_sword $1982, diamond_sword $1982, diamond_sword $1982
-- Progression: avg gear tier 0.81, roster stages [iron 10, starter 11, gset 1], infrastructure level 4
-### BethnalGreen (MAIN, enemy of Hoxton)
-- Overview: balance $8,756 → $10,114, net worth $291,605, members 24 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 467, stone 416, iron 79, gold 36, diamonds 79]; consumed [wood 42, stone 42, iron 6, gold 0, diamonds 6]; market purchases $0; remaining {"wood":1413,"stone":1477,"iron":500,"gold":157,"diamonds":128}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 47
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 8, expired/returned 0, revenue $9,824, spend $8,067; items: diamond_sword $1899, diamond_sword $1899, diamond_sword $1899, diamond_sword $1899, diamond_sword $1899, diamond_sword $1899, diamond_sword $1899, diamond_sword $1899
-- Progression: avg gear tier 0.97, roster stages [iron 6, starter 12, gset 1, diamond 5], infrastructure level 4
-### RR (MAIN, enemy of Hoxton)
-- Overview: balance $4,003 → $1,985, net worth $328,514, members 23 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 293, stone 267, iron 41, gold 18, diamonds 47]; consumed [wood 53, stone 53, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 38
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 5, sold 4, expired/returned 0, revenue $4,568, spend $6,275; items: diamond_sword $1767, diamond_sword $1767, diamond_sword $1767, diamond_sword $1767, diamond_sword $1767
-- Progression: avg gear tier 0.71, roster stages [gset 1, starter 15, iron 7], infrastructure level 4
-### Kingsmead (MAIN, enemy of Hoxton)
-- Overview: balance $10,038 → $9,010, net worth $375,388, members 28 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 4, stone 4, iron 4, gold 0, diamonds 4]; consumed [wood 4, stone 4, iron 4, gold 0, diamonds 4]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 34
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 8, expired/returned 0, revenue $10,384, spend $10,872; items: diamond_sword $2008, diamond_sword $2008, diamond_sword $2008, diamond_sword $2008, diamond_sword $2008, diamond_sword $2008, diamond_sword $2008, diamond_sword $2008
-- Progression: avg gear tier 0.72, roster stages [starter 21, diamond 1, iron 4, gset 1, enchanted 1], infrastructure level 4
-### VoidLegion
-- Overview: balance $6,055 → $3,270, net worth $295,902, members 30 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 104, stone 427, iron 87, gold 60, diamonds 72]; consumed [wood 55, stone 55, iron 14, gold 8, diamonds 19]; market purchases $6,000; remaining {"wood":2000,"stone":2000,"iron":600,"gold":198,"diamonds":66}
-- Equipment: made 1 (iron 0, diamond 0, enchanted 0, G-Set 1, God 0), distributed 1, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 50
-- Pieces made: gset chestplate (Engineer)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 10, sold 8, expired/returned 0, revenue $9,992, spend $5,219; items: diamond_sword $1249, diamond_sword $1249, diamond_sword $1932, diamond_sword $1932, diamond_sword $1932, diamond_sword $1932, diamond_sword $1932, diamond_sword $1932, diamond_sword $1932, diamond_sword $1932
-- Progression: avg gear tier 0.90, roster stages [diamond 6, starter 17, iron 6, gset 1], infrastructure level 4
-### SolarOrder
-- Overview: balance $12,370 → $12,660, net worth $383,179, members 28 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 5, stone 5, iron 10, gold 0, diamonds 10]; consumed [wood 5, stone 5, iron 8, gold 0, diamonds 8]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 44
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 10, sold 8, expired/returned 0, revenue $10,591, spend $9,813; items: diamond_sword $1330, diamond_sword $1330, diamond_sword $2058, diamond_sword $2058, diamond_sword $2058, diamond_sword $2058, diamond_sword $2058, diamond_sword $2058, diamond_sword $2058, diamond_sword $2058
-- Progression: avg gear tier 0.71, roster stages [starter 19, iron 7, diamond 1, gset 1], infrastructure level 4
-### NebulaKings
-- Overview: balance $8,839 → $3,199, net worth $341,882, members 26 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 0, stone 0, iron 0, gold 0, diamonds 0]; consumed [wood 0, stone 0, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 30
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 4, expired/returned 0, revenue $4,688, spend $9,839; items: diamond_sword $1172, diamond_sword $1172, diamond_sword $1172, diamond_sword $1812, diamond_sword $1812, diamond_sword $1812, diamond_sword $1812, diamond_sword $1812
-- Progression: avg gear tier 0.66, roster stages [iron 4, starter 20, diamond 1, gset 1], infrastructure level 4
-### Eclipse
-- Overview: balance $11,399 → $6,714, net worth $297,415, members 24 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 523, stone 469, iron 82, gold 38, diamonds 28]; consumed [wood 45, stone 45, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":1403,"stone":1468,"iron":498,"gold":157,"diamonds":165}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 28
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 2, expired/returned 0, revenue $2,596, spend $6,937; items: diamond_sword $1207, diamond_sword $1389, diamond_sword $1868, diamond_sword $1868, diamond_sword $1868, diamond_sword $1868, diamond_sword $1868, diamond_sword $2139
-- Progression: avg gear tier 0.65, roster stages [gset 1, starter 18, iron 5], infrastructure level 4
-### Starfall
-- Overview: balance $8,548 → $3,967, net worth $166,292, members 22 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 248, stone 436, iron 60, gold 28, diamonds 29]; consumed [wood 39, stone 539, iron 80, gold 38, diamonds 15]; market purchases $6,000; remaining {"wood":748,"stone":598,"iron":330,"gold":11,"diamonds":41}
-- Equipment: made 1 (iron 0, diamond 0, enchanted 0, G-Set 1, God 0), distributed 1, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 32
-- Pieces made: gset chestplate (Engineer)
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 2, sold 2, expired/returned 0, revenue $2,719, spend $0; items: diamond_sword $1068, diamond_sword $1651
-- Progression: avg gear tier 0.77, roster stages [enchanted 1, starter 15, iron 5, gset 1], infrastructure level 3
-### IronComets
-- Overview: balance $6,651 → $3,910, net worth $255,308, members 20 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 440, stone 391, iron 69, gold 33, diamonds 27]; consumed [wood 40, stone 40, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":860,"stone":991,"iron":406,"gold":117,"diamonds":135}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 56
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $2,611
-- Progression: avg gear tier 0.88, roster stages [gset 1, starter 8, iron 11], infrastructure level 4
-### NightRaid
-- Overview: balance $2,497 → $2,497, net worth $191,542, members 18 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 93, stone 283, iron 49, gold 33, diamonds 44]; consumed [wood 31, stone 31, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":256,"stone":446,"iron":301,"gold":39,"diamonds":63}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 90
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 1.27, roster stages [diamond 1, iron 15, gset 1, enchanted 1], infrastructure level 3
-### AstralWolves
-- Overview: balance $3,687 → $2,488, net worth $186,975, members 16 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 150, stone 244, iron 42, gold 47, diamonds 57]; consumed [wood 26, stone 26, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":229,"stone":426,"iron":297,"gold":58,"diamonds":76}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 69
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $1,142
-- Progression: avg gear tier 1.23, roster stages [enchanted 3, iron 11, starter 2], infrastructure level 3
-### NovaGuard
-- Overview: balance $6,510 → $2,696, net worth $333,650, members 22 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 600, stone 538, iron 93, gold 41, diamonds 36]; consumed [wood 54, stone 54, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 61
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $3,634
-- Progression: avg gear tier 0.86, roster stages [iron 12, starter 9, gset 1], infrastructure level 4
-### DarkMatter
-- Overview: balance $2,418 → $2,418, net worth $312,774, members 21 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 574, stone 520, iron 87, gold 45, diamonds 55]; consumed [wood 61, stone 61, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":1828,"stone":1849,"iron":570,"gold":186,"diamonds":171}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 67
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.88, roster stages [enchanted 1, iron 13, starter 7], infrastructure level 4
-### SkyReapers
-- Overview: balance $1,514 → $1,514, net worth $183,050, members 19 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 75, stone 464, iron 86, gold 48, diamonds 43]; consumed [wood 38, stone 38, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":357,"stone":544,"iron":319,"gold":51,"diamonds":76}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 73
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 1.05, roster stages [iron 12, starter 5, enchanted 1, gset 1], infrastructure level 4
-### Obsidian
-- Overview: balance $6,141 → $2,140, net worth $254,797, members 21 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 603, stone 538, iron 95, gold 42, diamonds 42]; consumed [wood 53, stone 53, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":1772,"stone":1797,"iron":562,"gold":182,"diamonds":120}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 64
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $3,812
-- Progression: avg gear tier 0.92, roster stages [diamond 1, iron 11, starter 8, gset 1], infrastructure level 4
-### RiftWalkers
-- Overview: balance $4,802 → $2,112, net worth $243,198, members 23 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 599, stone 540, iron 92, gold 48, diamonds 50]; consumed [wood 58, stone 58, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":1965,"stone":1970,"iron":594,"gold":180,"diamonds":103}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 50
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $2,562
-- Progression: avg gear tier 0.82, roster stages [iron 11, starter 11, gset 1], infrastructure level 4
-### CosmicForge
-- Overview: balance $4,000 → $1,512, net worth $115,175, members 16 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 135, stone 320, iron 46, gold 23, diamonds 23]; consumed [wood 30, stone 280, iron 40, gold 10, diamonds 0]; market purchases $0; remaining {"wood":305,"stone":436,"iron":298,"gold":16,"diamonds":24}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 80
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $2,370
-- Progression: avg gear tier 1.15, roster stages [enchanted 1, iron 14, diamond 1], infrastructure level 3
-### Frostborn
-- Overview: balance $5,088 → $2,315, net worth $287,907, members 22 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 398, stone 355, iron 62, gold 27, diamonds 21]; consumed [wood 28, stone 28, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 25
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $2,642
-- Progression: avg gear tier 0.58, roster stages [enchanted 1, starter 18, iron 3], infrastructure level 4
-### CrimsonOrbit
-- Overview: balance $2,014 → $2,014, net worth $302,010, members 21 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 206, stone 183, iron 31, gold 13, diamonds 11]; consumed [wood 18, stone 18, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 19
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.56, roster stages [enchanted 1, starter 18, iron 2], infrastructure level 4
-### PhantomCore
-- Overview: balance $2,143 → $2,143, net worth $227,549, members 23 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 298, stone 268, iron 43, gold 21, diamonds 34]; consumed [wood 48, stone 48, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":105}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 50
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.72, roster stages [iron 10, starter 12, diamond 1], infrastructure level 4
-### Celestial
-- Overview: balance $2,204 → $2,204, net worth $182,549, members 16 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 60, stone 503, iron 76, gold 37, diamonds 22]; consumed [wood 28, stone 28, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":346,"stone":485,"iron":308,"gold":69,"diamonds":103}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 77
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 1.10, roster stages [iron 15, enchanted 1], infrastructure level 4
-### RogueGalaxy
-- Overview: balance $4,452 → $1,798, net worth $187,131, members 19 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 378, stone 344, iron 59, gold 27, diamonds 35]; consumed [wood 36, stone 36, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":881,"stone":1008,"iron":409,"gold":105,"diamonds":118}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 52
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $2,529
-- Progression: avg gear tier 0.82, roster stages [iron 11, starter 7, diamond 1], infrastructure level 4
-### TitanForge
-- Overview: balance $3,237 → $1,922, net worth $191,577, members 18 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 391, stone 348, iron 60, gold 29, diamonds 42]; consumed [wood 34, stone 34, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":781,"stone":921,"iron":391,"gold":112,"diamonds":130}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 55
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $1,253
-- Progression: avg gear tier 0.86, roster stages [enchanted 1, starter 7, iron 10], infrastructure level 4
+
+| Faction | XP ground | XP spent | Envoys | Bosses | KOTH | Books applied | Warzone h | Base | Spawners | Vault |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Homerton | 154,445 | 27,600 | 5 | 0 | 0 | 13 | 4.3 | lvl 4 | 2 | $59,111 |
+| HollyST | 233,295 | 176,000 | 6 | 2 | 2 | 29 | 4.5 | lvl 4 | 4 | $126,722 |
+| Pembury | 155,530 | 20,500 | 0 | 0 | 0 | 8 | 4.5 | lvl 4 | 2 | $20,119 |
+| LondonFields | 232,360 | 53,700 | 1 | 0 | 0 | 7 | 5.5 | lvl 4 | 3 | $79,120 |
+| Amhurst | 155,865 | 98,900 | 4 | 0 | 0 | 15 | 6.3 | lvl 4 | 2 | $52,760 |
+| BethnalGreen | 154,220 | 65,700 | 6 | 1 | 0 | 17 | 4.3 | lvl 4 | 2 | $20,598 |
+| RR | 154,865 | 101,800 | 1 | 0 | 0 | 7 | 3.5 | lvl 3 | 2 | $17,500 |
+| Kingsmead | 155,335 | 24,000 | 4 | 0 | 0 | 8 | 6.5 | lvl 4 | 2 | $24,981 |
+| VoidLegion | 155,665 | 18,400 | 2 | 0 | 0 | 5 | 5.5 | lvl 4 | 2 | $27,736 |
+| SolarOrder | 154,035 | 57,600 | 8 | 0 | 0 | 9 | 7 | lvl 4 | 2 | $39,500 |
+| NebulaKings | 155,600 | 62,300 | 2 | 0 | 0 | 14 | 4.3 | lvl 3 | 2 | $24,146 |
+| Eclipse | 277,955 | 43,700 | 6 | 0 | 1 | 6 | 4.8 | lvl 4 | 4 | $17,598 |
+| Starfall | 155,795 | 22,200 | 2 | 0 | 0 | 6 | 3.3 | lvl 2 | 2 | $19,457 |
+| IronComets | 154,655 | 10,400 | 2 | 0 | 0 | 4 | 3.3 | lvl 3 | 2 | $19,490 |
+| NightRaid | 155,865 | 82,400 | 3 | 0 | 0 | 18 | 3.8 | lvl 3 | 2 | $10,607 |
+| AstralWolves | 155,385 | 161,100 | 6 | 0 | 0 | 19 | 5.8 | lvl 2 | 2 | $26,854 |
+| NovaGuard | 233,685 | 76,600 | 6 | 0 | 0 | 9 | 6.5 | lvl 2 | 3 | $27,500 |
+| DarkMatter | 156,740 | 83,000 | 1 | 0 | 0 | 7 | 4.8 | lvl 2 | 2 | $19,277 |
+| SkyReapers | 151,455 | 52,000 | 2 | 0 | 0 | 4 | 6.3 | lvl 3 | 2 | $18,393 |
+| Obsidian | 154,325 | 72,700 | 4 | 0 | 0 | 22 | 6.3 | lvl 2 | 2 | $25,500 |
+| RiftWalkers | 147,900 | 181,900 | 2 | 0 | 0 | 14 | 3.8 | lvl 2 | 2 | $15,015 |
+| CosmicForge | 155,105 | 14,600 | 0 | 0 | 0 | 3 | 4.5 | lvl 1 | 2 | $30,000 |
+| Frostborn | 209,370 | 47,500 | 1 | 1 | 1 | 10 | 3.3 | lvl 2 | 3 | $21,000 |
+| CrimsonOrbit | 156,465 | 51,100 | 1 | 0 | 0 | 9 | 5 | lvl 1 | 2 | $27,000 |
+| PhantomCore | 148,895 | 114,000 | 2 | 0 | 0 | 5 | 7.8 | lvl 1 | 2 | $8,913 |
+| Celestial | 153,750 | 114,700 | 3 | 0 | 0 | 7 | 5.3 | lvl 1 | 2 | $17,755 |
+| RogueGalaxy | 156,245 | 0 | 0 | 0 | 0 | 0 | 6.5 | lvl 1 | 2 | $12,066 |
+| TitanForge | 141,825 | 58,200 | 0 | 0 | 0 | 1 | 6.8 | lvl 1 | 2 | $7,950 |
 
 ## Day 7
-### Homerton (MAIN, ally of Hoxton)
-- Overview: balance $11,954 → $4,047, net worth $350,164, members 24 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 340, stone 306, iron 54, gold 23, diamonds 41]; consumed [wood 38, stone 38, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 12
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 15, sold 13, expired/returned 0, revenue $33,576, spend $39,516; items: diamond_sword $2816, diamond_sword $2986, diamond_sword $3009, diamond_sword $2837, diamond_sword $2988, diamond_sword $2988, diamond_sword $2988, diamond_sword $2988, diamond_sword $4147, diamond_sword $4614, diamond_sword $4493, diamond_sword $4542
-- Progression: avg gear tier 0.55, roster stages [starter 22, iron 1, gset 1], infrastructure level 4
-### HollyST (MAIN, ally of Hoxton)
-- Overview: balance $12,925 → $5,803, net worth $313,623, members 24 (recruited 0, casualties 7), wars 0W/1L, territory 2, objective gear_up
-- Resources: gathered [wood 6, stone 6, iron 6, gold 8, diamonds 10]; consumed [wood 6, stone 6, iron 8, gold 8, diamonds 12]; market purchases $14,000; remaining {"wood":2000,"stone":2000,"iron":598,"gold":200,"diamonds":198}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 7
-- Combat: 5 kills, 7 deaths, KD 0.71, potions used 17, kills vs Kingsmead x5
-- Auction House: listed 15, sold 14, expired/returned 0, revenue $35,019, spend $24,427; items: diamond_sword $2578, diamond_sword $2910, diamond_sword $2775, diamond_sword $2869, diamond_sword $2839, diamond_sword $2839, diamond_sword $2839, diamond_sword $2839, diamond_sword $3321, diamond_sword $4222, diamond_sword $4375, diamond_sword $4325
-- Progression: avg gear tier 0.53, roster stages [starter 23, gset 1], infrastructure level 4
-### Pembury (MAIN, ally of Hoxton)
-- Overview: balance $31,840 → $5,688, net worth $76,039, members 18 (recruited 0, casualties 3), wars 0W/1L, territory 1, objective gear_up
-- Resources: gathered [wood 37, stone 353, iron 123, gold 25, diamonds 26]; consumed [wood 36, stone 286, iron 46, gold 22, diamonds 23]; market purchases $6,000; remaining {"wood":92,"stone":185,"iron":250,"gold":5,"diamonds":3}
-- Equipment: made 5 (iron 0, diamond 4, enchanted 0, G-Set 1, God 0), distributed 5, stored 0, lost 15, complete G-Sets 0, God Sets 0, equipped pieces 74
-- Pieces made: diamond helmet, diamond leggings, gset helmet (Engineer), diamond helmet, diamond boots
-- Combat: 0 kills, 3 deaths, KD 0.00, potions used 0
-- Auction House: listed 5, sold 5, expired/returned 0, revenue $13,045, spend $28,966; items: diamond_sword $2609, diamond_sword $2609, diamond_sword $2609, diamond_sword $2609, diamond_sword $2609
-- Progression: avg gear tier 0.96, roster stages [starter 4, iron 13, enchanted 1], infrastructure level 2
-### LondonFields (MAIN, enemy of Hoxton)
-- Overview: balance $1,611 → $1,960, net worth $337,289, members 26 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 9, stone 9, iron 2, gold 10, diamonds 7]; consumed [wood 9, stone 9, iron 2, gold 10, diamonds 7]; market purchases $14,000; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 19
-- Combat: 6 kills, 7 deaths, KD 0.86, potions used 0
-- Auction House: listed 8, sold 16, expired/returned 0, revenue $42,088, spend $23,327; items: diamond_sword $3191, diamond_sword $3191, diamond_sword $3191, diamond_sword $3191, diamond_sword $3191, diamond_sword $3191, diamond_sword $3191, diamond_sword $3191
-- Progression: avg gear tier 0.58, roster stages [gset 1, starter 22, iron 3], infrastructure level 4
-### Amhurst (MAIN, enemy of Hoxton)
-- Overview: balance $3,948 → $2,551, net worth $360,188, members 22 (recruited 0, casualties 2), wars 2W/0L, territory 5, objective gear_up
-- Resources: gathered [wood 447, stone 405, iron 67, gold 48, diamonds 55]; consumed [wood 55, stone 55, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":199}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 10, complete G-Sets 1, God Sets 0, equipped pieces 43
-- Combat: 9 kills, 2 deaths, KD 4.50, potions used 5, kills vs Pembury x3, CrimsonOrbit x6
-- Auction House: listed 8, sold 16, expired/returned 0, revenue $40,296, spend $40,549; items: diamond_sword $3055, diamond_sword $3055, diamond_sword $3055, diamond_sword $3055, diamond_sword $3055, diamond_sword $3055, diamond_sword $3055, diamond_sword $3055
-- Progression: avg gear tier 0.75, roster stages [iron 8, starter 13, gset 1], infrastructure level 4
-### BethnalGreen (MAIN, enemy of Hoxton)
-- Overview: balance $10,114 → $4,454, net worth $349,525, members 24 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 496, stone 450, iron 78, gold 33, diamonds 64]; consumed [wood 42, stone 42, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":1867,"stone":1885,"iron":578,"gold":190,"diamonds":192}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 47
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 16, expired/returned 0, revenue $38,608, spend $42,168; items: diamond_sword $2927, diamond_sword $2927, diamond_sword $2927, diamond_sword $2927, diamond_sword $2927, diamond_sword $2927, diamond_sword $2927, diamond_sword $2927
-- Progression: avg gear tier 0.97, roster stages [iron 6, starter 12, gset 1, diamond 5], infrastructure level 4
-### RR (MAIN, enemy of Hoxton)
-- Overview: balance $1,985 → $3,751, net worth $321,112, members 23 (recruited 0, casualties 4), wars 1W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 0, stone 0, iron 0, gold 0, diamonds 0]; consumed [wood 0, stone 0, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 16, complete G-Sets 1, God Sets 0, equipped pieces 22
-- Combat: 10 kills, 11 deaths, KD 0.91, potions used 0, kills vs Frostborn x7
-- Auction House: listed 4, sold 9, expired/returned 0, revenue $19,731, spend $17,114; items: diamond_sword $2724, diamond_sword $2724, diamond_sword $2724, diamond_sword $2724
-- Progression: avg gear tier 0.61, roster stages [gset 1, starter 19, iron 3], infrastructure level 4
-### Kingsmead (MAIN, enemy of Hoxton)
-- Overview: balance $9,010 → $4,696, net worth $367,715, members 28 (recruited 0, casualties 5), wars 1W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 0, stone 0, iron 0, gold 0, diamonds 0]; consumed [wood 0, stone 0, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 9, complete G-Sets 1, God Sets 0, equipped pieces 25
-- Combat: 9 kills, 12 deaths, KD 0.75, potions used 0, kills vs HollyST x7
-- Auction House: listed 8, sold 16, expired/returned 0, revenue $40,824, spend $42,999; items: diamond_sword $3095, diamond_sword $3095, diamond_sword $3095, diamond_sword $3095, diamond_sword $3095, diamond_sword $3095, diamond_sword $3095, diamond_sword $3095
-- Progression: avg gear tier 0.68, roster stages [starter 23, diamond 1, gset 1, iron 2, enchanted 1], infrastructure level 4
-### VoidLegion
-- Overview: balance $3,270 → $10,907, net worth $355,039, members 30 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 55, stone 55, iron 10, gold 2, diamonds 74]; consumed [wood 55, stone 55, iron 10, gold 0, diamonds 10]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":130}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 50
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 8, sold 16, expired/returned 0, revenue $39,272, spend $30,135; items: diamond_sword $2977, diamond_sword $2977, diamond_sword $2977, diamond_sword $2977, diamond_sword $2977, diamond_sword $2977, diamond_sword $2977, diamond_sword $2977
-- Progression: avg gear tier 0.90, roster stages [diamond 6, starter 17, iron 6, gset 1], infrastructure level 4
-### SolarOrder
-- Overview: balance $12,660 → $12,285, net worth $382,804, members 28 (recruited 0, casualties 1), wars 1W/0L, territory 5, objective gear_up
-- Resources: gathered [wood 0, stone 0, iron 0, gold 0, diamonds 0]; consumed [wood 0, stone 0, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 44
-- Combat: 7 kills, 1 deaths, KD 7.00, potions used 6, kills vs PhantomCore x7
-- Auction House: listed 8, sold 16, expired/returned 0, revenue $41,840, spend $40,336; items: diamond_sword $3172, diamond_sword $3172, diamond_sword $3172, diamond_sword $3172, diamond_sword $3172, diamond_sword $3172, diamond_sword $3172, diamond_sword $3172
-- Progression: avg gear tier 0.71, roster stages [starter 19, iron 7, diamond 1, gset 1], infrastructure level 4
-### NebulaKings
-- Overview: balance $3,199 → $3,685, net worth $342,368, members 26 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 0, stone 0, iron 0, gold 0, diamonds 0]; consumed [wood 0, stone 0, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 30
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 4, sold 9, expired/returned 0, revenue $20,232, spend $18,809; items: diamond_sword $2793, diamond_sword $2793, diamond_sword $2793, diamond_sword $2793
-- Progression: avg gear tier 0.66, roster stages [iron 4, starter 20, diamond 1, gset 1], infrastructure level 4
-### Eclipse
-- Overview: balance $6,714 → $10,999, net worth $336,665, members 24 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 511, stone 462, iron 82, gold 33, diamonds 30]; consumed [wood 45, stone 45, iron 2, gold 0, diamonds 2]; market purchases $0; remaining {"wood":1869,"stone":1885,"iron":578,"gold":190,"diamonds":193}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 28
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 5, sold 11, expired/returned 0, revenue $26,268, spend $20,941; items: diamond_sword $2879, diamond_sword $2879, diamond_sword $2879, diamond_sword $2879, diamond_sword $3273
-- Progression: avg gear tier 0.65, roster stages [gset 1, starter 18, iron 5], infrastructure level 4
-### Starfall
-- Overview: balance $3,967 → $4,578, net worth $202,943, members 22 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 157, stone 431, iron 76, gold 27, diamonds 33]; consumed [wood 39, stone 39, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":866,"stone":990,"iron":406,"gold":38,"diamonds":74}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 32
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 1, sold 1, expired/returned 0, revenue $2,545, spend $1,842; items: diamond_sword $2545
-- Progression: avg gear tier 0.77, roster stages [enchanted 1, starter 15, iron 5, gset 1], infrastructure level 4
-### IronComets
-- Overview: balance $3,910 → $1,917, net worth $284,005, members 20 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 462, stone 412, iron 72, gold 31, diamonds 24]; consumed [wood 41, stone 41, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":1281,"stone":1362,"iron":478,"gold":148,"diamonds":159}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 56
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $1,899
-- Progression: avg gear tier 0.88, roster stages [gset 1, starter 8, iron 11], infrastructure level 4
-### NightRaid
-- Overview: balance $2,497 → $2,347, net worth $194,656, members 18 (recruited 0, casualties 4), wars 0W/1L, territory 2, objective gear_up
-- Resources: gathered [wood 71, stone 458, iron 64, gold 42, diamonds 30]; consumed [wood 36, stone 536, iron 80, gold 30, diamonds 10]; market purchases $0; remaining {"wood":291,"stone":368,"iron":285,"gold":51,"diamonds":83}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 20, complete G-Sets 0, God Sets 0, equipped pieces 70
-- Combat: 2 kills, 4 deaths, KD 0.50, potions used 0, kills vs DarkMatter x2
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 1.09, roster stages [starter 4, iron 12, gset 1, enchanted 1], infrastructure level 3
-### AstralWolves
-- Overview: balance $2,488 → $2,488, net worth $194,145, members 16 (recruited 0, casualties 0), wars 0W/0L, territory 2, objective gear_up
-- Resources: gathered [wood 97, stone 353, iron 47, gold 26, diamonds 22]; consumed [wood 26, stone 526, iron 80, gold 30, diamonds 10]; market purchases $0; remaining {"wood":300,"stone":253,"iron":264,"gold":54,"diamonds":88}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 69
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 1.23, roster stages [enchanted 3, iron 11, starter 2], infrastructure level 3
-### NovaGuard
-- Overview: balance $2,696 → $2,696, net worth $333,650, members 22 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 0, stone 0, iron 0, gold 0, diamonds 0]; consumed [wood 0, stone 0, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 1, God Sets 0, equipped pieces 61
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.86, roster stages [iron 12, starter 9, gset 1], infrastructure level 4
-### DarkMatter
-- Overview: balance $2,418 → $2,568, net worth $337,435, members 21 (recruited 0, casualties 2), wars 1W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 205, stone 184, iron 30, gold 14, diamonds 29]; consumed [wood 33, stone 33, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 10, complete G-Sets 0, God Sets 0, equipped pieces 57
-- Combat: 4 kills, 2 deaths, KD 2.00, potions used 7, kills vs NightRaid x4
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.82, roster stages [enchanted 1, iron 11, starter 9], infrastructure level 4
-### SkyReapers
-- Overview: balance $1,514 → $1,514, net worth $226,175, members 19 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 353, stone 314, iron 54, gold 40, diamonds 40]; consumed [wood 37, stone 37, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":673,"stone":821,"iron":373,"gold":91,"diamonds":116}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 73
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 1.05, roster stages [iron 12, starter 5, enchanted 1, gset 1], infrastructure level 4
-### Obsidian
-- Overview: balance $2,140 → $2,140, net worth $296,372, members 21 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 282, stone 257, iron 38, gold 18, diamonds 44]; consumed [wood 54, stone 54, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":164}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 64
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.92, roster stages [diamond 1, iron 11, starter 8, gset 1], infrastructure level 4
-### RiftWalkers
-- Overview: balance $2,112 → $2,112, net worth $289,963, members 23 (recruited 0, casualties 0), wars 0W/0L, territory 4, objective gear_up
-- Resources: gathered [wood 94, stone 89, iron 6, gold 20, diamonds 54]; consumed [wood 59, stone 59, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":157}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 50
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.82, roster stages [iron 11, starter 11, gset 1], infrastructure level 4
-### CosmicForge
-- Overview: balance $1,512 → $1,512, net worth $119,200, members 16 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 115, stone 354, iron 47, gold 26, diamonds 18]; consumed [wood 30, stone 530, iron 80, gold 30, diamonds 10]; market purchases $0; remaining {"wood":390,"stone":260,"iron":265,"gold":12,"diamonds":32}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 80
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 1.15, roster stages [enchanted 1, iron 14, diamond 1], infrastructure level 3
-### Frostborn
-- Overview: balance $2,315 → $2,315, net worth $283,236, members 22 (recruited 0, casualties 7), wars 0W/1L, territory 2, objective gear_up
-- Resources: gathered [wood 0, stone 0, iron 0, gold 0, diamonds 0]; consumed [wood 0, stone 0, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 12, complete G-Sets 0, God Sets 0, equipped pieces 13
-- Combat: 4 kills, 7 deaths, KD 0.57, potions used 16, kills vs RR x4
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.50, roster stages [enchanted 1, starter 21], infrastructure level 4
-### CrimsonOrbit
-- Overview: balance $2,014 → $2,014, net worth $294,136, members 21 (recruited 0, casualties 6), wars 0W/1L, territory 3, objective gear_up
-- Resources: gathered [wood 0, stone 0, iron 0, gold 0, diamonds 0]; consumed [wood 0, stone 0, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":200}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 9, complete G-Sets 0, God Sets 0, equipped pieces 10
-- Combat: 2 kills, 6 deaths, KD 0.33, potions used 9, kills vs Amhurst x2
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.50, roster stages [enchanted 1, starter 20], infrastructure level 4
-### PhantomCore
-- Overview: balance $2,143 → $2,014, net worth $245,141, members 23 (recruited 0, casualties 7), wars 0W/1L, territory 2, objective gear_up
-- Resources: gathered [wood 48, stone 48, iron 0, gold 0, diamonds 37]; consumed [wood 48, stone 48, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":2000,"stone":2000,"iron":600,"gold":200,"diamonds":142}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 32, complete G-Sets 0, God Sets 0, equipped pieces 18
-- Combat: 1 kills, 7 deaths, KD 0.14, potions used 0, kills vs SolarOrder x1
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.54, roster stages [iron 3, starter 19, diamond 1], infrastructure level 4
-### Celestial
-- Overview: balance $2,204 → $2,204, net worth $208,529, members 16 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 325, stone 337, iron 58, gold 31, diamonds 20]; consumed [wood 30, stone 30, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":641,"stone":792,"iron":366,"gold":100,"diamonds":123}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 77
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 1.10, roster stages [iron 15, enchanted 1], infrastructure level 4
-### RogueGalaxy
-- Overview: balance $1,798 → $1,798, net worth $222,891, members 19 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 416, stone 372, iron 65, gold 32, diamonds 31]; consumed [wood 38, stone 38, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":1259,"stone":1342,"iron":474,"gold":137,"diamonds":149}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 52
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.82, roster stages [iron 11, starter 7, diamond 1], infrastructure level 4
-### TitanForge
-- Overview: balance $1,922 → $1,922, net worth $221,867, members 18 (recruited 0, casualties 0), wars 0W/0L, territory 3, objective gear_up
-- Resources: gathered [wood 451, stone 401, iron 71, gold 29, diamonds 24]; consumed [wood 36, stone 36, iron 0, gold 0, diamonds 0]; market purchases $0; remaining {"wood":1196,"stone":1286,"iron":462,"gold":141,"diamonds":154}
-- Equipment: made 0 (iron 0, diamond 0, enchanted 0, G-Set 0, God 0), distributed 0, stored 0, lost 0, complete G-Sets 0, God Sets 0, equipped pieces 55
-- Combat: 0 kills, 0 deaths, KD 0.00, potions used 0
-- Auction House: listed 0, sold 0, expired/returned 0, revenue $0, spend $0
-- Progression: avg gear tier 0.86, roster stages [enchanted 1, starter 7, iron 10], infrastructure level 4
 
-Simulation only — not Axolotl load proof and not live Bedrock verification (Shaakir's client test).
+| Faction | XP ground | XP spent | Envoys | Bosses | KOTH | Books applied | Warzone h | Base | Spawners | Vault |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Homerton | 154,160 | 40,800 | 7 | 0 | 1 | 13 | 6.8 | lvl 4 | 2 | $59,111 |
+| HollyST | 285,755 | 259,600 | 4 | 1 | 0 | 32 | 5.5 | lvl 4 | 4 | $126,722 |
+| Pembury | 155,230 | 20,200 | 3 | 0 | 0 | 5 | 6.3 | lvl 4 | 2 | $20,119 |
+| LondonFields | 232,605 | 46,700 | 4 | 0 | 0 | 7 | 5.5 | lvl 4 | 3 | $79,120 |
+| Amhurst | 155,405 | 78,300 | 6 | 0 | 0 | 13 | 8 | lvl 4 | 2 | $52,760 |
+| BethnalGreen | 153,995 | 102,500 | 6 | 0 | 0 | 21 | 5.5 | lvl 4 | 2 | $20,598 |
+| RR | 153,250 | 93,400 | 2 | 0 | 0 | 10 | 6 | lvl 3 | 2 | $17,500 |
+| Kingsmead | 154,940 | 57,600 | 3 | 0 | 0 | 8 | 7.3 | lvl 4 | 2 | $24,981 |
+| VoidLegion | 154,945 | 42,300 | 2 | 0 | 0 | 9 | 6.3 | lvl 4 | 2 | $27,736 |
+| SolarOrder | 154,900 | 44,200 | 4 | 0 | 0 | 6 | 7.3 | lvl 4 | 2 | $39,500 |
+| NebulaKings | 155,880 | 18,000 | 1 | 0 | 0 | 3 | 5.3 | lvl 3 | 2 | $24,146 |
+| Eclipse | 311,360 | 241,600 | 5 | 2 | 1 | 35 | 3 | lvl 4 | 4 | $17,598 |
+| Starfall | 153,760 | 17,200 | 0 | 0 | 0 | 1 | 2.8 | lvl 2 | 2 | $19,457 |
+| IronComets | 154,215 | 35,000 | 2 | 0 | 0 | 8 | 4.8 | lvl 3 | 2 | $19,490 |
+| NightRaid | 155,695 | 23,400 | 5 | 0 | 0 | 9 | 5 | lvl 3 | 2 | $10,607 |
+| AstralWolves | 154,775 | 58,900 | 7 | 1 | 1 | 18 | 5.5 | lvl 2 | 2 | $26,854 |
+| NovaGuard | 234,075 | 100,100 | 0 | 0 | 0 | 13 | 3.5 | lvl 2 | 3 | $27,500 |
+| DarkMatter | 154,585 | 22,100 | 4 | 0 | 0 | 5 | 4 | lvl 2 | 2 | $19,277 |
+| SkyReapers | 155,020 | 173,100 | 1 | 0 | 0 | 14 | 5.3 | lvl 3 | 2 | $18,393 |
+| Obsidian | 157,780 | 143,800 | 5 | 0 | 1 | 24 | 5.8 | lvl 2 | 2 | $25,500 |
+| RiftWalkers | 154,370 | 110,600 | 0 | 0 | 0 | 6 | 5.5 | lvl 2 | 2 | $15,015 |
+| CosmicForge | 149,210 | 9,300 | 0 | 0 | 0 | 4 | 5.3 | lvl 1 | 2 | $30,000 |
+| Frostborn | 232,840 | 51,400 | 4 | 0 | 0 | 10 | 3 | lvl 2 | 3 | $21,000 |
+| CrimsonOrbit | 157,570 | 35,500 | 2 | 0 | 0 | 5 | 6.8 | lvl 1 | 2 | $27,000 |
+| PhantomCore | 153,940 | 21,900 | 3 | 0 | 0 | 5 | 4.5 | lvl 1 | 2 | $8,913 |
+| Celestial | 146,510 | 46,000 | 0 | 0 | 0 | 2 | 2.3 | lvl 1 | 2 | $17,755 |
+| RogueGalaxy | 156,745 | 0 | 0 | 0 | 0 | 0 | 5.5 | lvl 1 | 2 | $12,066 |
+| TitanForge | 149,315 | 26,100 | 0 | 0 | 0 | 2 | 5 | lvl 1 | 2 | $7,950 |
+
+## Every faction — final state (main factions first)
+
+### Homerton
+
+- Members 24, vault $59,111, base level 4, spawners 2, cosmic pieces obtained 22, complete cosmic sets 0, G-Sets 0, avg gear tier 0.43
+- XP ground 1,085,245, XP spent at Enchanter 199,800, books bought 299, applied 60, envoys 28, bosses 0, KOTH 1, lootboxes opened 0
+- Warzone 79.3h, kills 29, deaths 9, AH sold 42, bought 2, proposals 0, ally calls 2
+
+### HollyST
+
+- Members 20, vault $126,722, base level 4, spawners 4, cosmic pieces obtained 41, complete cosmic sets 0, G-Sets 0, avg gear tier 0.61
+- XP ground 1,491,765, XP spent at Enchanter 856,500, books bought 615, applied 164, envoys 36, bosses 6, KOTH 9, lootboxes opened 3
+- Warzone 101.3h, kills 26, deaths 9, AH sold 29, bought 1, proposals 3, ally calls 2
+
+### Pembury
+
+- Members 18, vault $20,119, base level 4, spawners 2, cosmic pieces obtained 6, complete cosmic sets 0, G-Sets 0, avg gear tier 0.4
+- XP ground 1,085,895, XP spent at Enchanter 147,300, books bought 152, applied 30, envoys 9, bosses 1, KOTH 0, lootboxes opened 0
+- Warzone 56.6h, kills 7, deaths 2, AH sold 19, bought 3, proposals 0, ally calls 0
+
+### LondonFields
+
+- Members 26, vault $79,120, base level 4, spawners 3, cosmic pieces obtained 18, complete cosmic sets 0, G-Sets 0, avg gear tier 0.48
+- XP ground 1,285,170, XP spent at Enchanter 269,300, books bought 361, applied 45, envoys 24, bosses 1, KOTH 4, lootboxes opened 1
+- Warzone 97.8h, kills 24, deaths 32, AH sold 15, bought 3, proposals 1, ally calls 1
+
+### Amhurst
+
+- Members 22, vault $52,760, base level 4, spawners 2, cosmic pieces obtained 25, complete cosmic sets 0, G-Sets 0, avg gear tier 0.52
+- XP ground 1,086,665, XP spent at Enchanter 356,000, books bought 400, applied 72, envoys 33, bosses 3, KOTH 0, lootboxes opened 1
+- Warzone 80.5h, kills 18, deaths 9, AH sold 18, bought 1, proposals 0, ally calls 0
+
+### BethnalGreen
+
+- Members 24, vault $20,598, base level 4, spawners 2, cosmic pieces obtained 32, complete cosmic sets 0, G-Sets 0, avg gear tier 0.54
+- XP ground 1,085,445, XP spent at Enchanter 354,500, books bought 393, applied 77, envoys 36, bosses 4, KOTH 3, lootboxes opened 2
+- Warzone 72h, kills 16, deaths 16, AH sold 2, bought 1, proposals 1, ally calls 2
+
+### RR
+
+- Members 16, vault $17,500, base level 3, spawners 2, cosmic pieces obtained 5, complete cosmic sets 0, G-Sets 0, avg gear tier 0.4
+- XP ground 1,081,650, XP spent at Enchanter 216,000, books bought 136, applied 23, envoys 10, bosses 0, KOTH 0, lootboxes opened 0
+- Warzone 88.1h, kills 9, deaths 25, AH sold 8, bought 2, proposals 1, ally calls 1
+
+### Kingsmead
+
+- Members 28, vault $24,981, base level 4, spawners 2, cosmic pieces obtained 16, complete cosmic sets 0, G-Sets 0, avg gear tier 0.53
+- XP ground 1,085,190, XP spent at Enchanter 207,600, books bought 294, applied 45, envoys 25, bosses 0, KOTH 0, lootboxes opened 0
+- Warzone 93.8h, kills 13, deaths 18, AH sold 5, bought 1, proposals 2, ally calls 3
+
+### VoidLegion
+
+- Members 30, vault $27,736, base level 4, spawners 2, cosmic pieces obtained 11, complete cosmic sets 0, G-Sets 0, avg gear tier 0.42
+- XP ground 1,084,740, XP spent at Enchanter 112,800, books bought 151, applied 33, envoys 22, bosses 0, KOTH 0, lootboxes opened 0
+- Warzone 77.3h, kills 11, deaths 23, AH sold 2, bought 0, proposals 1, ally calls 1
+
+### SolarOrder
+
+- Members 28, vault $39,500, base level 4, spawners 2, cosmic pieces obtained 17, complete cosmic sets 0, G-Sets 0, avg gear tier 0.48
+- XP ground 1,085,430, XP spent at Enchanter 199,100, books bought 280, applied 38, envoys 35, bosses 0, KOTH 2, lootboxes opened 0
+- Warzone 100.7h, kills 11, deaths 8, AH sold 5, bought 0, proposals 0, ally calls 1
+
+### NebulaKings
+
+- Members 26, vault $24,146, base level 3, spawners 2, cosmic pieces obtained 6, complete cosmic sets 0, G-Sets 0, avg gear tier 0.4
+- XP ground 1,083,640, XP spent at Enchanter 117,100, books bought 128, applied 24, envoys 11, bosses 0, KOTH 0, lootboxes opened 0
+- Warzone 85.7h, kills 2, deaths 4, AH sold 1, bought 2, proposals 0, ally calls 0
+
+### Eclipse
+
+- Members 24, vault $17,598, base level 4, spawners 4, cosmic pieces obtained 28, complete cosmic sets 0, G-Sets 0, avg gear tier 0.48
+- XP ground 1,651,345, XP spent at Enchanter 416,900, books bought 311, applied 72, envoys 28, bosses 6, KOTH 3, lootboxes opened 0
+- Warzone 74.6h, kills 9, deaths 9, AH sold 2, bought 1, proposals 1, ally calls 0
+
+### Starfall
+
+- Members 22, vault $19,457, base level 2, spawners 2, cosmic pieces obtained 5, complete cosmic sets 0, G-Sets 0, avg gear tier 0.4
+- XP ground 1,085,545, XP spent at Enchanter 118,400, books bought 148, applied 20, envoys 7, bosses 1, KOTH 0, lootboxes opened 0
+- Warzone 56.4h, kills 9, deaths 5, AH sold 0, bought 4, proposals 1, ally calls 2
+
+### IronComets
+
+- Members 20, vault $19,490, base level 3, spawners 2, cosmic pieces obtained 7, complete cosmic sets 0, G-Sets 0, avg gear tier 0.47
+- XP ground 1,082,820, XP spent at Enchanter 116,500, books bought 150, applied 33, envoys 15, bosses 1, KOTH 1, lootboxes opened 0
+- Warzone 70.3h, kills 5, deaths 4, AH sold 1, bought 1, proposals 0, ally calls 0
+
+### NightRaid
+
+- Members 18, vault $10,607, base level 3, spawners 2, cosmic pieces obtained 9, complete cosmic sets 0, G-Sets 0, avg gear tier 0.4
+- XP ground 1,087,355, XP spent at Enchanter 202,400, books bought 186, applied 45, envoys 14, bosses 0, KOTH 1, lootboxes opened 0
+- Warzone 54h, kills 12, deaths 6, AH sold 1, bought 3, proposals 1, ally calls 1
+
+### AstralWolves
+
+- Members 16, vault $26,854, base level 2, spawners 2, cosmic pieces obtained 27, complete cosmic sets 0, G-Sets 0, avg gear tier 0.49
+- XP ground 1,090,410, XP spent at Enchanter 354,700, books bought 296, applied 74, envoys 30, bosses 1, KOTH 1, lootboxes opened 0
+- Warzone 67.4h, kills 18, deaths 13, AH sold 0, bought 1, proposals 2, ally calls 1
+
+### NovaGuard
+
+- Members 15, vault $27,500, base level 2, spawners 3, cosmic pieces obtained 10, complete cosmic sets 0, G-Sets 0, avg gear tier 0.4
+- XP ground 1,608,840, XP spent at Enchanter 205,300, books bought 131, applied 27, envoys 18, bosses 1, KOTH 0, lootboxes opened 0
+- Warzone 86.1h, kills 8, deaths 19, AH sold 0, bought 0, proposals 2, ally calls 2
+
+### DarkMatter
+
+- Members 14, vault $19,277, base level 2, spawners 2, cosmic pieces obtained 10, complete cosmic sets 0, G-Sets 0, avg gear tier 0.49
+- XP ground 1,084,900, XP spent at Enchanter 251,800, books bought 215, applied 43, envoys 22, bosses 0, KOTH 0, lootboxes opened 0
+- Warzone 83.3h, kills 5, deaths 6, AH sold 1, bought 1, proposals 1, ally calls 0
+
+### SkyReapers
+
+- Members 13, vault $18,393, base level 3, spawners 2, cosmic pieces obtained 11, complete cosmic sets 0, G-Sets 0, avg gear tier 0.51
+- XP ground 1,076,510, XP spent at Enchanter 416,900, books bought 279, applied 46, envoys 18, bosses 0, KOTH 1, lootboxes opened 0
+- Warzone 74.3h, kills 4, deaths 4, AH sold 1, bought 0, proposals 0, ally calls 1
+
+### Obsidian
+
+- Members 12, vault $25,500, base level 2, spawners 2, cosmic pieces obtained 18, complete cosmic sets 0, G-Sets 0, avg gear tier 0.4
+- XP ground 1,070,330, XP spent at Enchanter 474,100, books bought 271, applied 81, envoys 25, bosses 0, KOTH 1, lootboxes opened 0
+- Warzone 83.2h, kills 13, deaths 10, AH sold 0, bought 0, proposals 0, ally calls 0
+
+### RiftWalkers
+
+- Members 11, vault $15,015, base level 2, spawners 2, cosmic pieces obtained 8, complete cosmic sets 0, G-Sets 0, avg gear tier 0.4
+- XP ground 1,057,480, XP spent at Enchanter 404,200, books bought 181, applied 40, envoys 14, bosses 0, KOTH 0, lootboxes opened 0
+- Warzone 89.6h, kills 5, deaths 5, AH sold 0, bought 1, proposals 0, ally calls 1
+
+### CosmicForge
+
+- Members 10, vault $30,000, base level 1, spawners 2, cosmic pieces obtained 8, complete cosmic sets 0, G-Sets 0, avg gear tier 0.46
+- XP ground 1,051,100, XP spent at Enchanter 253,100, books bought 206, applied 36, envoys 15, bosses 0, KOTH 0, lootboxes opened 0
+- Warzone 72h, kills 2, deaths 5, AH sold 0, bought 0, proposals 2, ally calls 0
+
+### Frostborn
+
+- Members 9, vault $21,000, base level 2, spawners 3, cosmic pieces obtained 19, complete cosmic sets 0, G-Sets 0, avg gear tier 0.64
+- XP ground 1,195,440, XP spent at Enchanter 325,800, books bought 210, applied 52, envoys 26, bosses 2, KOTH 1, lootboxes opened 0
+- Warzone 92.5h, kills 19, deaths 26, AH sold 0, bought 0, proposals 2, ally calls 0
+
+### CrimsonOrbit
+
+- Members 8, vault $27,000, base level 1, spawners 2, cosmic pieces obtained 13, complete cosmic sets 0, G-Sets 0, avg gear tier 0.58
+- XP ground 1,079,615, XP spent at Enchanter 323,200, books bought 210, applied 48, envoys 19, bosses 0, KOTH 0, lootboxes opened 0
+- Warzone 98.3h, kills 7, deaths 9, AH sold 0, bought 0, proposals 2, ally calls 1
+
+### PhantomCore
+
+- Members 7, vault $8,913, base level 1, spawners 2, cosmic pieces obtained 3, complete cosmic sets 0, G-Sets 0, avg gear tier 0.4
+- XP ground 1,066,145, XP spent at Enchanter 140,700, books bought 45, applied 12, envoys 7, bosses 0, KOTH 0, lootboxes opened 0
+- Warzone 91.8h, kills 1, deaths 4, AH sold 0, bought 3, proposals 0, ally calls 1
+
+### Celestial
+
+- Members 6, vault $17,755, base level 1, spawners 2, cosmic pieces obtained 9, complete cosmic sets 0, G-Sets 0, avg gear tier 0.5
+- XP ground 1,054,545, XP spent at Enchanter 511,800, books bought 235, applied 50, envoys 17, bosses 0, KOTH 0, lootboxes opened 0
+- Warzone 58.3h, kills 4, deaths 6, AH sold 1, bought 2, proposals 0, ally calls 1
+
+### RogueGalaxy
+
+- Members 5, vault $12,066, base level 1, spawners 2, cosmic pieces obtained 1, complete cosmic sets 0, G-Sets 0, avg gear tier 0.4
+- XP ground 1,083,485, XP spent at Enchanter 0, books bought 0, applied 0, envoys 1, bosses 0, KOTH 0, lootboxes opened 0
+- Warzone 64.2h, kills 2, deaths 6, AH sold 0, bought 2, proposals 1, ally calls 0
+
+### TitanForge
+
+- Members 4, vault $7,950, base level 1, spawners 2, cosmic pieces obtained 0, complete cosmic sets 0, G-Sets 0, avg gear tier 0.4
+- XP ground 993,520, XP spent at Enchanter 195,500, books bought 79, applied 10, envoys 5, bosses 0, KOTH 0, lootboxes opened 0
+- Warzone 76.8h, kills 1, deaths 6, AH sold 0, bought 3, proposals 0, ally calls 2
+
+Hoxton (player faction): raided 10 times, ally help arrived 10 times, intel shares 10.

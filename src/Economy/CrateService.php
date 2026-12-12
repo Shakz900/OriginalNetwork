@@ -37,23 +37,9 @@ final class CrateService{
         };
     }
 
-    /** Item id (CrateCatalog) => a fresh Item. Unknown ids resolve to null. */
+    /** Item id (CrateCatalog) => a fresh Item. Cosmic content only, via the shared factory. */
     public static function rewardItem(string $itemId, int $count) : ?Item{
-        $item = match(strtolower(trim($itemId))){
-            "diamond" => VanillaItems::DIAMOND(),
-            "emerald" => VanillaItems::EMERALD(),
-            "gold_ingot" => VanillaItems::GOLD_INGOT(),
-            "iron_ingot" => VanillaItems::IRON_INGOT(),
-            "netherite_ingot" => VanillaItems::NETHERITE_INGOT(),
-            "golden_apple" => VanillaItems::GOLDEN_APPLE(),
-            "enchanted_golden_apple" => VanillaItems::ENCHANTED_GOLDEN_APPLE(),
-            "ender_pearl" => VanillaItems::ENDER_PEARL(),
-            "totem_of_undying" => VanillaItems::TOTEM(),
-            "tnt" => VanillaBlocks::TNT()->asItem(),
-            "obsidian" => VanillaBlocks::OBSIDIAN()->asItem(),
-            "experience_bottle" => VanillaItems::EXPERIENCE_BOTTLE(),
-            default => null,
-        };
+        $item = \Network\Core\Gear\CosmicItemFactory::fromKey(strtolower(trim($itemId)));
         if($item === null){
             return null;
         }

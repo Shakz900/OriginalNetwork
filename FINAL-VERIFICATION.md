@@ -185,3 +185,34 @@ to wiki descriptions (see docs/ENCHANT-VERIFICATION-2026-12-11.md
 §Enchant finish); suite 2,753 PASS exit 0. Remaining APPROXIMATION 3
 (Blood Lust, Lucky, Rot and Decay — wiki undefined). AXOLOTL-LOAD not
 rerun this pass. LIVE-BEDROCK-VERIFIED: empty.
+
+## Cosmic progression rework (2026-12-12 09:58–10:03 GMT, Shaakir)
+
+Vanilla progression retired: no iron armour manufacturing, no
+wood/dirt/ingot economy or AH content. Specialty cosmic sets come
+from envoys/bosses/KOTH/lootboxes/crates/AH-trade; XP from installed
+spawner-room grinding; Enchanter books (published XP prices, real
+redeem/apply rates) applied to cosmic pieces derive enchanted/
+G-Set/God tiers. Bases built/upgraded/defended; base materials
+bounded builders-only, never sold; gold/diamonds migrated out with
+ledger record; legacy manufactured pieces retired in registry, not
+converted to wealth. Emergent social life: mood/boredom proposals,
+party acceptance, Warzone patrol/spot, ally gank/help call-ins with
+travel delay/decline, multi-faction fights, retreat, loot
+keep/store/AH/sell-back negotiation with provenance. SOTW pacing:
+early grind/base/cautious envoys, wars scale with gear (no gank war
+before 12h in sim).
+
+- Local commits: d53d221 (progression/social authority + lifecycle),
+  d4753a2 (vanilla retirement), 142e3e3 (live wiring), e717f02
+  (7-day sim + report), + tests/docs commit. NOT pushed; parent
+  verifies/pushes/phar+hash.
+- Full suite: 2,736 PASS, exit 0 (old vanilla-production checks
+  replaced with cosmic-retirement assertions).
+- 7-day sim (docs/SIM-7DAY-REPORT-2026-12-12.md): first cosmic piece
+  3h (envoy), first G-Set piece 39h, first emergent Warzone war 20h,
+  164 AH listings / 153 sales cosmic-only, 58 battles, betrayals 0,
+  money conserved exactly. Complete cosmic/G/God set not reached in
+  7 days in this run — recorded honestly, not manufactured.
+- Axolotl load: NOT rerun in this pass. Live Bedrock: NOT DONE
+  (Shaakir's client test only).
