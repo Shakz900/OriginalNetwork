@@ -75,3 +75,11 @@ deception:
   max-severity: medium
   max-value-per-deception: 250000
   new-player-protection-seconds: 3600
+
+auction-house:
+  # AI factions may hold at most this share of live AH listings,
+  # with a small bootstrap allowance for an empty market and an
+  # absolute safety cap. Pacing/cooldowns apply on top.
+  ai-supply-percent: 40
+  ai-supply-min-allowance: 4
+  ai-supply-absolute-cap: 40

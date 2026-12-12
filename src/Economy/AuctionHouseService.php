@@ -43,6 +43,40 @@ use RuntimeException;
 final class AuctionHouseService{
 
     public const MAX_LISTINGS_PER_PLAYER = 8;
+    /** AI supply: at most this share of live listings (configurable). */
+    public const AI_SUPPLY_PERCENT = 40;
+    /** Bootstrap allowance so an empty SOTW market can start; pacing still applies. */
+    public const AI_SUPPLY_MIN_ALLOWANCE = 4;
+    /** Absolute safety cap regardless of market size (configurable). */
+    public const AI_SUPPLY_ABSOLUTE_CAP = 40;
+    /** AI may not list below half or above 2.5x recorded market price. */
+    public const AI_PRICE_FLOOR_RATIO = 0.5;
+    public const AI_PRICE_CEILING_RATIO = 2.5;
+
+    /**
+     * Genuine percentage-based AI supply limit (Stage B §6; previously
+     * the comment said 40% but the code was an absolute 40). AI share
+     * of live listings after adding must stay within $percent, with a
+     * small bootstrap allowance for an empty market and an absolute
+     * safety cap. Pure for testing.
+     */
+    public static function aiSupplyAllows(int $aiListings, int $totalListings,
+        int $percent = self::AI_SUPPLY_PERCENT,
+        int $minAllowance = self::AI_SUPPLY_MIN_ALLOWANCE,
+        int $absoluteCap = self::AI_SUPPLY_ABSOLUTE_CAP) : bool{
+        if($aiListings >= $absoluteCap){ return false; }
+        $after = $aiListings + 1;
+        if($after <= $minAllowance){ return true; }
+        return $after * 100 <= $percent * ($totalListings + 1);
+    }
+
+    /** Price band vs recorded market price: no dumping, no artificial inflation. */
+    public static function aiPriceInBand(int $price, ?int $recordedPrice) : bool{
+        if($price <= 0){ return false; }
+        if($recordedPrice === null || $recordedPrice <= 0){ return true; }
+        return $price >= (int)floor($recordedPrice * self::AI_PRICE_FLOOR_RATIO)
+            && $price <= (int)ceil($recordedPrice * self::AI_PRICE_CEILING_RATIO);
+    }
     public const EXPIRY_SECONDS = 86400; // wiki: 24 hours
     /** PLUGIN DEFAULT: flat 5% of the sale price, taken from seller proceeds. */
     public const FEE_RATE = 0.05;
@@ -174,10 +208,14 @@ final class AuctionHouseService{
         // half the recorded market price (supply must not crash AH).
         $aiListings = 0;
         foreach($this->state["listings"] as $l){ if(str_starts_with((string)($l["seller_uuid"] ?? ""), "faction:")){ $aiListings++; } }
-        if($aiListings >= 40){ return null; }
+        $cfg = $this->plugin->getConfig();
+        if(!self::aiSupplyAllows($aiListings, count($this->state["listings"]),
+            (int)$cfg->getNested("auction-house.ai-supply-percent", self::AI_SUPPLY_PERCENT),
+            (int)$cfg->getNested("auction-house.ai-supply-min-allowance", self::AI_SUPPLY_MIN_ALLOWANCE),
+            (int)$cfg->getNested("auction-house.ai-supply-absolute-cap", self::AI_SUPPLY_ABSOLUTE_CAP))){ return null; }
         $graph = $this->plugin->getSocialGraph();
         $recorded = $graph !== null ? $graph->recordedPrice($item->getName()) : null;
-        if($recorded !== null && $recorded > 0 && $price < (int)floor($recorded * 0.5)){ return null; }
+        if(!self::aiPriceInBand($price, $recorded)){ return null; }
         // Realistic timing (2026-12-12): caps bound how much AI holds,
         // pacing bounds how fast it arrives. Persistent per-faction
         // listing cooldown + global AI listing rate limit, claimed
@@ -213,6 +251,20 @@ final class AuctionHouseService{
         if($callout !== null){
             $this->plugin->getServer()->broadcastMessage($callout);
         }
+    }
+
+    /** AI faction cancels its own listing; item returns to its gear chest. */
+    public function cancelForFaction(string $factionId, int $id) : bool{
+        $listing = $this->state["listings"][$id] ?? null;
+        if($listing === null || (string)($listing["seller_uuid"] ?? "") !== "faction:" . $factionId){ return false; }
+        $item = ItemCodec::decode($listing["item"] ?? null);
+        unset($this->state["listings"][$id]);
+        $chest = $this->plugin->getFactionGearChest();
+        if($item !== null && ($chest === null || !$chest->deposit($factionId, $item))){
+            $this->state["returns"]["faction:" . $factionId][] = $listing["item"] ?? [];
+        }
+        $this->save();
+        return true;
     }
 
     public function cancel(Player $player, int $id) : void{
@@ -380,7 +432,18 @@ final class AuctionHouseService{
             if((int)($listing["expires_at"] ?? 0) <= $now){
                 $sellerUuid = (string)($listing["seller_uuid"] ?? "");
                 if($sellerUuid !== ""){
-                    $this->state["returns"][$sellerUuid][] = $listing["item"] ?? [];
+                    // Faction sellers cannot collect a player returns
+                    // box: expired AI items return to the gear chest.
+                    $returned = false;
+                    if(str_starts_with($sellerUuid, "faction:")){
+                        $item = ItemCodec::decode($listing["item"] ?? null);
+                        $chest = $this->plugin->getFactionGearChest();
+                        $returned = $item !== null && $chest !== null
+                            && $chest->deposit(substr($sellerUuid, 8), $item);
+                    }
+                    if(!$returned){
+                        $this->state["returns"][$sellerUuid][] = $listing["item"] ?? [];
+                    }
                     ++$moved;
                 }
                 unset($this->state["listings"][$id]);

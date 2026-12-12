@@ -5,6 +5,45 @@ live Bedrock gameplay are three different things and are never merged.
 **Live Bedrock verification has NOT been done for anything below** —
 it needs Shaakir's Windows server + Bedrock client.
 
+## 2026-12-12 — Critical audit Stage B (scheduling, resources, AH supply)
+
+- **Autonomous recruitment now executes**: director tick claims each
+  faction's staggered `recruit` slot; `autonomousRecruitDecision`
+  (ambition/aggression/war target roster, caution reserve, role by
+  largest quota deficit, cap) gates a real vault debit of RECRUIT_FEE
+  into `AiPhysicalService::recruit()`, refunded on failure.
+- **Player-faction grind decoupled from housekeeping**: each member
+  claims their own persistent `member_grind` slot (playstyle-scaled,
+  grinder fastest / saver slowest), checked every 5s tick; gear jobs
+  and chat errands behind a persisted ~60s gate. No login/restart
+  burst (seeded future, offline bound discards missed slots).
+- **Resource provenance ledger** (`AiResourceLedger`,
+  `ai_resource_ledger.json`): every director stockpile mutation —
+  simulated gather (named workers assigned by need/role/skill, tool
+  upkeep consumed from stock, worn-tool yield halving, same caps as
+  physical), physical node mining, construction, wall repair,
+  cannon shots/refunds, engineering, production debits/refunds,
+  gear investment — records faction/actor/resource/delta/balance
+  chain/kind/location/reason/consumed/deposited. Opening + net
+  reconciles to stockpile; unexplained increments break it visibly.
+  Production stockpile gained baseline+net reconciliation and
+  gather logs record actual credited amounts with consumed/deposited.
+- **AH AI supply is genuinely percentage-based**: 40% of live
+  listings (config `auction-house.ai-supply-percent`), bootstrap
+  allowance 4 for an empty market, absolute safety cap 40
+  (configurable); price band 0.5x-2.5x recorded price (no dumping,
+  no artificial inflation); expired/cancelled AI listings return
+  items to the faction gear chest instead of a stranded player
+  returns box; `cancelForFaction` added. Pacing/cooldowns unchanged.
+- Proof: tests/stage-b.php (38 checks) — recruitment decisions,
+  per-member stagger/no-burst/restart, ledger reconciliation across
+  gather/spend/refund/raid/restart + tamper detection, gather-plan
+  constraints, production reconciliation, AH percentage/band/returns
+  wiring. Full suite 2,581 PASS exit 0. Live Bedrock NOT done.
+  Stage C (physical/simulated reconciliation, production lifecycle)
+  and D (loaded performance, wishlist gaps, long simulation) pending
+  parent verification of Stage B.
+
 ## 2026-12-12 — Realistic game timing (AH pacing / schedules / offline)
 
 Shaakir inspected AuctionHouseService: the 8-listing faction cap and

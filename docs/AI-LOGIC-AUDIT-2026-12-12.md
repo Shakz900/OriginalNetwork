@@ -206,3 +206,26 @@ hits at unit damage value, bow damage not yet counted; Stage B-D
 (scheduling gaps, resource provenance, AH %, reconciliation,
 production lifecycle, performance, wishlist gaps, long simulation)
 not started.
+
+## Stage B — scheduling gaps, resource accountability, AH supply (2026-12-12)
+
+Fixed: (4) autonomous recruitment had a reserved schedule slot but
+no tick execution path — director now claims it, decides by
+personality/wealth/war/role deficit, debits the real vault;
+player-faction grind ran all members on the shared 1-minute
+housekeeping gate — now per-member persistent slots, playstyle
+scaled, checked every 5s, no login/restart burst. (5) director
+gather incremented wood/stone/iron/gold/diamonds by roster x skill
+with no provenance — replaced by named-worker simulated gather
+plans (need/role/skill assignment, tool upkeep consumed, caps) and
+AiResourceLedger recording every stockpile mutation with balance
+chains; production stockpile reconciles baseline+net. (6) AH "40%"
+AI supply was an absolute 40 — now a genuine configurable
+percentage with bootstrap allowance + absolute safety cap, price
+band 0.5x-2.5x, expired/cancelled AI items return to the gear
+chest. Proof: tests/stage-b.php, suite 2,581 PASS exit 0.
+Honest gaps: raid resource loss is ledger-recorded when it happens
+via spend/transfer paths but AI-vs-AI wars still transfer vault
+money, not stockpile materials; physical gather provenance covers
+outpost nodes, visible-worker field gathering credits the
+production stockpile (reconciled there); live Bedrock unverified.
