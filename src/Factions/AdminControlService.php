@@ -8,6 +8,7 @@ use RuntimeException;
 
 final class AdminControlService{
     private string $path;
+    /** @var array<array-key, mixed> */
     private array $settings = [
         "simulation_paused"=>false,
         "offline_protection"=>true,

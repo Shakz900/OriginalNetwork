@@ -735,7 +735,7 @@ final class CosmicEnchantDispatcher{
         }
         $inv = $victim->getArmorInventory();
         foreach($inv->getContents() as $slot => $item){
-            if(!$item instanceof Durable || !method_exists($item, "setDamage") || !method_exists($item, "getDamage") || !method_exists($item, "getMaxDurability")){
+            if(!$item instanceof Durable){
                 continue;
             }
             $item->setDamage(min($item->getMaxDurability(), $item->getDamage() + (int)ceil($amount)));
@@ -786,7 +786,7 @@ final class CosmicEnchantDispatcher{
         $worstSlot = null;
         $worstDamage = 0;
         foreach($inv->getContents() as $slot => $item){
-            if(!$item instanceof Durable || !method_exists($item, "setDamage") || !method_exists($item, "getDamage")){
+            if(!$item instanceof Durable){
                 continue;
             }
             if($item->getDamage() > $worstDamage){
@@ -798,7 +798,7 @@ final class CosmicEnchantDispatcher{
             return;
         }
         $item = $inv->getItem($worstSlot);
-        if($item instanceof Durable && method_exists($item, "setDamage")){
+        if($item instanceof Durable){
             $item->setDamage(max(0, $item->getDamage() - (int)ceil($amount)));
             $inv->setItem($worstSlot, $item);
         }

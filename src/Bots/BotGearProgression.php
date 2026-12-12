@@ -72,7 +72,8 @@ final class BotGearProgression{
             BotRole::ATTACKER => "supreme",
             BotRole::DEFENDER => "dragon_slayer",
             BotRole::SUPPORT => "mother_of_yijki",
-            BotRole::ARCHER => "ranger"
+            BotRole::ARCHER => "ranger",
+            BotRole::ENGINEER => "dragon_slayer"
         };
     }
 
@@ -83,7 +84,8 @@ final class BotGearProgression{
             BotRole::ATTACKER => "attack",
             BotRole::DEFENDER => "dragon",
             BotRole::SUPPORT => "yeti",
-            BotRole::ARCHER => "bow"
+            BotRole::ARCHER => "bow",
+            BotRole::ENGINEER => "dragon"
         };
     }
 

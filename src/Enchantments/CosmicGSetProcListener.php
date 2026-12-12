@@ -20,6 +20,7 @@ use pocketmine\item\VanillaItems;
 use pocketmine\player\Player;
 
 final class CosmicGSetProcListener implements Listener{
+    /** @var array<array-key, mixed> */
     private array $teleblockedUntil = [];
     /** Angelic: only 1 active healing task per entity at a time (wiki). */
     private array $angelicUntil = [];
@@ -359,6 +360,8 @@ final class CosmicGSetProcListener implements Listener{
                     $this->phoenixUntil[$key]=time()+max(30,$definition->cooldownSeconds);
                     $this->notify($victim,"§c§lPHOENIX §r§7— you rise again!");
                 }
+                continue;
+            }
             // Low-health gate is per-enchant: Death God uses the wiki
             // (level+4) hearts post-hit threshold, others use 40% of max.
             $lowHealth=CosmicEnchantEffectCalculator::lowHealthGate($customId,$customLevel,$victim->getHealth(),$victim->getHealth()-$event->getFinalDamage(),$victim->getMaxHealth());
@@ -369,8 +372,6 @@ final class CosmicGSetProcListener implements Listener{
             // bonus below is the higher-while-sneaking half.
             $sneakBonus = ($customId === "reflective_block" && $victim instanceof Player && $victim->isSneaking())
                 ? ReflectiveBlockRules::sneakChanceBonus($customLevel) : 0.0;
-                continue;
-            }
             if(!$this->tryDefinitionProc($victim,$definition,$customLevel,$sneakBonus)){continue;}
             $registryEntry=CosmicEnchantEffectRegistry::get($customId);
             if($registryEntry!==null && $registryEntry["kind"]!=="legacy"){

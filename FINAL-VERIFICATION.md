@@ -65,3 +65,63 @@ is Shaakir's Windows server + client step and is never claimed here.
 - Named Task subclasses not SafeTick-wrapped.
 - Player-load performance (1 player vs 20 AI, PvP) untested.
 - 12 reference JPGs local-only (snapshot binary exclusion).
+
+## 2026-12-12 outstanding-issues pass (Shaakir 08:55 + 08:57 GMT)
+
+Local commits (parent-verified 2,708 PASS exit 0, snapshot-pushed):
+`9fa7651` economy/betrayal, `55f92a1` pathfinding budget+packed A*,
+practice leaderboard, trust tiers, `581877b` sim daily snapshots,
+`688f734` + `3673324` PHPStan genuine fixes, `/network perf`,
+load-test runbook, final local SHA `5e704b1`.
+Phar built from that tree: 4,065,557 bytes,
+SHA-256 `e8439d205a4bd9ebe4b985af7e565d744af22012f06776fa8d371e530114f134`.
+
+- Economy: root causes were one-way downward recorded-price ratchet,
+  AI sell markup (1.15–2.0x) above AI buy threshold (<1.0) so AI
+  listings were unbuyable by AI, market keys missing each other
+  ("Diamond Sword" vs "diamond_sword"), and $25k spies/$19k mercs
+  draining ~$700-item vaults ungated. Fixed: decayed demand index
+  (player sale weight 1.0, faction 0.4, 3-day half-life), two-way
+  EMA recorded prices bounded ±20%/sale, demand-adjusted listing
+  prices (cold −8%, hot +35%), markup recentred ~0.94–1.2, buy
+  threshold ~0.82–1.1, demand-aware recipe choice, discretionary
+  spend gates (spy ≤20%, merc ≤25% of vault, reserve intact).
+  No fictional money: every source/sink explicit.
+- 7-day sim (SIM_DAYS=7, report docs/SIM-7DAY-REPORT-2026-12-12.md
+  with daily per-faction snapshots): gathered 68,105; listed 1,963
+  (max 12/hour); sold 501 (AI-AI 493, simulated-player 8, tracked
+  separately); wars 148; alliances 33; **betrayals 0 — stable run,
+  valid outcome, not forced**; recruits 292; mercs 5; spies 2;
+  money reconciles exactly: vaults 513,216 + sinks 248,906 −
+  player demand 15,122 = initial 747,000 (vaults were 294,154).
+- Betrayal: was structurally near-impossible (loot/theirBetrayals
+  hardcoded 0, alliances never re-evaluated in sim). Now requires
+  deteriorated relationship (value<10, opinion<15), real believed
+  loot from intel only, alliance age, shared enemies, desperation,
+  strength ratio; no randomness, no quota. Tests prove snake+
+  collapsed+weak+desperate betrays, loyal/contented never does.
+- Pathfinding: budget 2.5ms/tick, max 6 routes/tick, halved <15 TPS,
+  quartered <10, deferrals counted (`/network perf` shows it).
+  Packed-int A* + binary heap + octile heuristic: maze 9.09→6.84ms
+  (−25%), unreachable 24.6→19.9ms, live radius-8 grid 0.092ms
+  (VM-measured; string-key path slower on small grids — honest).
+  Decision quality not reduced for TPS.
+- Practice leaderboard: `/practice top [kit|overall]`, games-weighted
+  overall (min 3 games), own placement, ties share place.
+- Trust tiers: tier1 containers expanded (shulker/hopper/dispenser/
+  dropper/furnaces/brewing), tier2 trapped-chest vaults, ender chest
+  personal/never gated, grant expiry, `/f trust list`, offline
+  revoke, blocked-access audit throttled 1/10s.
+- PHPStan L5: **446 → ~212** genuine reduction, no blanket ignores:
+  ENGINEER match arms (would throw UnhandledMatchError), Phoenix
+  proc-gate brace bug ($sneakBonus undefined, gate swallowed), dead
+  fork-compat method_exists guards removed (incl. OBSIDIAN_SLAB
+  which does not exist in Axolotl 5.51.3), undefined $battleX/Z,
+  incomplete state shapes completed, dead LMS fallback removed.
+  Remaining ~212 are mostly always-true/false narrowing and
+  shape-offset noise; recorded, not suppressed.
+- Load test: docs/LOAD-TEST-2026-12-12.md runbook (baseline, AI war,
+  PvP+AI, cannons, chunks, KOTH, restart under load) + `/network
+  perf` instrumentation. Headless numbers are NOT live verification.
+- Suite at final SHA: exit 0 (2,708 PASS lines; stage-d sim counts
+  vary by run). LIVE-BEDROCK-VERIFIED stays empty.

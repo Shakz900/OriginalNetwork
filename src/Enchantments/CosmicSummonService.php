@@ -321,9 +321,7 @@ final class CosmicSummonService{
         $dz = $to->z - $from->z;
         $distSq = $dx * $dx + $dz * $dz;
         $len = max(0.001, sqrt($distSq));
-        if(method_exists($summon, "lookAt")){
-            $summon->lookAt(new Vector3($to->x, $to->y + 1.0, $to->z));
-        }
+        $summon->lookAt(new Vector3($to->x, $to->y + 1.0, $to->z));
         if($distSq > 2.5 * 2.5){
             $motion = $summon->getMotion();
             $summon->setMotion(new Vector3(($dx / $len) * 0.35, $motion->y, ($dz / $len) * 0.35));

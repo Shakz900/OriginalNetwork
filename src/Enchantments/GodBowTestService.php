@@ -254,7 +254,7 @@ final class GodBowTestService{
     private function armorDamage(Human $victim) : array{
         $out = [];
         foreach($victim->getArmorInventory()->getContents() as $slot => $piece){
-            if(!$piece->isNull() && method_exists($piece, "getDamage")){ $out[$slot] = $piece->getDamage(); }
+            if($piece instanceof \pocketmine\item\Durable){ $out[$slot] = $piece->getDamage(); }
         }
         return $out;
     }

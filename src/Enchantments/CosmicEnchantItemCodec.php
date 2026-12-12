@@ -510,14 +510,14 @@ final class CosmicEnchantItemCodec{
             // Gear renaming for all gear (Checkpoint 2.1): plain gear
             // that gains enchants gets gold name + [count] too, keeping
             // any player-chosen base name.
-            $base = $item->hasCustomName() ? $item->getCustomName() : (method_exists($item, "getVanillaName") ? $item->getVanillaName() : $item->getName());
+            $base = $item->hasCustomName() ? $item->getCustomName() : $item->getVanillaName();
             $item->setCustomName(CosmicLoreRules::gearName($base, $count));
         }
         return self::writeEnchantsNbt($item, $enchantments);
     }
 
     public static function isWeapon(Item $item) : bool{
-        $name = strtolower(method_exists($item, "getVanillaName") ? $item->getVanillaName() : $item->getName());
+        $name = strtolower($item->getVanillaName());
         foreach(["sword", "axe", "bow"] as $kind){
             if(str_contains($name, $kind)){ return true; }
         }
@@ -526,7 +526,7 @@ final class CosmicEnchantItemCodec{
 
     /** Armour piece kind from the item type name, or null. */
     public static function armorPieceOf(Item $item) : ?string{
-        $name = strtolower(method_exists($item, "getVanillaName") ? $item->getVanillaName() : $item->getName());
+        $name = strtolower($item->getVanillaName());
         foreach(["boots", "leggings", "chestplate", "helmet"] as $piece){
             if(str_contains($name, $piece)){ return $piece; }
         }
@@ -534,8 +534,8 @@ final class CosmicEnchantItemCodec{
     }
 
     public static function isDyedLeather(Item $item) : bool{
-        if(!str_contains(strtolower(method_exists($item, "getVanillaName") ? $item->getVanillaName() : $item->getName()), "leather")){ return false; }
-        return method_exists($item, "getCustomColor") && $item->getCustomColor() !== null;
+        if(!str_contains(strtolower($item->getVanillaName()), "leather")){ return false; }
+        return $item instanceof \pocketmine\item\Armor && $item->getCustomColor() !== null;
     }
 
     // ------------------------------------------------------------ vouchers ---

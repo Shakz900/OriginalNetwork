@@ -84,6 +84,7 @@ final class TradeSession{
     public function __construct(
         private Main $plugin,
         private Player $player,
+        /** @var array<array-key, mixed> */
         private array $partner,
     ){
         $this->window = new VirtualInventory(self::SIZE, VirtualWindow::fakePosFor($player), "Trade — " . $partner["name"]);

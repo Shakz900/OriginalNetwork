@@ -118,7 +118,7 @@ final class CosmicCombatListener implements Listener{
         // method_exists so a fork without setKnockback() still runs.
         if($victim instanceof Human){
             $kbReduction = CosmicArmorSetService::getKnockbackReduction($victim);
-            if($kbReduction > 0.0 && method_exists($event, "setKnockback") && method_exists($event, "getKnockback")){
+            if($kbReduction > 0.0){
                 $event->setKnockback(CosmicArmorSetService::reduceKnockback($event->getKnockback(), $kbReduction));
             }
         }

@@ -9,8 +9,11 @@ use pocketmine\event\entity\EntityDamageEvent;
 use pocketmine\math\Vector3;
 use pocketmine\scheduler\Task;
 final class CosmicEnchantmentPassiveTask extends Task{
+    /** @var array<array-key, mixed> */
     private array $rocketCooldowns=[];
+    /** @var array<array-key, mixed> */
     private array $destructionCooldowns=[];
+    /** @var array<array-key, mixed> */
     private array $rotDecayCooldowns=[];
     public function __construct(private Main $plugin){}
     public function onRun():void{

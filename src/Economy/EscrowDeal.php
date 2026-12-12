@@ -54,7 +54,7 @@ final class EscrowDeal{
     public const KIND_ITEM = "item";
     public const KIND_FACTION = "faction";
 
-    /** @var array<string, mixed> */
+    /** @var array<array-key, mixed> */
     private array $data;
 
     /** @param array<string, mixed> $data */

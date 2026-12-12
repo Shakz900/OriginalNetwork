@@ -48,6 +48,7 @@ final class TrinketCommand extends Command{
                 "battlestaff" => CosmicEnchantItemCodec::makeBattlestaff(),
                 "emp" => CosmicEnchantItemCodec::makeEmpPulse(),
                 "escapist_pearl" => CosmicEnchantItemCodec::makeEscapistPearl(),
+                default => CosmicEnchantItemCodec::makeForcefieldTorch(),
             };
             foreach($sender->getInventory()->addItem($item) as $leftover){ $sender->getWorld()->dropItem($sender->getPosition(), $leftover); }
             $sender->sendMessage("§eGiven §f" . CosmicSoulTrinketCatalog::get($id)["name"] . "§e.");

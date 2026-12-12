@@ -77,10 +77,29 @@ final class PracticeCommand extends Command{
                 }
                 return true;
             case "top":
-                // Audit fix: the practice leaderboard existed only as raw
-                // rows in practice_ratings — now readable in-game.
+                // Leaderboard: per-kit, overall across kits, and the
+                // sender's own placement. Unknown kits are named as
+                // unknown (with the real kit list), not shown as empty.
+                $db = $this->plugin->getDatabase();
                 $kit = strtolower($args[1] ?? "nodebuff");
-                $rows = $this->plugin->getDatabase()->getPracticeLeaderboard($kit, 10);
+                if($kit === "overall" || $kit === "all"){
+                    $rows = $db->getPracticeLeaderboardOverall(10);
+                    if($rows === []){
+                        $sender->sendMessage("§bPractice Top §7| §fNo ranked results yet — play a ranked duel first.");
+                        return true;
+                    }
+                    $sender->sendMessage("§b§lPRACTICE TOP §r§7— overall (games-weighted, min 3 games)");
+                    foreach($rows as $place => $row){
+                        $sender->sendMessage("§e#" . ($place + 1) . " §f" . $row["name"] . " §7— §b" . $row["rating"] . " Elo §8| §a" . $row["wins"] . "W §c" . $row["losses"] . "L §7(" . $row["kits"] . " kits, best streak " . $row["best_streak"] . ")");
+                    }
+                    return true;
+                }
+                $knownKits = $db->getPracticeKits();
+                if($knownKits !== [] && !in_array($kit, $knownKits, true)){
+                    $sender->sendMessage("§cUnknown kit §f" . $kit . "§c. Kits with ranked results: §f" . implode(", ", $knownKits) . "§c — or §f/practice top overall§c.");
+                    return true;
+                }
+                $rows = $db->getPracticeLeaderboard($kit, 10);
                 if($rows === []){
                     $sender->sendMessage("§bPractice Top §7| §fNo ranked results for kit §e" . $kit . " §fyet — play a ranked duel first.");
                     return true;
@@ -89,6 +108,10 @@ final class PracticeCommand extends Command{
                 foreach($rows as $place => $row){
                     $sender->sendMessage("§e#" . ($place + 1) . " §f" . $row["name"] . " §7— §b" . $row["rating"] . " Elo §8| §a" . $row["wins"] . "W §c" . $row["losses"] . "L §7(best streak " . $row["best_streak"] . ")");
                 }
+                $mine = $db->getPracticeRank($sender->getUniqueId()->toString(), $kit);
+                $sender->sendMessage($mine !== null
+                    ? "§7You: §e#" . $mine["place"] . "§7 of " . $mine["total"] . " — §b" . $mine["rating"] . " Elo §8| §a" . $mine["wins"] . "W §c" . $mine["losses"] . "L"
+                    : "§7You are unranked in " . $kit . " — play a ranked duel to place.");
                 return true;
             case "status":
                 $sender->sendMessage("§bPractice §7| §fSolo bot duels and 5v5/6v6 team battles are ready.");

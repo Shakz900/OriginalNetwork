@@ -247,6 +247,25 @@ final class NetworkCommand extends Command{
             return true;
         }
 
+        if($subcommand === "perf"){
+            // Load-test instrumentation (docs/LOAD-TEST-2026-12-12.md):
+            // TPS, entities/chunks per world, pathfinding budget stats.
+            $server = $this->plugin->getServer();
+            $sender->sendMessage("§6§lPERF §r§7TPS §f" . round($server->getTicksPerSecond(), 1)
+                . " §7(avg §f" . round($server->getTicksPerSecondAverage(), 1) . "§7) | players §f"
+                . count($server->getOnlinePlayers()) . " §7| tick §f" . $server->getTick());
+            foreach($server->getWorldManager()->getWorlds() as $world){
+                $sender->sendMessage("§7- §f" . $world->getFolderName() . " §7entities §f"
+                    . count($world->getEntities()) . " §7chunks §f" . count($world->getLoadedChunks()));
+            }
+            $pf = \Network\Core\Bots\PathfindingBudget::stats();
+            $sender->sendMessage("§7Pathfinding: §f" . $pf["routes"] . " routes, avg §f" . $pf["avg_ms"]
+                . "ms, worst §f" . $pf["worst_ms"] . "ms, deferred §f" . $pf["deferred"]
+                . " §7(budget §f" . $pf["budget_ms"] . "ms/tick, max §f" . $pf["max_routes"] . " routes/tick)");
+            $sender->sendMessage("§7Memory: §f" . round(memory_get_usage(true) / 1048576) . "MB");
+            return true;
+        }
+
         if($subcommand === "worlds"){
             $sender->sendMessage("§bOriginalNetwork §7world registry:");
             foreach($this->plugin->getWorldRegistry()->getConfiguredWorlds() as $key => $worldName){

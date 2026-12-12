@@ -354,7 +354,7 @@ final class AuctionHouseService{
         $graph = $this->plugin->getSocialGraph();
         if($graph !== null){
             $buyerFunds = $this->plugin->getEconomy()->balance($buyer->getUniqueId()->toString()) + $price;
-            $newPrice = $graph->recordSale($item->getName(), $price, $buyerFunds, time());
+            $newPrice = $graph->recordSale($item->getName(), $price, $buyerFunds, time(), "player");
             if($newPrice !== null){
                 $this->plugin->getServer()->broadcastMessage("§6[MARKET] §f" . $item->getName() . " §7just sold for §f$" . number_format($price) . " §7— the market price is now §f$" . number_format($newPrice) . "§7.");
             }
@@ -413,7 +413,7 @@ final class AuctionHouseService{
         }
         $graph = $this->plugin->getSocialGraph();
         if($graph !== null){
-            $graph->recordSale($item->getName(), $price, $campaign->factionVault($factionId) + $price, time());
+            $graph->recordSale($item->getName(), $price, $campaign->factionVault($factionId) + $price, time(), "faction");
         }
         if(!str_starts_with($sellerUuid, "faction:")){
             $seller = $this->plugin->getServer()->getPlayerByUUID(Uuid::fromString($sellerUuid));
@@ -549,7 +549,6 @@ final class AuctionHouseService{
      * blocked, with the unlock time in the message.
      */
     public function isBahOpen() : bool{
-        if(!method_exists($this->plugin, "getMilestones")){ return false; }
         return $this->plugin->getMilestones()->getBahListingMultiplier() > 0;
     }
 
@@ -564,7 +563,6 @@ final class AuctionHouseService{
      * are unavailable.
      */
     public function bahItemCount() : int{
-        if(!method_exists($this->plugin, "getMilestones")){ return 1; }
         $milestones = $this->plugin->getMilestones();
         return BlackMarketAuction::itemCountForMilestones(
             $milestones->isUnlocked("bah_2x"),

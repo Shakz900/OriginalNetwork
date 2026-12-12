@@ -37,7 +37,7 @@ final class BotTeamMatchService{
 
     /** @var array<int, array{entity: Human, team: string, role: BotRole, profile: BotProfile, nextAttack: int, nextHeal: int, brain: BotCombatBrain, tendencies: PlayerTendencyTracker, personality: BotPersonality, memory: BotMemory, nextPearl: int, nextSpeed: int, nextGapple: int, nextBow: int, comboHits: int, lastComboTick: int, strafeSide: float, lastStrafeFlip: int, opponentHealingUntil: int, retreatCalled: bool}> */
     private array $bots = [];
-    /** @var array{player: Player, snapshot: PlayerStateSnapshot, world: World, difficulty: BotDifficulty}|null */
+    /** @var array<array-key, mixed>|null */
     private ?array $match = null;
     /** @var array<string, true> */
     private array $pendingStarts = [];
@@ -495,7 +495,8 @@ final class BotTeamMatchService{
             BotRole::TANK => 2.30,
             BotRole::DEFENDER => 2.55,
             BotRole::ARCHER => 9.0,
-            BotRole::ATTACKER => 2.70
+            BotRole::ATTACKER => 2.70,
+            default => 2.70
         };
         // Retreat-and-regroup on open ground too: steer toward the nearest
         // living teammate instead of backing away alone. Rotation still

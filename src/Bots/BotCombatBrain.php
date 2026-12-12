@@ -37,7 +37,8 @@ final class BotCombatBrain{
             BotRole::DEFENDER => 0.30,
             BotRole::ARCHER => 0.30,
             BotRole::ATTACKER => 0.27,
-            BotRole::TANK => 0.23
+            BotRole::TANK => 0.23,
+            BotRole::ENGINEER => 0.34
         };
         // Aggressive difficulties hold the fight longer before disengaging.
         $retreatThreshold = max(0.15, $retreatThreshold - ($aggression - 1.0) * 0.05 + ($personality?->retreatBonus() ?? 0.0));

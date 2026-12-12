@@ -276,30 +276,11 @@ final class LmsService extends Task{
         $centre=$this->arenaCentre;
         $pos=new Vector3($centre->x,(float)((int)$centre->y+1),$centre->z);
         $campaign=$this->plugin->getFactionCampaign();
-        if(method_exists($campaign,"spawnBossAt")){
-            $spawned=$campaign->spawnBossAt($pos,$name);
-            if($spawned){
-                $this->plugin->getServer()->broadcastMessage("§4§lLMS BOSS §r§e".$name." §7has appeared in the LMS arena!");
-            }
-            return $spawned;
+        $spawned=$campaign->spawnBossAt($pos,$name);
+        if($spawned){
+            $this->plugin->getServer()->broadcastMessage("§4§lLMS BOSS §r§e".$name." §7has appeared in the LMS arena!");
         }
-        $stats=FactionCampaignService::bossStats($name)??["hp"=>300.0];
-        $npc=new \Network\Core\Bots\BotHuman(new Location($pos->x,$pos->y,$pos->z,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
-        $npc->setNameTag("§4§l".$name." §7[§cBOSS§7]");
-        $npc->setNameTagVisible(true);
-        $npc->setNameTagAlwaysVisible(true);
-        $npc->setMaxHealth((int)round($stats["hp"]));
-        $npc->setHealth($npc->getMaxHealth());
-        $npc->getInventory()->setItem(0,VanillaItems::DIAMOND_SWORD());
-        $npc->getArmorInventory()->setHelmet(VanillaItems::DIAMOND_HELMET());
-        $npc->getArmorInventory()->setChestplate(VanillaItems::DIAMOND_CHESTPLATE());
-        $npc->getArmorInventory()->setLeggings(VanillaItems::DIAMOND_LEGGINGS());
-        $npc->getArmorInventory()->setBoots(VanillaItems::DIAMOND_BOOTS());
-        $npc->spawnToAll();
-        $this->lmsBoss=$npc;
-        $this->plugin->getServer()->broadcastMessage("§4§lLMS BOSS §r§e".$name." §7has appeared in the LMS arena!");
-        $this->plugin->getLogger()->info("LMS boss spawned (fallback, no campaign tracking): ".$name.".");
-        return true;
+        return $spawned;
     }
 
     /** Wiki LMS boss chances: Brood/King/Undead 29.27% each, Plague 9.76%, Yijki 2.44%. */
@@ -321,7 +302,6 @@ final class LmsService extends Task{
     public function trySpawnHeroicEnvoyBoss():bool{
         if($this->world===null || $this->arenaCentre===null || $this->heroicBoss!==null){return false;}
         if(!$this->isHeroicBossUnlocked()){return false;}
-        if($this->heroicBoss!==null && !$this->heroicBoss->isClosed() && $this->heroicBoss->isAlive()){return false;}
         $centre=$this->arenaCentre;
         $npc=new \Network\Core\Bots\BotHuman(new Location($centre->x,(float)((int)$centre->y+1),$centre->z,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
         $npc->setNameTag("§4§lHeroic Envoy Boss §7[§cBOSS§7]");
@@ -343,8 +323,7 @@ final class LmsService extends Task{
 
     /** True when the 12-day Heroic Envoy Boss milestone is unlocked (false when Main has no milestone service yet). */
     public function isHeroicBossUnlocked():bool{
-        if(!method_exists($this->plugin,"getMilestones")){return false;}
-        return $this->plugin->getMilestones()->isUnlocked("heroic_envoy_boss");
+                return $this->plugin->getMilestones()->isUnlocked("heroic_envoy_boss");
     }
 
     /** True while the Heroic Envoy Boss NPC is alive in the LMS arena. */
@@ -426,10 +405,8 @@ final class LmsService extends Task{
         }
         // Wiki: the kill summons a buffed envoy containing Heroic Envoys.
         $campaign = $this->plugin->getFactionCampaign();
-        if(method_exists($campaign, "spawnHeroicEnvoyWave")){
-            $placed = $campaign->spawnHeroicEnvoyWave();
-            $this->plugin->getLogger()->info("Heroic Envoy Boss kill summoned a heroic envoy wave (" . $placed . " Heroic chests).");
-        }
+        $placed = $campaign->spawnHeroicEnvoyWave();
+        $this->plugin->getLogger()->info("Heroic Envoy Boss kill summoned a heroic envoy wave (" . $placed . " Heroic chests).");
         $this->plugin->getLogger()->info("Heroic Envoy Boss slain at LMS" . ($killer!==null ? " by ".$killer->getName() : "") . ".");
     }
 

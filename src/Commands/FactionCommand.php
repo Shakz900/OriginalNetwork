@@ -90,12 +90,16 @@ final class FactionCommand extends Command{
                 $this->plugin->getFactionRecruitment()->kick($sender,$value);
                 return true;
             case "trust":
-                if($value === ""){ $sender->sendMessage("§cUsage: /f trust <online-player> [1=chests|2=+vaults]"); return true; }
+                if($value === ""){ $sender->sendMessage("§cUsage: /f trust <online-player> [1=containers|2=+vaults] [expiry-hours] — or /f trust list"); return true; }
                 $trustParts = preg_split('/\s+/', trim($value)) ?: [];
-                $this->plugin->getFactionTrust()->trust($sender, (string)($trustParts[0] ?? ""), true, (int)($trustParts[1] ?? 1));
+                if(strtolower((string)($trustParts[0] ?? "")) === "list"){
+                    $this->plugin->getFactionTrust()->showTrustList($sender);
+                    return true;
+                }
+                $this->plugin->getFactionTrust()->trust($sender, (string)($trustParts[0] ?? ""), true, (int)($trustParts[1] ?? 1), max(0, (int)($trustParts[2] ?? 0)));
                 return true;
             case "untrust":
-                if($value === ""){ $sender->sendMessage("§cUsage: /f untrust <online-player>"); return true; }
+                if($value === ""){ $sender->sendMessage("§cUsage: /f untrust <player> (works offline)"); return true; }
                 $this->plugin->getFactionTrust()->trust($sender, $value, false);
                 return true;
             case "audit":

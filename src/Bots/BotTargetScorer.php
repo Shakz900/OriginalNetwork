@@ -27,7 +27,9 @@ final class BotTargetScorer{
             BotRole::TANK => ($distance * 3.0) + ((1.0 - $targetHealthRatio) * 22.0),
             BotRole::SUPPORT => ($distance * 3.0) + ($nearestAllyDistance * 2.2) + ($targetHealthRatio * 14.0),
             // Archers want bow range (~10 blocks): closer or further is worse.
-            BotRole::ARCHER => (abs($distance - 10.0) * 2.0) + ($targetHealthRatio * 14.0)
+            BotRole::ARCHER => (abs($distance - 10.0) * 2.0) + ($targetHealthRatio * 14.0),
+            // Engineers fight defensively near allies, like defenders.
+            BotRole::ENGINEER => ($distance * 3.0) + ($nearestAllyDistance * 1.8) + ($targetHealthRatio * 10.0)
         };
         // Execute bonus: a low-health target is worth finishing even if it
         // is not the nearest one, so the squad stops letting kills escape.

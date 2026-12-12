@@ -5,6 +5,24 @@ live Bedrock gameplay are three different things and are never merged.
 **Live Bedrock verification has NOT been done for anything below** —
 it needs Shaakir's Windows server + Bedrock client.
 
+## 2026-12-12 ~09:00-09:30 GMT — Outstanding-issues pass (Shaakir 08:55/08:57)
+
+- Commits local, NOT pushed: 9fa7651 economy/betrayal, 55f92a1
+  pathfinding budget+packed A*/practice leaderboard/trust tiers,
+  581877b sim daily snapshots, 688f734+3673324 PHPStan fixes.
+  Parent verifies/pushes/phar+hash (placeholder in
+  FINAL-VERIFICATION.md).
+- Economy deflation root-caused + fixed without fictional money;
+  7-day sim vaults 294,154 -> 513,216, exact reconciliation,
+  simulated player demand separated (8 sales, $15,122).
+  docs/SIM-7DAY-REPORT-2026-12-12.md daily per-faction snapshots.
+- Betrayals 0 in stable 7-day run = valid, not forced; mechanic
+  proven under genuine deteriorated conditions in tests.
+- PHPStan 446 -> ~212 genuine (ENGINEER match crash, Phoenix
+  proc-gate bug, dead guards incl. nonexistent OBSIDIAN_SLAB).
+- /network perf + docs/LOAD-TEST-2026-12-12.md runbook for Shaakir.
+- Suite exit 0. Live Bedrock still NOT done.
+
 ## 2026-12-12 ~08:40-08:52 GMT — Reconciliation pass (Shaakir review)
 
 - Git: Stage A-D local head 0613519 was parent snapshot-pushed
