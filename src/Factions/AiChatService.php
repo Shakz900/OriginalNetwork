@@ -428,6 +428,15 @@ final class AiChatService{
         if($rep !== null){
             $trust = (int)($rep->trustFor($player->getUniqueId()->toString()) ?? 50);
         }
+        // Contextual memory terms (2.2): a faction that remembers being
+        // scammed by this player refuses direct trade / demands escrow or
+        // upfront / raises price; proven allies get trusted pricing.
+        $terms = $graph !== null ? $graph->tradeTerms($factionId, $player->getUniqueId()->toString(), $now) : ["mode"=>"normal","price_multiplier"=>1.0];
+        if(($terms["mode"] ?? "normal") === "refuse_direct"){
+            $ai->factionChat($plugin, $factionId, "§b[FACTION] §e" . (string)($offer["maker"] ?? "AI") . " §7» nah, we remember what you did. Escrow with a vouched middleman or nothing.");
+            return true;
+        }
+        $market = (int)round($market * (float)($terms["price_multiplier"] ?? 1.0));
         $result = self::evaluateTradeOffer($market, $amount, $friendship, $trust);
         $maker = (string)($offer["maker"] ?? "AI");
         if($result["verdict"] === "accept"){

@@ -52,7 +52,7 @@ final class SocialGraphService{
     public const INFLATION_STEP = 0.25;
 
     /** @var array{version: int, relations: array<string, array<string, mixed>>, gossip: array<int, array<string, mixed>>, marketPrices: array<string, int>, memories: array<int, array<string, mixed>>, debts: array<string, int>, godGear: array<string, array<string, mixed>>} */
-    private array $state = ["version" => 1, "relations" => [], "gossip" => [], "marketPrices" => [], "memories" => [], "debts" => [], "godGear" => []];
+    private array $state = ["version" => 1, "relations" => [], "gossip" => [], "marketPrices" => [], "memories" => [], "debts" => [], "godGear" => [], "contextual" => []];
     private string $path;
 
     public function __construct(string $path){
@@ -65,7 +65,7 @@ final class SocialGraphService{
         $decoded = json_decode((string)file_get_contents($this->path), true);
         if(!is_array($decoded) || ($decoded["version"] ?? null) !== 1 || !is_array($decoded["relations"] ?? null)){
             @copy($this->path, $this->path . ".corrupt-" . time() . ".bak");
-            $this->state = ["version" => 1, "relations" => [], "gossip" => [], "marketPrices" => [], "memories" => [], "debts" => [], "godGear" => []];
+            $this->state = ["version" => 1, "relations" => [], "gossip" => [], "marketPrices" => [], "memories" => [], "debts" => [], "godGear" => [], "contextual" => []];
             $this->save(); return;
         }
         $this->state = array_replace($this->state, $decoded);
@@ -313,5 +313,89 @@ final class SocialGraphService{
         $this->recordInteraction($betrayer, $victim, "betray", $now);
         $this->spreadGossip("betrayal", $victim, $betrayer . " broke a truce and betrayed " . $victim, $now);
         return ["reputationHit" => -15, "grudge" => 40];
+    }
+
+    // ---- Contextual memory (Checkpoint 2.2) -----------------------------
+    // Holder -> subject records with importance/confidence/source/age.
+    // NO universal memory: a record exists only for holders who witnessed,
+    // verified, or were told by someone they may or may not trust.
+    public const SOURCE_CONFIDENCE = ["witnessed"=>1.0,"verified"=>0.95,"trusted_report"=>0.75,"rumour"=>0.45,"unverified"=>0.25];
+    public const KIND_WEIGHT = ["scam"=>-60,"betrayal"=>-70,"attack"=>-35,"theft"=>-45,"broken_promise"=>-30,"help"=>25,"war_help"=>40,"trade_ok"=>12,"promise_kept"=>18,"returned_item"=>15,"defended"=>30,"gift"=>10];
+
+    public function recordContextual(string $holder,string $subject,string $kind,string $source,int $amount,int $now,string $detail="") : void{
+        if($holder===$subject||$holder===""||$subject===""){return;}
+        $conf=self::SOURCE_CONFIDENCE[$source]??0.25;
+        $importance=min(100,abs(self::KIND_WEIGHT[$kind]??10)+( $amount>=50000?20:($amount>=10000?10:0)));
+        $this->state["contextual"][$holder][$subject][]=["kind"=>$kind,"source"=>$source,"confidence"=>$conf,"importance"=>$importance,"amount"=>$amount,"at"=>$now,"detail"=>$detail];
+        $list=&$this->state["contextual"][$holder][$subject];
+        if(count($list)>60){$list=array_slice($list,-60);}
+        unset($list);
+        $this->save();
+    }
+
+    /** Decayed, confidence-weighted opinion -100..100. Unknown subject = 0 (neutral, not hated). */
+    public function opinionOf(string $holder,string $subject,int $now) : float{
+        $score=0.0;
+        foreach($this->state["contextual"][$holder][$subject]??[] as $r){
+            $ageDays=max(0,($now-(int)$r["at"])/86400);
+            // Serious betrayals decay slowly (half-life ~60d), minor slowly too but faster.
+            $halfLife=((int)$r["importance"]>=50)?60.0:21.0;
+            $decay=pow(0.5,$ageDays/$halfLife);
+            $score+=(self::KIND_WEIGHT[$r["kind"]]??0)*(float)$r["confidence"]*$decay;
+        }
+        return max(-100.0,min(100.0,$score));
+    }
+
+    public function knowsAbout(string $holder,string $subject) : bool{
+        return !empty($this->state["contextual"][$holder][$subject]);
+    }
+
+    /**
+     * Real trade consequences of memory. Returns terms the live trade
+     * layer must honour: refuse / escrow_only / upfront / price multiplier.
+     * A witnessed scam refuses direct trade; rumour alone only cautions.
+     */
+    public function tradeTerms(string $holder,string $subject,int $now) : array{
+        $opinion=$this->opinionOf($holder,$subject,$now);
+        $worst=null;
+        foreach($this->state["contextual"][$holder][$subject]??[] as $r){
+            if(in_array($r["kind"],["scam","betrayal"],true)&&(float)$r["confidence"]>=0.9){$worst=$r;}
+        }
+        if($worst!==null && $opinion<=-25){return ["mode"=>"refuse_direct","price_multiplier"=>1.5,"opinion"=>$opinion,"reason"=>"remembered ".$worst["kind"]." (".$worst["source"].")"];}
+        if($opinion<=-35){return ["mode"=>"escrow_only","price_multiplier"=>1.3,"opinion"=>$opinion,"reason"=>"bad history"];}
+        if($opinion<=-12){return ["mode"=>"upfront","price_multiplier"=>1.15,"opinion"=>$opinion,"reason"=>"caution from reports"];}
+        if($opinion>=40){return ["mode"=>"trusted","price_multiplier"=>0.9,"opinion"=>$opinion,"reason"=>"proven ally"];}
+        if($opinion>=15){return ["mode"=>"friendly","price_multiplier"=>0.95,"opinion"=>$opinion,"reason"=>"good history"];}
+        return ["mode"=>"normal","price_multiplier"=>1.0,"opinion"=>$opinion,"reason"=>"no strong history"];
+    }
+
+    /**
+     * Tell allies what holder knows about subject. Each ally weighs the
+     * report by how much it trusts the teller (its opinion of holder):
+     * trusted teller -> trusted_report, stranger -> rumour/unverified.
+     * Returns allies who newly learned. Non-allies learn nothing.
+     */
+    public function warnAllies(string $holder,string $subject,array $allyIds,int $now) : array{
+        $records=$this->state["contextual"][$holder][$subject]??[];
+        if($records===[]){return [];}
+        $worst=$records[0];
+        foreach($records as $r){if((self::KIND_WEIGHT[$r["kind"]]??0)<(self::KIND_WEIGHT[$worst["kind"]]??0)){$worst=$r;}}
+        $learned=[];
+        foreach($allyIds as $ally){
+            if($ally===$holder||$ally===$subject){continue;}
+            $trust=$this->opinionOf($ally,$holder,$now);
+            $source=$trust>=20?"trusted_report":($trust>=-10?"rumour":"unverified");
+            $already=$this->knowsAbout($ally,$subject);
+            $this->recordContextual($ally,$subject,(string)$worst["kind"],$source,(int)$worst["amount"],$now,"told by ".$holder);
+            if(!$already){$learned[]=$ally;}
+        }
+        return $learned;
+    }
+
+    /** Retaliation appetite 0..100 from memory + revenge trait (0..1). */
+    public function retaliationDrive(string $holder,string $subject,float $revengeTrait,int $now) : float{
+        $opinion=$this->opinionOf($holder,$subject,$now);
+        if($opinion>=0){return 0.0;}
+        return min(100.0,abs($opinion)*(0.4+0.6*max(0.0,min(1.0,$revengeTrait))));
     }
 }

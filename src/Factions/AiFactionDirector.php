@@ -150,7 +150,7 @@ final class AiFactionDirector{
             }
             $healthRatio=$campaign->agentHealthRatio($id);
             $previousGoal=(string)($data["goal"]??"grind");
-            $data["goal"]=AiFactionBrain::chooseGoal($data,[
+            $decision=AiDecisionEngine::decideGoal([
                 "avg_gear_tier"=>$avgTier,
                 "at_war"=>$atWar,
                 "top_grudge"=>$topGrudge!==null?(int)$topGrudge["score"]:0,
@@ -160,12 +160,15 @@ final class AiFactionDirector{
                 "stockpile_total"=>array_sum($stockpile),
                 "health_ratio"=>$healthRatio,
                 "members"=>count($members),
-            ]);
+            ],AiFactionPersonality::traits($id),$previousGoal,$now-(int)($data["goal_since"]??$now));
+            $data["goal"]=$decision["goal"];
+            $data["goal_explanation"]=$decision["explanation"];
+            $data["goal_tasks"]=$decision["tasks"];
             // Goals drive actions with progress + completion, not a label.
             if($data["goal"]!==$previousGoal){
                 $data["goal_since"]=$now;$data["goal_progress"]=0;$data["goal_event"]=$chosenEvent;
                 $this->plugin->getHistory()->record("ai_goal",$id,$id,$id,
-                    $faction["name"]." goal: ".$previousGoal." -> ".$data["goal"].($chosenEvent!==""?" (".$chosenEvent.")":"")." health ".round($healthRatio,2),3);
+                    $faction["name"]." goal: ".$previousGoal." -> ".$data["goal"]." — ".$decision["explanation"],3);
             }else{
                 $data["goal_progress"]=(int)($data["goal_progress"]??0)+1;
             }
@@ -298,6 +301,30 @@ final class AiFactionDirector{
                 if(in_array($id,$pair,true)){$enemySets[$id][]=$pair[0]===$id?($pair[1]??""):($pair[0]??"");}
             }
         }
+        // Re-evaluate existing alliances (2.2): value from shared enemies,
+        // strength and traits; collapsed alliances are abandoned, and a
+        // betrayal only when temptation beats loyalty by a wide margin.
+        $graph=$this->plugin->getSocialGraph();
+        foreach($factions as $a){
+            foreach($factions as $b){
+                $aid=(string)$a["id"];$bid=(string)$b["id"];
+                if($aid===$bid||$this->getRelation($aid,$bid)!=="ally"){continue;}
+                $shared=count(array_intersect($enemySets[$aid]??[],$enemySets[$bid]??[]));
+                $opinion=$graph!==null?$graph->opinionOf($aid,$bid,$now):0.0;
+                $eval=AiDiplomacyEngine::allianceValue(AiFactionPersonality::traits($aid),$opinion,$shared,count($b["members"])*10+(int)($b["power"]??0),count($a["members"])*10+(int)($a["power"]??0),0);
+                $decision=AiDiplomacyEngine::abandonDecision(AiFactionPersonality::traits($aid),$eval["value"],max(0,100-count($b["members"])*6),0);
+                if($decision["action"]==="abandon"&&$eval["value"]<5){
+                    $this->setRelation($aid,$bid,"neutral","alliance re-evaluated: ".$eval["explanation"]);
+                    $this->plugin->getHistory()->record("ai_alliance_lapsed",$aid,$bid,$aid,$a["name"]." let its alliance with ".$b["name"]." lapse — ".$eval["explanation"],3);
+                }elseif($decision["action"]==="betray"&&$eval["value"]<0){
+                    $this->setRelation($aid,$bid,"enemy","betrayal: ".$decision["explanation"]);
+                    $graph?->recordContextual($bid,$aid,"betrayal","witnessed",0,$now,"alliance betrayed");
+                    $graph?->recordBetrayal($aid,$bid,$now);
+                    $this->addGrudge($bid,$aid,40);
+                    $this->plugin->getHistory()->record("ai_betrayal",$aid,$bid,$aid,$a["name"]." betrayed ".$b["name"]." — ".$decision["explanation"],6);
+                }
+            }
+        }
         foreach($factions as $i=>$a){
             foreach($factions as $j=>$b){
                 if($j<=$i){continue;}
@@ -426,6 +453,7 @@ final class AiFactionDirector{
         if(!is_array($data)){unset($data);return;}
         $memory=is_array($data["memory"]??null)?$data["memory"]:[];
         $data["memory"]=AiFactionBrain::adaptAfterFight($memory,$opponentKey,$won,time());
+        $data["strategy"][$opponentKey]=AiDiplomacyEngine::strategyAdjustment($data["memory"][$opponentKey]??[],AiFactionPersonality::traits($factionId),time());
         unset($data);
         $this->save();
     }
