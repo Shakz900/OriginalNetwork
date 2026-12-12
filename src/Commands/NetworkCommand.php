@@ -434,6 +434,21 @@ final class NetworkCommand extends Command{
             return true;
         }
 
+        if($subcommand === "test-godbow"){
+            if(!$sender->hasPermission("originalnetwork.admin")){
+                $sender->sendMessage("§cYou do not have permission to run the god-bow test.");
+                return true;
+            }
+            try{
+                $lines = (new \Network\Core\Enchantments\GodBowTestService($this->plugin))->run();
+                foreach($lines as $line){ $sender->sendMessage($line); }
+            }catch(Throwable $exception){
+                $sender->sendMessage("§cGod-bow test failed. Check the server log.");
+                $this->plugin->getLogger()->error("God-bow test failed: " . $exception->getMessage());
+            }
+            return true;
+        }
+
         $sender->sendMessage("§bOriginalNetwork §7solo-first network §f0.12.13");
         $sender->sendMessage("§7Modules: §fPractice, Solo Bots, Factions, Enchantments");
         $sender->sendMessage("§7Commands: §f/menu §8| §f/practice bot|derp|team §8| §f/network profile|worlds|campaigncheck|mapcheck");

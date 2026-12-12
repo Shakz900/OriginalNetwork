@@ -8,7 +8,7 @@ use Network\Core\Enchantments\CosmicEnchantItemCodec;
 use Network\Core\Factions\FactionCampaignService;
 use Network\Core\Main;
 use Network\Core\Storage\JsonFileStore;
-use Network\Core\UI\MenuForm;
+use Network\Core\UI\VirtualMenu;
 use pocketmine\block\VanillaBlocks;
 use pocketmine\item\Item;
 use pocketmine\item\VanillaItems;
@@ -151,6 +151,9 @@ final class AuctionHouseService{
         $player->getInventory()->setItemInHand(VanillaBlocks::AIR()->asItem());
         $this->save();
         $player->sendMessage("§aListed §f" . $name . " x" . $count . " §afor §f$" . number_format($price) . "§a. It expires in 24 hours (id §f" . $id . "§a).");
+        // Market gossip: a listing 2x above the recorded price gets
+        // called out in public chat (see SocialGraphService).
+        $this->calloutIfOverpriced($name, $player->getName(), $price);
     }
 
     /**
@@ -178,7 +181,18 @@ final class AuctionHouseService{
             "expires_at" => $now + self::EXPIRY_SECONDS,
         ];
         $this->save();
+        $this->calloutIfOverpriced($item->getName(), $factionName . " (AI Faction)", $price);
         return $id;
+    }
+
+    /** Overpriced-listing callout, shared by player and AI listings. */
+    private function calloutIfOverpriced(string $itemName, string $sellerName, int $price) : void{
+        $graph = $this->plugin->getSocialGraph();
+        if($graph === null){ return; }
+        $callout = $graph->calloutForListing($itemName, $sellerName, $price, $graph->recordedPrice($itemName) ?? $price);
+        if($callout !== null){
+            $this->plugin->getServer()->broadcastMessage($callout);
+        }
     }
 
     public function cancel(Player $player, int $id) : void{
@@ -261,6 +275,19 @@ final class AuctionHouseService{
             $buyer->getWorld()->dropItem($buyer->getPosition(), $leftover);
         }
         $buyer->sendMessage("§aYou bought §f" . $item->getName() . " x" . $item->getCount() . " §afor §f$" . number_format($price) . "§a from §f" . (string)($listing["seller_name"] ?? "unknown") . "§a.");
+        // Market gossip: a real sale at a real price. A rich buyer paying
+        // over the recorded price INFLATES it (+25% toward the sale
+        // price) — other sellers list higher and AI production shifts
+        // toward what is now valuable (see SocialGraphService).
+        $graph = $this->plugin->getSocialGraph();
+        if($graph !== null){
+            $buyerFunds = $this->plugin->getEconomy()->balance($buyer->getUniqueId()->toString()) + $price;
+            $newPrice = $graph->recordSale($item->getName(), $price, $buyerFunds, time());
+            if($newPrice !== null){
+                $this->plugin->getServer()->broadcastMessage("§6[MARKET] §f" . $item->getName() . " §7just sold for §f$" . number_format($price) . " §7— the market price is now §f$" . number_format($newPrice) . "§7.");
+            }
+            $graph->recordInteraction($buyer->getUniqueId()->toString(), $sellerUuid, "trade", time());
+        }
         // AI faction sellers have no Player object to message.
         if(!str_starts_with($sellerUuid, "faction:")){
             $seller = $this->plugin->getServer()->getPlayerByUUID(Uuid::fromString($sellerUuid));
@@ -325,6 +352,7 @@ final class AuctionHouseService{
     }
 
     /** /ah browse form: click a listing to buy it. */
+    /** /ah browse — an inventory GUI now: the listings are real items in a chest window, click one to buy it. */
     public function open(Player $player) : void{
         $listings = $this->listings();
         $this->sweepExpired();
@@ -332,27 +360,25 @@ final class AuctionHouseService{
             $player->sendMessage("§6§lAUCTION HOUSE §r§7— nothing listed yet. Sell the item in your hand with §f/ah sell <price>§7.");
             return;
         }
-        $buttons = [];
-        $ids = [];
-        foreach(array_slice($listings, 0, 40) as $listing){
+        $entries = [];
+        foreach($listings as $listing){
             $item = ItemCodec::decode($listing["item"] ?? null);
-            $label = $item === null
-                ? "§cCorrupt listing #" . (int)($listing["id"] ?? 0)
-                : "§f" . $item->getName() . " x" . $item->getCount() . " §7— §a$" . number_format((int)($listing["price"] ?? 0)) . " §8(" . (string)($listing["seller_name"] ?? "?") . ")";
-            $buttons[] = $label;
-            $ids[] = (int)($listing["id"] ?? 0);
+            if($item === null){
+                $item = VanillaItems::PAPER()->setCustomName("§cCorrupt listing #" . (int)($listing["id"] ?? 0));
+            } else {
+                $item->setCustomName("§f" . $item->getName() . " x" . $item->getCount());
+                $item->setLore([
+                    "§7Price: §a$" . number_format((int)($listing["price"] ?? 0)),
+                    "§7Seller: §f" . (string)($listing["seller_name"] ?? "?"),
+                    "§7Listing #" . (int)($listing["id"] ?? 0) . " — click to buy. Expires after 24 hours.",
+                ]);
+            }
+            $id = (int)($listing["id"] ?? 0);
+            $entries[] = ["item" => $item, "action" => fn(Player $p) => $this->buy($p, $id)];
         }
         $returns = $this->returnsCount($player->getUniqueId()->toString());
-        $player->sendForm(new MenuForm(
-            "§l§6AUCTION HOUSE",
-            "§7Click a listing to buy it. Listings expire after 24 hours." . ($returns > 0 ? "\n§eYou have " . $returns . " expired item(s) waiting — /ah collect." : ""),
-            $buttons,
-            function(Player $p, int $choice) use ($ids) : void{
-                if(isset($ids[$choice])){
-                    $this->buy($p, $ids[$choice]);
-                }
-            }
-        ));
+        $title = "§l§6AUCTION HOUSE" . ($returns > 0 ? " — §e" . $returns . " expired item(s): /ah collect" : "");
+        VirtualMenu::open($player, $title, $entries);
     }
 
     public function showMine(Player $player) : void{
@@ -534,7 +560,7 @@ final class AuctionHouseService{
         return true;
     }
 
-    /** /bah browse form: each live auction with its current bid and a bid button. */
+    /** /bah browse — an inventory GUI now: each live auction is the real item, click it to place the next bid. */
     public function openBlackMarket(Player $player) : void{
         if(!$this->isBahOpen()){
             $player->sendMessage($this->bahLockedMessage());
@@ -546,25 +572,24 @@ final class AuctionHouseService{
             $player->sendMessage("§0§lBLACK MARKET §r§7— no auction is live right now. The next one starts in about §f" . (int) ceil($next / 60) . " minute" . ((int) ceil($next / 60) === 1 ? "" : "s") . "§7.");
             return;
         }
-        $buttons = [];
-        $ids = [];
+        $entries = [];
         foreach($auctions as $auction){
             $item = ItemCodec::decode($auction["item"] ?? null);
             $left = max(0, (int) $auction["ends_at"] - time());
-            $name = $item === null ? "Unknown item" : $item->getName() . " x" . $item->getCount();
-            $buttons[] = "§f" . $name . " §7— bid §a$" . number_format(BlackMarketAuction::nextBid((int) $auction["current_bid"])) . " §8(current $" . number_format((int) $auction["current_bid"]) . ", " . (string) ($auction["bidder_name"] ?? "no bids") . ", " . $left . "s left)";
-            $ids[] = (int) $auction["id"];
-        }
-        $player->sendForm(new MenuForm(
-            "§l§0BLACK MARKET",
-            "§7Timed bidding on server-generated loot. A bid in the last 15 seconds extends the auction by 15 seconds. Winners claim with /ah collect.",
-            $buttons,
-            function(Player $p, int $choice) use ($ids) : void{
-                if(isset($ids[$choice])){
-                    $this->bidBlackMarket($p, $ids[$choice]);
-                }
+            if($item === null){
+                $item = VanillaItems::PAPER()->setCustomName("§cUnknown item");
+            } else {
+                $item->setCustomName("§f" . $item->getName() . " x" . $item->getCount());
             }
-        ));
+            $item->setLore([
+                "§7Next bid: §a$" . number_format(BlackMarketAuction::nextBid((int) $auction["current_bid"])),
+                "§7Current: §f$" . number_format((int) $auction["current_bid"]) . " §7(" . (string) ($auction["bidder_name"] ?? "no bids") . ")",
+                "§7" . $left . "s left — a bid in the last 15s extends it by 15s.",
+            ]);
+            $id = (int) $auction["id"];
+            $entries[] = ["item" => $item, "action" => fn(Player $p) => $this->bidBlackMarket($p, $id)];
+        }
+        VirtualMenu::open($player, "§l§0BLACK MARKET", $entries);
     }
 
     private function giveOrReturn(Player $player, Item $item) : void{

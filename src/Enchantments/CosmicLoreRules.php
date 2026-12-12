@@ -16,7 +16,11 @@ namespace Network\Core\Enchantments;
  * - Custom enchants colour-coded by rarity with ROMAN numerals, sorted
  *   by rarity (highest first): Legendary/Ultimate gold-yellow, Elite aqua.
  * - Flavour line italic gold (§o§6): "A legendary agile helmet."
- * - White Scroll protection renders as green "PROTECTED".
+ * - White Scroll protection renders as bold white "PROTECTED" (§l§f)
+ *   — god-bow screenshot (docs/reference/god-bow-lore-2026-12-11.jpg).
+ *   An older wiki screenshot (Item_mod_example.jpeg) was read as green;
+ *   the god-bow shot is the better evidence and the task spec, so the
+ *   green line is legacy (still stripped on removal).
  * - Item Mods render as cyan "+ AMULET [Icicle Amulet]".
  *
  * Colour evidence from the screenshots:
@@ -25,9 +29,19 @@ namespace Network\Core\Enchantments;
  * - Ultimate = §e yellow (Guardians VII yellow in the chestplate shot;
  *   Angelic II / Valor II gold-yellow in the helmet shot).
  * - Elite = §b aqua (Trickster VII, Smoke Bomb V, Tank III, Shockwave II).
- * - Simple/Unique/Soul/Heroic/Mastery have no per-tier screenshot in the
- *   material read: kept at §7/§a/§d/§5/§4 (book-grid families
- *   white-grey / green / pink / purple / dark red) and marked unverified.
+ * - Heroic = §d pink — VERIFIED 2026-12-11 by the god-bow screenshot
+ *   (docs/reference/god-bow-lore-2026-12-11.jpg, pixel-sampled):
+ *   Lethal Sniper V (heroic tier per the wiki cargo table) renders
+ *   bright pink. Soul/Heroic were swapped to match; soul §5 is now the
+ *   unverified guess. Simple/Unique/Mastery have no per-tier screenshot
+ *   in the material read: kept at §7/§a/§4 (book-grid families
+ *   white-grey / green / dark red) and marked unverified.
+ * - Lore order (god-bow screenshot): vanilla first in application
+ *   order (Flame, Unbreaking, Power, Punch, Infinity), then customs
+ *   grouped by rarity highest first with application order kept inside
+ *   a tier (Silence before Rage, Dimension Rift before Arrow Lifesteal),
+ *   then flavour (italic gold), Souls Harvested (bold gold), slots
+ *   (green), Forged By (italic gold), PROTECTED (bold white).
  *
  * Live Bedrock caveat (recorded, not verifiable here): vanilla
  * enchantments are written into the lore AND still live in the item's
@@ -43,7 +57,7 @@ final class CosmicLoreRules{
     public const COUNT_COLOR = "§b";
     public const VANILLA_COLOR = "§f";
     public const FLAVOUR_COLOR = "§o§6";
-    public const PROTECTED_LINE = "§aPROTECTED";
+    public const PROTECTED_LINE = "§l§fPROTECTED";
 
     /** Rarity order for sorting custom enchants in lore, highest first. */
     public const TIER_RANK = [
@@ -137,19 +151,23 @@ final class CosmicLoreRules{
     }
 
     /**
-     * Sort custom enchants for lore: highest rarity first, then name.
-     * Unknown tiers sort last (rank -1) so they never jump ahead of a
-     * known tier.
+     * Sort custom enchants for lore: highest rarity first. Within a tier
+     * the input order is PRESERVED (stable sort) — the god-bow screenshot
+     * (docs/reference/god-bow-lore-2026-12-11.jpg) proves it: Silence IV
+     * comes before Rage VI and Dimension Rift IV before Arrow Lifesteal V,
+     * which no alphabetical tiebreak produces. The order is the order the
+     * enchants were applied to the item, grouped by rarity.
      * @param array<string, int> $enchants id => level
      * @param array<string, string> $tiers id => tier
      * @return array<string, int> sorted id => level
      */
     public static function sortByRarity(array $enchants, array $tiers) : array{
         $ids = array_keys($enchants);
-        usort($ids, static function(string $a, string $b) use ($tiers, $enchants): int{
+        $index = array_flip($ids);
+        usort($ids, static function(string $a, string $b) use ($tiers, $index): int{
             $rank = self::tierRank($tiers[$b] ?? "") <=> self::tierRank($tiers[$a] ?? "");
             if($rank !== 0){ return $rank; }
-            return strcasecmp($a, $b);
+            return ($index[$a] ?? 0) <=> ($index[$b] ?? 0);
         });
         $out = [];
         foreach($ids as $id){ $out[$id] = $enchants[$id]; }

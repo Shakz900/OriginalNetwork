@@ -377,6 +377,21 @@ the draw-resume path itself could not be exercised — recorded honestly).
    behaviour (empty pool → no AI buys); AI jackpot buys still cannot
    be observed in-server without a player first seeding the pool.
 
+**Update 2026-12-11 23:04 GMT — finding #1 above no longer applies.**
+Shaakir: "I'm gonna be the only player online so the ai director should
+not freeze". The `pause_when_empty` DEFAULT is now false in source
+(`AdminControlService`, with a one-time legacy migration
+`pause_when_empty_default_v2` so existing `admin_controls.json` files
+written under the old default are migrated to off exactly once; an admin
+who deliberately re-enables the pause keeps their choice). In-server
+re-verification 2026-12-11 23:12 GMT: Done (10.259s), zero
+CRITICAL/ERROR, director alive with 0 players — 18 AI productions +
+18 /ah listings in the first minute. The TPS guard / TickBudget /
+visible-AI caps are unchanged (degrade far idle AI first, never PvP in
+front of the player). To turn the pause back on: set
+`pause_when_empty: true` in the plugin's `admin_controls.json`
+(or via the admin control panel) and restart.
+
 **Minor wart observed (not fixed in this run):** the siege logs
 "cannon construction aborted; footprint at -68, 4, 113 is occupied"
 roughly once a second for the whole siege — a retry with no back-off.

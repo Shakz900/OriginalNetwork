@@ -94,6 +94,23 @@ final class CosmicEnchantDispatcher{
         unset(self::$overloadSuppressedUntil[$uuid]);
     }
 
+    /**
+     * Is this damage event a bow shot? PMMP 5.51.3's Projectile::onHitEntity
+     * fires EntityDamageByChildEntityEvent($owner, $arrow, $victim, ...) —
+     * the DAMAGER is the shooter (a Human), the CHILD is the Arrow. Every
+     * `$damager instanceof Arrow` check in the codebase was therefore false
+     * for real owned arrow hits, so bow-only procs (Longbow, Lethal Sniper's
+     * "bow" condition, Arrow Lifesteal, Arrow Deflect) never fired. A
+     * damager that IS an Arrow is the ownerless-arrow fallback. Fixed
+     * 2026-12-11 by the god-bow test.
+     */
+    public static function isBowShot(\pocketmine\event\entity\EntityDamageEvent $event) : bool{
+        if($event instanceof \pocketmine\event\entity\EntityDamageByChildEntityEvent && $event->getChild() instanceof \pocketmine\entity\projectile\Arrow){
+            return true;
+        }
+        return $event instanceof \pocketmine\event\entity\EntityDamageByEntityEvent && $event->getDamager() instanceof \pocketmine\entity\projectile\Arrow;
+    }
+
     /** Lover mask: "Immune to Mortal Coil" (wiki mask description). */
     public static function wearsLoverMask(Human $entity) : bool{
         $helmet = $entity->getArmorInventory()->getHelmet();
@@ -343,6 +360,15 @@ final class CosmicEnchantDispatcher{
                     self::tip($attacker, "§cMarked: " . ($victim instanceof Player ? $victim->getName() : "target") . " takes 2x damage!");
                     return 1.0;
                 }
+                // Wiki (Dimension Rift): turns the blocks under the target
+                // to soul sand with webs on top. Implemented for real
+                // (3x3 under the victim, Warzone world only — never in
+                // spawn / claimed land outside the Warzone); the slowness
+                // below still applies everywhere, so the slow works even
+                // where the blocks cannot change.
+                if($id === "dimension_rift"){
+                    self::applyDimensionRift($victim, $plugin);
+                }
                 self::applyEffect($victim, $entry["effect"], $entry["duration"] > 0 ? $entry["duration"] : 60, $entry["amplifier"]);
                 // Wiki (Mortal Coil): up to 7.5% chance to weaken or DISABLE
                 // health-increasing enchantments (Overload) for up to 4s.
@@ -437,7 +463,13 @@ final class CosmicEnchantDispatcher{
                 self::tryDisarm($attacker, $victim, $victimArmorEnchants);
                 return 1.0;
             case "armor_dmg":
-                self::damageArmor($victim, (float)$entry["value"] * $level);
+                // Wiki (Eagle Eye): "Chance to deal 1-4 durability damage
+                // to ALL armor pieces; more at longer range". The registry
+                // value was 0.0, so this case did NOTHING (damageArmor
+                // returns early at amount <= 0) — Eagle Eye never fired.
+                // Fixed 2026-12-11: 1 + distance/10, capped at 4.
+                $dist = $attacker->getPosition()->distance($victim->getPosition());
+                self::damageArmor($victim, min(4.0, 1.0 + $dist / 10.0));
                 return 1.0;
             case "repair_self":
                 self::repairArmor($attacker, (float)$entry["value"] * $level);
@@ -700,6 +732,40 @@ final class CosmicEnchantDispatcher{
             $item->setDamage(min($item->getMaxDurability(), $item->getDamage() + (int)ceil($amount)));
             $inv->setItem($slot, $item);
         }
+    }
+
+    /**
+     * Dimension Rift (wiki): turn the blocks under the target to soul
+     * sand with webs on top. 3x3 centred under the victim's feet, Warzone
+     * world only (config worlds.factions, default cosmic_warzone) — never
+     * in spawn or outside the Warzone, so it cannot grief claimed land.
+     * Returns the positions changed (world name + x/y/z) so a test can
+     * assert and restore them.
+     * @return list<array{string, int, int, int}>
+     */
+    public static function applyDimensionRift(Living $victim, Main $plugin) : array{
+        $warzone = (string)$plugin->getConfig()->getNested("worlds.factions", "cosmic_warzone");
+        $world = $victim->getWorld();
+        if($world->getFolderName() !== $warzone){
+            return [];
+        }
+        $pos = $victim->getPosition();
+        $bx = (int)floor($pos->x);
+        $by = (int)floor($pos->y) - 1;
+        $bz = (int)floor($pos->z);
+        $changed = [];
+        for($dx = -1; $dx <= 1; $dx++){
+            for($dz = -1; $dz <= 1; $dz++){
+                $world->setBlockAt($bx + $dx, $by, $bz + $dz, VanillaBlocks::SOUL_SAND());
+                $changed[] = [$world->getFolderName(), $bx + $dx, $by, $bz + $dz];
+                $above = $world->getBlockAt($bx + $dx, $by + 1, $bz + $dz);
+                if($above->getTypeId() === BlockTypeIds::AIR){
+                    $world->setBlockAt($bx + $dx, $by + 1, $bz + $dz, VanillaBlocks::COBWEB());
+                    $changed[] = [$world->getFolderName(), $bx + $dx, $by + 1, $bz + $dz];
+                }
+            }
+        }
+        return $changed;
     }
 
     /** Restore $amount durability on the wearer's most damaged armor piece. */

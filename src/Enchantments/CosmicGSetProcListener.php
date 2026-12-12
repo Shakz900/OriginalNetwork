@@ -115,6 +115,10 @@ final class CosmicGSetProcListener implements Listener{
         }
         $damager = $event->getDamager();
         $attacker = $damager instanceof Human ? $damager : ($damager instanceof Arrow && $damager->getOwningEntity() instanceof Human ? $damager->getOwningEntity() : null);
+        // Bow-shot detection: PMMP fires EntityDamageByChildEntityEvent
+        // (damager = shooter, child = Arrow), so `$damager instanceof
+        // Arrow` is false for real arrow hits — use the shared helper.
+        $viaBow = CosmicEnchantDispatcher::isBowShot($event);
         if($attacker instanceof Human && $this->isFriendlyAreaTarget($attacker,$victim)){return;}
         if($attacker instanceof Human){
             $weapon = $attacker->getInventory()->getItemInHand();
@@ -146,10 +150,10 @@ final class CosmicGSetProcListener implements Listener{
                 }
             }
 
-            if(isset($enchants["snipe"]) && $damager instanceof \pocketmine\entity\projectile\Arrow){
+            if(isset($enchants["snipe"]) && $viaBow){
                 $damage *= 1.0 + min(0.75, 0.06 * $enchants["snipe"]);
             }
-            if(isset($enchants["longbow"]) && $damager instanceof \pocketmine\entity\projectile\Arrow){
+            if(isset($enchants["longbow"]) && $viaBow){
                 $damage *= 1.0 + min(0.60, 0.04 * $enchants["longbow"]);
             }
             if(isset($enchants["rage"]) && $this->proc($attacker, "rage", $enchants["rage"], 0.18, 5)){
@@ -267,7 +271,11 @@ final class CosmicGSetProcListener implements Listener{
                 if($definition->tier===EnchantmentTier::SOUL && !CosmicEnchantItemCodec::hasSoulGem($attacker)){continue;}
                 if(!$this->tryDefinitionProc($attacker,$definition,$customLevel)){continue;}
                 if($definition->tier===EnchantmentTier::SOUL){CosmicEnchantItemCodec::consumeSoulGem($attacker);}
-                $damage*=CosmicEnchantDispatcher::applyWeaponProc($attacker,$victim,$damager,$customId,$customLevel,$enchants,$victimArmor,$this->plugin,$damage);
+                // Pass the Arrow itself as the damager for bow shots, so
+                // the dispatcher's buildContext sees viaBow=true and
+                // "bow"-conditioned procs (Lethal Sniper, Piercing) fire.
+                $procDamager = $viaBow && $event instanceof \pocketmine\event\entity\EntityDamageByChildEntityEvent ? $event->getChild() : $damager;
+                $damage*=CosmicEnchantDispatcher::applyWeaponProc($attacker,$victim,$procDamager,$customId,$customLevel,$enchants,$victimArmor,$this->plugin,$damage);
             }
             $event->setBaseDamage($damage);
         }

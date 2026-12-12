@@ -105,6 +105,23 @@ Re-run 2026-12-11 ~17:22 GMT (chunk 2, after fixes F39–F42):
   real phar: 277 errors, 0 unknown-class / 0 undefined-method (gate:
   272 — the rest is level-5 strictness noise).
 
+Re-run 2026-12-11 23:12 GMT (evening run — pause_when_empty default false, player-faction AI, living world, trade GUI, utility-item bases):
+
+- Plugin phar: 3,649,629 bytes, 348 files.
+- Enable: clean, `Done (10.259s)!`, zero CRITICAL/ERROR, zero "Can't keep up". G-set / Holy White Scroll / item codec smoke tests passed — including all 29 utility-item base assertions (the first in-server proof of the fixed bases).
+- **Director alive with 0 players (the point of the new default):** 18 AI productions + 18 /ah listings in the first minute after enable, with NO player online. Under the old `pause_when_empty: true` default the same window showed stockpiles 0, jackpot pool $0, vaults unchanged. Jackpot pool stayed $0 with 0 tickets — correct EV behaviour (empty pool → no AI buys); AI jackpot buys still cannot be observed in-server without a player first seeding the pool.
+- **TPS guard unchanged:** TickBudget / visible-AI caps / derp caps untouched by the default flip — the director degrades far idle AI first, never PvP in front of the player. Loaded TPS (1 player in Warzone PvP, 20/40 visible AI fighting) still needs a real Bedrock client and is NOT claimed here.
+- Full test suite: 1,981 checks PASS, 0 fail (`php tests/run.php`); PHPUnit 31 tests / 128 assertions OK under PHP 8.4.28; `php -l` clean on all touched files.
+
+Re-run 2026-12-11 23:53 GMT (visual spec + god-bow firing verification build):
+
+- Plugin phar: 3,758,980 bytes, 352 files.
+- Enable: clean, `Done (11.389s)!`, zero CRITICAL/ERROR since the fix, smoke tests passed. Spawn NPCs placed incl. the new Cosmic Agent.
+- **God-bow test (`/network test-godbow`, real BotHumans + real events): 12 enchants checked, 0 BROKEN, 3 APPROX, rest MATCH.** Phase A: Lethal Sniper 4.00x, Silence silenced, Dimension Rift 9/9 soul sand + 9 webs, Hellfire 140 ticks, Eagle Eye armour [0,0,0,0]→[4,4,4,4] at 25 blocks, Unfocus weakness, Piercing 1.25x. Phase B (natural, ≤60 real events each): Lethal Sniper 40.00 after 3 hits, Silence after 5, Rage 13.60 after 10, Dimension Rift 9/9 after 8, Hellfire after 5, Longbow 11.60 first hit, Eagle Eye after 1, Unfocus after 4, Arrow Lifesteal healed to 12.5 after 1, Piercing 12.50 after 1, Snare after 6, Cringe projectile is a CringeArrow. The 3 APPROX are Lethal Sniper A+B (headshot has no PMMP mechanic — fires on any arrow hit) and Cringe (burst visual + sound only, wiki does not establish AoE damage).
+- **Bugs the test found and fixed in this build:** (1) `$damager instanceof Arrow` was false for every real owned arrow hit (PMMP fires `EntityDamageByChildEntityEvent(damager=shooter, child=Arrow)`) — bow-only procs never fired; fixed with `CosmicEnchantDispatcher::isBowShot`. (2) CringeArrow was never registered with EntityFactory — `new CringeArrow` threw on every cringe-bow shot; registered in Main (`OriginalNetworkCringeArrow`). (3) My own test fix: `$viaBow` used before definition in CosmicCombatListener line 84 crashed the server once (23:51:27 UTC, crash dump `2026-12-11_23.51.27_UTC.log`) — moved the computation above the attacker derivation; no crash since.
+- **Director alive with 0 players:** production 240/240 runs this hour (cap 12/faction × 20 factions — the last production was 975s before the check because the hourly budget is exhausted, not a freeze), AH 160 listings (cap 8/faction × 20 — saturated by design), jackpot pool $0 / 0 tickets (correct EV, empty pool). Director ticking visibly: AI siege mobilisations, dupe-hunter false-alarm event, Faction Top payout warnings in the log. Siege log spam ("cannon construction aborted; footprint at 0, 4, -126 is occupied" ~once/second) is a known wart, not fixed in this run.
+- Full test suite: 2,292 checks PASS, 0 fail; PHPUnit 31 tests / 128 assertions OK; `php -l` clean on all touched files.
+
 ## 4. Recommended server config (Shaakir's Windows server)
 
 Copy these into the server folder next to the phar. They are the

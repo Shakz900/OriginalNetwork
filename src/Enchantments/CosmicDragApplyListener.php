@@ -69,6 +69,10 @@ final class CosmicDragApplyListener implements Listener{
             "dust" => $ces->applyMagicDust($player, $targetSlot),
             "randomization" => $ces->rerollBook($player, $targetSlot),
             "transmog" => $ces->transmogItem($player, $targetSlot),
+            "godly_transmog" => $ces->transmogItem($player, $targetSlot, true),
+            "heroic_upgrade" => $ces->applyHeroicUpgrade($player, $targetSlot),
+            "item_lore_crystal" => $ces->applyItemLoreCrystal($player, $targetSlot),
+            "soul_tracker" => $ces->applySoulTracker($player, $targetSlot),
             "black_scroll" => $ces->extractEnchantment($player, $targetSlot),
             "heroic_scroll" => $ces->extractHeroic($player, $targetSlot),
             "mastery_shard" => $ces->applyMasteryShard($player, $targetSlot),
@@ -103,6 +107,10 @@ final class CosmicDragApplyListener implements Listener{
         if(CosmicEnchantItemCodec::readMagicDust($item) !== null){ return "dust"; }
         if(CosmicEnchantItemCodec::isRandomizationScroll($item)){ return "randomization"; }
         if(CosmicEnchantItemCodec::isTransmogScroll($item)){ return "transmog"; }
+        if(CosmicEnchantItemCodec::isGodlyTransmogScroll($item)){ return "godly_transmog"; }
+        if(CosmicEnchantItemCodec::readHeroicUpgrade($item) !== null){ return "heroic_upgrade"; }
+        if(CosmicEnchantItemCodec::isItemLoreCrystal($item)){ return "item_lore_crystal"; }
+        if(CosmicEnchantItemCodec::isSoulTrackerItem($item)){ return "soul_tracker"; }
         if(CosmicEnchantItemCodec::readHeroicBlackScroll($item) !== null){ return "heroic_scroll"; }
         if(CosmicEnchantItemCodec::isBlackScroll($item)){ return "black_scroll"; }
         if(CosmicEnchantItemCodec::readGodlyBlackScroll($item) !== null){ return "other"; }

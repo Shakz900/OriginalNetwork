@@ -6,7 +6,6 @@ namespace Network\Core\Economy;
 
 use Network\Core\Main;
 use Network\Core\UI\CosmicStyle;
-use Network\Core\UI\MenuForm;
 use pocketmine\item\Item;
 use pocketmine\item\VanillaItems;
 use pocketmine\player\Player;
@@ -747,105 +746,70 @@ final class EscrowService{
 
     // -- GUI ---------------------------------------------------------------------
 
+    /** Escrow hub — an inventory GUI now: one real item per action, your deals' status in the lore. */
     public function open(Player $player) : void{
         $this->sweepExpired();
         $uuid = $player->getUniqueId()->toString();
         $mine = array_slice($this->store->dealsFor($uuid), 0, 10);
         $returns = $this->store->returnsCount($uuid);
-        $buttons = [];
-        $actions = [];
-        $buttons[] = ["§a§l+ New Deal", "textures/items/emerald"];
-        $actions[] = "create";
-        $buttons[] = ["§f§lPublic Listings", "textures/items/book"];
-        $actions[] = "listings";
-        $buttons[] = ["§e§lMy Deals (" . count($this->store->dealsFor($uuid)) . ")", "textures/items/paper"];
-        $actions[] = "mine";
-        $buttons[] = ["§b§lHistory & Reputation", "textures/items/clock"];
-        $actions[] = "history";
+        $entries = [];
+        $entries[] = ["item" => $this->namedItem(\pocketmine\item\VanillaItems::EMERALD(), "§a§l+ New Deal", ["§7A neutral third party holds both sides' assets", "§7until the deal is done. Fee: §f" . (int)($this->feeRate * 100) . "% §7of money released.", "§7Deals expire after §f" . CosmicStyle::timeLeft($this->expirySeconds) . "§7.", "§7Offer money (§f5000§7, §f5k§7, §f1.5m§7), the item in", "§7your hand (§fhand§7), your faction (§ffaction§7), or §fnone§7.", "§cAccount selling is not supported."]), "action" => function(Player $p) : void{
+            $p->sendMessage("§6§lESCROW §r§7Create a deal: §f/escrow create <player|anyone> <your offer> <their offer>§7.\n§7Example: §f/escrow create Steve hand 5000 §7— you give the item in your hand, they pay $5,000.\n§7Example: §f/escrow create anyone 10000 none §7— public listing, first acceptor gets $10,000 for nothing in return (a gift).");
+        }];
+        $entries[] = ["item" => $this->namedItem(\pocketmine\item\VanillaItems::BOOK(), "§f§lPublic Listings", ["§7Deals anyone can accept."]), "action" => fn(Player $p) => $this->openListings($p)];
+        $myLore = ["§7" . count($this->store->dealsFor($uuid)) . " deal(s) of yours."];
+        foreach($mine as $raw){
+            $deal = new EscrowDeal($raw);
+            $myLore[] = "§7#" . $deal->id() . " §f" . $deal->creatorName() . " ⇄ " . ($deal->counterpartyName() !== "" ? $deal->counterpartyName() : "anyone") . " §8— §e" . $deal->status();
+        }
+        $entries[] = ["item" => $this->namedItem(\pocketmine\item\VanillaItems::PAPER(), "§e§lMy Deals (" . count($this->store->dealsFor($uuid)) . ")", $myLore), "action" => fn(Player $p) => $this->openMyDeals($p)];
+        $entries[] = ["item" => $this->namedItem(\pocketmine\item\VanillaItems::CLOCK(), "§b§lHistory & Reputation", ["§7Your escrow history and reputation."]), "action" => function(Player $p) : void{ $this->showHistory($p); $this->showStats($p); }];
         if($returns > 0){
-            $buttons[] = ["§6§lCollect Returns (" . $returns . ")", "textures/items/chest"];
-            $actions[] = "collect";
+            $entries[] = ["item" => $this->namedItem(\pocketmine\block\VanillaBlocks::CHEST()->asItem(), "§6§lCollect Returns (" . $returns . ")", ["§7Expired deals returned your assets."]), "action" => fn(Player $p) => $this->collect($p)];
         }
         if($player->hasPermission("originalnetwork.admin")){
-            $buttons[] = ["§c§lStaff Admin", "textures/items/redstone"];
-            $actions[] = "admin";
+            $entries[] = ["item" => $this->namedItem(\pocketmine\item\VanillaItems::REDSTONE_DUST(), "§c§lStaff Admin", []), "action" => fn(Player $p) => $this->showAdmin($p)];
         }
-        $content = "§7A neutral third party that holds both sides' assets until the deal is done.\n§7Fee: §f" . (int)($this->feeRate * 100) . "% §7of money released. Deals expire after §f" . CosmicStyle::timeLeft($this->expirySeconds) . "§7.\n§7Offer money (§f5000§7, §f5k§7, §f1.5m§7), the item in your hand (§fhand§7), your faction (§ffaction§7), or §fnone§7.\n§cAccount selling is not supported.";
-        if($mine !== []){
-            $content .= "\n§8" . str_repeat("-", 30);
-            foreach($mine as $raw){
-                $deal = new EscrowDeal($raw);
-                $content .= "\n§7#" . $deal->id() . " §f" . $deal->creatorName() . " ⇄ " . ($deal->counterpartyName() !== "" ? $deal->counterpartyName() : "anyone") . " §8— §e" . $deal->status();
-            }
-        }
-        $player->sendForm(new MenuForm(
-            "§l§6ESCROW",
-            $content,
-            $buttons,
-            function(Player $p, int $choice) use ($actions) : void{
-                $action = $actions[$choice] ?? "";
-                if($action === "create"){
-                    $p->sendMessage("§6§lESCROW §r§7Create a deal: §f/escrow create <player|anyone> <your offer> <their offer>§7.\n§7Example: §f/escrow create Steve hand 5000 §7— you give the item in your hand, they pay $5,000.\n§7Example: §f/escrow create anyone 10000 none §7— public listing, first acceptor gets $10,000 for nothing in return (a gift).");
-                }elseif($action === "listings"){
-                    $this->openListings($p);
-                }elseif($action === "mine"){
-                    $this->openMyDeals($p);
-                }elseif($action === "history"){
-                    $this->showHistory($p);
-                    $this->showStats($p);
-                }elseif($action === "collect"){
-                    $this->collect($p);
-                }elseif($action === "admin"){
-                    $this->showAdmin($p);
-                }
-            }
-        ));
+        \Network\Core\UI\VirtualMenu::open($player, "§l§6ESCROW", $entries);
     }
 
+    /** Name + lore a menu item (the item itself is the button). */
+    private function namedItem(\pocketmine\item\Item $item, string $name, array $lore = []) : \pocketmine\item\Item{
+        $item->setCustomName($name);
+        if($lore !== []){ $item->setLore($lore); }
+        return $item;
+    }
+
+    /** Public escrow listings — an inventory GUI now: one paper per deal, click it to view it. */
     public function openListings(Player $player) : void{
         $listings = $this->store->publicListings();
         if($listings === []){
             $player->sendMessage("§6§lESCROW §r§7No public listings right now. Create one with §f/escrow create anyone <offer> <request>§7.");
             return;
         }
-        $buttons = [];
-        $ids = [];
+        $entries = [];
         foreach(array_slice($listings, 0, 30) as $raw){
             $deal = new EscrowDeal($raw);
-            $buttons[] = "§f#" . $deal->id() . " " . $deal->creatorName() . " §7offers §f" . EscrowDeal::describeAssets(EscrowDeal::assetsOf($deal->side("creator"))) . " §7for §f" . EscrowDeal::describeAssets(EscrowDeal::assetsOf($deal->side("counterparty")));
-            $ids[] = $deal->id();
+            $id = $deal->id();
+            $entries[] = ["item" => $this->namedItem(\pocketmine\item\VanillaItems::PAPER(), "§f#" . $id . " " . $deal->creatorName(), ["§7Offers §f" . EscrowDeal::describeAssets(EscrowDeal::assetsOf($deal->side("creator"))), "§7for §f" . EscrowDeal::describeAssets(EscrowDeal::assetsOf($deal->side("counterparty"))), "§7Click to view, then accept if you want the other side."]), "action" => fn(Player $p) => $this->view($p, $id)];
         }
-        $player->sendForm(new MenuForm(
-            "§l§6ESCROW LISTINGS",
-            "§7Public deals — click one to view it, then accept it if you want the other side.",
-            $buttons,
-            function(Player $p, int $choice) use ($ids) : void{
-                if(isset($ids[$choice])){ $this->view($p, $ids[$choice]); }
-            }
-        ));
+        \Network\Core\UI\VirtualMenu::open($player, "§l§6ESCROW LISTINGS", $entries, fn(Player $p) => $this->open($p), "§7Back");
     }
 
+    /** My escrow deals — an inventory GUI now: one paper per deal, click it to view and act on it. */
     public function openMyDeals(Player $player) : void{
         $mine = $this->store->dealsFor($player->getUniqueId()->toString());
         if($mine === []){
             $player->sendMessage("§6§lESCROW §r§7You have no deals yet. Create one with §f/escrow create <player> <offer> <request>§7.");
             return;
         }
-        $buttons = [];
-        $ids = [];
+        $entries = [];
         foreach(array_slice($mine, 0, 30) as $raw){
             $deal = new EscrowDeal($raw);
-            $buttons[] = "§f#" . $deal->id() . " " . $deal->creatorName() . " ⇄ " . ($deal->counterpartyName() !== "" ? $deal->counterpartyName() : "anyone") . " §8— §e" . $deal->status();
-            $ids[] = $deal->id();
+            $id = $deal->id();
+            $entries[] = ["item" => $this->namedItem(\pocketmine\item\VanillaItems::PAPER(), "§f#" . $id . " " . $deal->creatorName() . " ⇄ " . ($deal->counterpartyName() !== "" ? $deal->counterpartyName() : "anyone"), ["§7Status: §e" . $deal->status(), "§7Click to view and act on it."]), "action" => fn(Player $p) => $this->view($p, $id)];
         }
-        $player->sendForm(new MenuForm(
-            "§l§6MY ESCROW DEALS",
-            "§7Click a deal to view it and act on it.",
-            $buttons,
-            function(Player $p, int $choice) use ($ids) : void{
-                if(isset($ids[$choice])){ $this->view($p, $ids[$choice]); }
-            }
-        ));
+        \Network\Core\UI\VirtualMenu::open($player, "§l§6MY ESCROW DEALS", $entries, fn(Player $p) => $this->open($p), "§7Back");
     }
 
     /** Detail form: both sides, assets, deposit/confirm status, expiry, and the actions available to this player. */
@@ -880,23 +844,27 @@ final class EscrowService{
         if($deal->canConfirm($uuid)){ $buttons[] = "§aConfirm (" . ((int)($deal->side($deal->sideOf($uuid))["confirms"] ?? 0) + 1) . "/" . $need . ")"; $actions[] = "confirm"; }
         if($deal->canCancel($uuid, $isStaff)){ $buttons[] = "§eCancel Deal"; $actions[] = "cancel"; }
         if($deal->canDispute($uuid, $isStaff)){ $buttons[] = "§cOpen Dispute"; $actions[] = "dispute"; }
+        // The detail is text (status, deposits, confirms) — it prints
+        // to chat, because a chest window has no text area. The ACTIONS
+        // are the inventory GUI: one real item per action.
+        $player->sendMessage(CosmicStyle::header("ESCROW #" . $id) . "\n" . $content);
         if($buttons === []){
-            $player->sendMessage(CosmicStyle::header("ESCROW #" . $id) . "\n" . $content . "\n§7No actions available to you for this deal right now.");
+            $player->sendMessage("§7No actions available to you for this deal right now.");
             return;
         }
-        $player->sendForm(new MenuForm(
-            "§l§6ESCROW #" . $id,
-            $content,
-            $buttons,
-            function(Player $p, int $choice) use ($actions, $id) : void{
-                $action = $actions[$choice] ?? "";
-                if($action === "accept"){ $this->accept($p, $id); }
-                elseif($action === "deposit"){ $this->deposit($p, $id); }
-                elseif($action === "confirm"){ $this->confirm($p, $id); }
-                elseif($action === "cancel"){ $this->cancel($p, $id); }
-                elseif($action === "dispute"){ $this->dispute($p, $id, "Disputed from the escrow menu."); }
-            }
-        ));
+        $icons = ["accept" => \pocketmine\item\VanillaItems::EMERALD(), "deposit" => \pocketmine\item\VanillaItems::GOLD_INGOT(), "confirm" => \pocketmine\item\VanillaItems::CLOCK(), "cancel" => \pocketmine\item\VanillaItems::REDSTONE_DUST(), "dispute" => \pocketmine\item\VanillaItems::PAPER()];
+        $entries = [];
+        foreach($buttons as $i => $label){
+            $key = $actions[$i];
+            $entries[] = ["item" => $this->namedItem($icons[$key] ?? \pocketmine\item\VanillaItems::PAPER(), $label, []), "action" => function(Player $p) use ($key, $id) : void{
+                if($key === "accept"){ $this->accept($p, $id); }
+                elseif($key === "deposit"){ $this->deposit($p, $id); }
+                elseif($key === "confirm"){ $this->confirm($p, $id); }
+                elseif($key === "cancel"){ $this->cancel($p, $id); }
+                elseif($key === "dispute"){ $this->dispute($p, $id, "Disputed from the escrow menu."); }
+            }];
+        }
+        \Network\Core\UI\VirtualMenu::open($player, "§l§6ESCROW #" . $id, $entries, fn(Player $p) => $this->open($p), "§7Back");
     }
 
     /**

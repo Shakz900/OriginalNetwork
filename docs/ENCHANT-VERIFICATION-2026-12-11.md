@@ -337,6 +337,53 @@ The registry holds 247 entries; 17 are customs not in the wiki catalogue: arcane
 - **Reflective Block** (2026-03-28: only worked while sneaking instead of a HIGHER rate while sneaking): VERIFIED + FIXED — the dispatcher reflect branch has no sneak gate (fires unsneaked; the CosmicPE bug is absent) and ReflectiveBlockRules adds +5%/level proc chance while sneaking (capped +10%; plugin default, wiki publishes no number).
 - **Self Destruct TNT** (2026-03-28: extremely low damage on CosmicPE): Self Destruct is a legacy on-death handler; its TNT damage numbers are plugin defaults — APPROXIMATION, needs live verification.
 
+## Tier → lore colour (Shaakir 2026-12-11 23:21 GMT colour spec; wiki tiers)
+
+Wiki Enchanting page (crawled 2026-12-11 23:22 UTC): 5 primary tiers **Simple, Unique, Elite, Ultimate, Legendary** + 3 special tiers **Soul, Heroic, Mastery**. Lore colours ARE the tiers (screenshot `docs/reference/god-bow-lore-2026-12-11.jpg`):
+
+| Tier | Colour | Screenshot proof |
+|---|---|---|
+| Simple | §7 grey | lowest tier |
+| Unique | §a green | Cringe I (green) — Shaakir's "Uncommon/Common" is Unique, second tier, not lowest |
+| Elite | §b aqua | Snare IV — Shaakir's "Rare" is the colour family name |
+| Ultimate | §e yellow | Dimension Rift, Hellfire, Longbow, Angelic, Valor |
+| Legendary | §6 gold | Silence IV, Rage VI |
+| Soul | §d pink | — |
+| Heroic | §5 purple | Lethal Sniper V, Godly Overload III — Heroic is ABOVE Legendary |
+| Mastery | §4 dark red | — |
+
+An earlier TIER_COLORS swap (heroic §d / soul §5, from a pixel-reading of the screenshot) was WRONG and is reverted — Shaakir's word is the spec. `EnchantmentCatalog::TIER_COLORS` + `tierColor` are the single authority; `tests/god-bow-lore.php` asserts every catalogue enchant's lore colour matches its tier.
+
+## Heroic prerequisites (wiki: "A weapon must have the maximum level of a primary-tier enchantment before the respective heroic enchantment can be applied"; "Applying a heroic enchantment onto an item removes the respective primary-tier enchantment")
+
+Full 47-entry map in `CosmicEnchantItemCodec::HEROIC_BASE` (heroic id => [base id, required level = base max level], derived from the wiki cargo table by name). `CosmicEnchantService::apply()` enforces it for every heroic (prerequisite checked BEFORE the book is consumed — a failed prerequisite does NOT eat the book; base removed on success). The AI climb (`PlayerFactionAiService::climbStep`) and `EnchantmentKnowledge::canApply` enforce the same rule — the old bug where the climb bypassed the apply path entirely is fixed. **One heroic has NO base in the catalogue: epidemic_carrier** (no "carrier" primary exists) — absent from the map, so no prerequisite is enforced for it; the single recorded gap.
+
+## White Scroll + Enchantment Orb (screenshot trailer lines)
+
+- **PROTECTED = White Scroll.** `applyWhiteScroll` sets NBT `protected` + `rebuildTrailer()`, so a White Scroll adds "§l§fPROTECTED" (bold white) to the trailer. Consumed on the next failed book application (`CosmicEnchantApplyOutcome::PROTECTED` → `removeProtection` + message + Quest "Saving Grace" white-scroll-break event). `trailerLines` shows PROTECTED when `isProtected()` OR `isHolyProtected()`.
+- **Slots line = Enchantment Orb.** `slotsLine` returns null when `capacityOrbs() === 0` — the line appears ONLY when an orb has been applied (base slots + orb bonus = shown number, e.g. "12 Enchantment Slots (Orb [+3])"). `applyCapacityOrb` tracks `capacity_orbs` (+1 per orb).
+
+## God-bow 12 — in-server firing verification (`/network test-godbow`, `src/Enchantments/GodBowTestService.php`)
+
+Phase A = deterministic `applyWeaponProc` per enchant on the full god bow; Phase B = natural — single-enchant bows, real `EntityDamageByChildEntityEvent` through the plugin manager, up to 60 hits each, must fire at least once. Cringe via a real `EntityShootBowEvent` (projectile must become a CringeArrow). Levels on the screenshot are all reachable (Lethal Sniper V max 5, Silence IV max 4, Rage VI max 6, Dimension Rift IV max 4, Hellfire V max 5, Longbow IV max 4, Eagle Eye V max 5, Unfocus V max 5, Arrow Lifesteal V max 5, Piercing V max 5, Snare IV max 4, Cringe I max 1).
+
+| Enchant | Result | Evidence |
+|---|---|---|
+| Lethal Sniper V | MATCH (APPROX: headshot) | 4.0x multiplier; headshot has no PMMP mechanic — fires on any arrow hit |
+| Silence IV | MATCH | victim silenced (`isSilenced`) |
+| Rage VI | MATCH | 1.36x on a rolled hit |
+| Dimension Rift IV | MATCH | slowness + 9/9 soul sand + webs under the victim (Warzone only; blocks restored after the test) — was APPROX (slowness + weakness only), now real |
+| Hellfire V | MATCH | victim on fire |
+| Longbow IV | MATCH | 1.16x passive on first hit |
+| Eagle Eye V | MATCH | durability damage on ALL 4 armour pieces (1–4, more at longer range) — was BROKEN (registry value 0.0, `damageArmor` returned early), fixed 2026-12-11 |
+| Unfocus V | MATCH | weakness on the victim |
+| Arrow Lifesteal V | MATCH | attacker heals on arrow hit |
+| Piercing V | MATCH | 1.25x multiplier |
+| Snare IV | MATCH | slowness on the victim |
+| Cringe I | APPROX | projectile becomes a CringeArrow; burst is visual + sound only (wiki does not establish AoE damage) |
+
+**Bow-shot fix found by this test:** PMMP 5.51.3 fires arrow hits as `EntityDamageByChildEntityEvent($owner, $arrow, $victim, ...)` — the DAMAGER is the shooter, the CHILD is the Arrow — so every `$damager instanceof Arrow` check was false for real owned arrow hits and bow-only procs (Longbow, Lethal Sniper's "bow" condition, Arrow Lifesteal, Arrow Deflect, `viaBow`) never fired. Fixed with `CosmicEnchantDispatcher::isBowShot($event)` in `CosmicGSetProcListener`, `CosmicCombatListener` and `CosmicGearCombatListener`.
+
 ## What is NOT verified here
 
 - Live Bedrock gameplay: no client test exists for any of these 230. In-game proc feel, particles, sounds, titles and scoreboard rendering are unverified.

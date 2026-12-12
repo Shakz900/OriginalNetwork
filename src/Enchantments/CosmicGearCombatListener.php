@@ -139,7 +139,7 @@ final class CosmicGearCombatListener implements Listener{
             $weaponMods = CosmicEnchantItemCodec::readItemMods($held);
             $armorMods = self::armorMods($attacker);
             $maskIds = self::helmetMasks($attacker);
-            $viaBow = $damager instanceof Arrow;
+            $viaBow = CosmicEnchantDispatcher::isBowShot($event);
             // No boss registry exists; non-player victims are treated as PvE/boss targets for bossOut/pveOut.
             $vsBoss = !$victim instanceof \pocketmine\player\Player;
             $damage = $event->getBaseDamage() * CosmicGearCombat::attackerOutgoing($weaponMods, $armorMods, $maskIds, self::weaponKind($held), $viaBow, $vsBoss);

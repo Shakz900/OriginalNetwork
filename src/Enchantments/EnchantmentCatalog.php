@@ -26,6 +26,12 @@ final class EnchantmentCatalog{
         "elite" => "§b",
         "ultimate" => "§e",
         "legendary" => "§6",
+        // Shaakir 2026-12-11 23:21 GMT (colour spec): PURPLE = Heroic,
+        // GOLD = Legendary, YELLOW = Ultimate, AQUA = Rare/Elite,
+        // GREEN = Uncommon/Unique (lowest tier). An earlier swap
+        // (heroic §d) from a pixel-reading of the screenshot was WRONG
+        // and is reverted here — the screenshot's Lethal Sniper V is
+        // purple §5, not pink.
         "soul" => "§d",
         "heroic" => "§5",
         "mastery" => "§4",

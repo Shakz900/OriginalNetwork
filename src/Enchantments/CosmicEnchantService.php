@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace Network\Core\Enchantments;
 
 use Network\Core\Main;
-use Network\Core\UI\MenuForm;
 use pocketmine\item\VanillaItems;
 use pocketmine\item\Axe;
 use pocketmine\item\Armor;
@@ -43,24 +42,27 @@ final class CosmicEnchantService{
     public function openEnchanter(Player $player):void{
         // Visiting the Enchanter is the "gear up" onboarding step.
         $this->plugin->getOnboarding()->recordGearUp($player->getUniqueId()->toString());
-        $buttons=[];
-        foreach(self::COSTS as $tier=>$cost){$buttons[]=[EnchantmentCatalog::tierColor($tier).strtoupper($tier)." §7— ".$this->discountedCost($tier,$player)." XP / book","textures/items/book_enchanted"];}
-        $buttons[]=["§7Back","textures/items/arrow"];
-        $tiers=array_keys(self::COSTS);
-        $player->sendForm(new MenuForm("§l§dCOSMIC ENCHANTER","§7Exchange experience for random enchantment-book vouchers.\n§7Official CosmicPE primary rarity tiers and published XP prices.",$buttons,function(Player $p,int $i)use($tiers):void{
-            if(isset($tiers[$i])){$this->openPurchaseAmount($p,$tiers[$i]);}
-        }));
+        $entries = [];
+        foreach(self::COSTS as $tier => $cost){
+            $book = \pocketmine\item\VanillaItems::ENCHANTED_BOOK();
+            $book->setCustomName(EnchantmentCatalog::tierColor($tier) . strtoupper($tier));
+            $book->setLore(["§7" . $this->discountedCost($tier, $player) . " XP / book.", "§7Exchange experience for random enchantment-book vouchers.", "§7Official CosmicPE primary rarity tiers and published XP prices."]);
+            $entries[] = ["item" => $book, "action" => fn(Player $p) => $this->openPurchaseAmount($p, $tier)];
+        }
+        \Network\Core\UI\VirtualMenu::open($player, "§l§dCOSMIC ENCHANTER", $entries);
     }
 
     private function openPurchaseAmount(Player $player,string $tier):void{
         $unit=$this->discountedCost($tier,$player);
         $color=EnchantmentCatalog::tierColor($tier);
-        $buttons=[[$color."1 Book §7— ".$unit." XP","textures/items/book_enchanted"],[$color."8 Books §7— ".($unit*8)." XP","textures/items/book_enchanted"],[$color."16 Books §7— ".($unit*16)." XP","textures/items/book_enchanted"],["§7Back","textures/items/arrow"]];
-        $player->sendForm(new MenuForm("§l§d".strtoupper($tier)." BOOKS","§7Choose a quantity. Books are randomised when redeemed.\n§fYour current XP: §e".$player->getXpManager()->getCurrentTotalXp(),$buttons,function(Player $p,int $i)use($tier,$unit):void{
-            $amount=[1,8,16][$i]??0;
-            if($amount>0){$this->purchase($p,$tier,$amount,$unit*$amount);}
-            else{$this->openEnchanter($p);}
-        }));
+        $entries = [];
+        foreach([1, 8, 16] as $amount){
+            $book = \pocketmine\item\VanillaItems::ENCHANTED_BOOK()->setCount($amount);
+            $book->setCustomName($color . $amount . " Book" . ($amount > 1 ? "s" : ""));
+            $book->setLore(["§7" . ($unit * $amount) . " XP.", "§7Books are randomised when redeemed.", "§fYour current XP: §e" . $player->getXpManager()->getCurrentTotalXp()]);
+            $entries[] = ["item" => $book, "action" => fn(Player $p) => $this->purchase($p, $tier, $amount, $unit * $amount)];
+        }
+        \Network\Core\UI\VirtualMenu::open($player, "§l§d" . strtoupper($tier) . " BOOKS", $entries, fn(Player $p) => $this->openEnchanter($p), "§7Back");
     }
 
     private function purchase(Player $player,string $tier,int $amount,int $cost):void{
@@ -167,13 +169,13 @@ final class CosmicEnchantService{
         }
         $current=CosmicEnchantItemCodec::readItem($target);
         if($definition->tier===EnchantmentTier::HEROIC){
-            $requirements=[
-                "deadly_disarmor"=>["disarmor",8],
-                "godly_overload"=>["overload",3],
-                "demonic_lifesteal"=>["lifesteal",5]
-            ];
-            if(isset($requirements[$definition->id])){
-                [$baseId,$requiredLevel]=$requirements[$definition->id];
+            // Full 47-entry map (CosmicEnchantItemCodec::HEROIC_BASE);
+            // epidemic_carrier has no base in the catalogue, so it has
+            // no prerequisite to check. The book is NOT consumed when
+            // the prerequisite fails — this check runs before consumption.
+            $requirement = CosmicEnchantItemCodec::heroicBase($definition->id);
+            if($requirement !== null){
+                [$baseId,$requiredLevel]=$requirement;
                 if(($current[$baseId]??0)<$requiredLevel){
                     $player->sendMessage("§cHeroic requirement: apply ".ucwords(str_replace("_"," ",$baseId))." ".$requiredLevel." to this item first.");
                     return;
@@ -249,12 +251,22 @@ final class CosmicEnchantService{
             // Wiki: applying a heroic enchantment removes the respective
             // primary-tier enchantment from the item.
             if($definition->tier===EnchantmentTier::HEROIC){
-                $heroicBase=["deadly_disarmor"=>"disarmor","godly_overload"=>"overload","demonic_lifesteal"=>"lifesteal"];
-                if(isset($heroicBase[$definition->id])){unset($current[$heroicBase[$definition->id]]);}
+                $heroicBase=CosmicEnchantItemCodec::heroicBase($definition->id);
+                if($heroicBase!==null){unset($current[$heroicBase[0]]);}
             }
             if($soulCost>0){CosmicEnchantItemCodec::consumeSoulCharges($player,$soulCost);}
             $current[$data["id"]]=$data["level"];
-            $inventory->setItem($targetSlot,CosmicEnchantItemCodec::writeItem($target,$current,$this->tiersFor($current)));
+            $written = CosmicEnchantItemCodec::writeItem($target,$current,$this->tiersFor($current));
+            $inventory->setItem($targetSlot,$written);
+            // A completed canonical god set is god-gear gossip: word
+            // spreads through the social graph with real facts (who,
+            // what, kills/souls) and AI factions plan Warzone ganks on
+            // the carrier (AiRandomEventService::god_gear_gank).
+            $kind = self::itemKind($target);
+            if(\Network\Core\Enchantments\EnchantmentKnowledge::nextMissing($kind, $current) === null && \Network\Core\Enchantments\EnchantmentKnowledge::targetFor($kind) !== []){
+                $itemDesc = ($kind === "bow" ? "god bow" : $kind . " god set");
+                $this->plugin->getSocialGraph()?->recordGodGear($player->getName(), $itemDesc, CosmicEnchantItemCodec::soulsHarvested($written), CosmicEnchantItemCodec::soulsHarvested($written), time());
+            }
             $player->sendMessage("§aSUCCESS! §f".$definition->name." ".$data["level"]." §7was applied.".($keepBook?" §7(Heroic rank: the book was not consumed.)":""));
             return;
         }
@@ -364,12 +376,50 @@ final class CosmicEnchantService{
         $this->plugin->getQuests()->recordEvent($player->getUniqueId()->toString(),\Network\Core\Player\QuestService::EVENT_RANDOMIZATION,1);
     }
 
-    public function transmogItem(Player $player,int $targetSlot):void{
+    public function transmogItem(Player $player,int $targetSlot, bool $godly = false):void{
         $inventory=$player->getInventory();$scroll=$inventory->getItemInHand();
-        if(!CosmicEnchantItemCodec::isTransmogScroll($scroll)){$player->sendMessage("§cHold a Transmog Scroll first.");return;}
+        if($godly){
+            if(!CosmicEnchantItemCodec::isGodlyTransmogScroll($scroll)){$player->sendMessage("§cHold a Godly Transmog Scroll first.");return;}
+        }elseif(!CosmicEnchantItemCodec::isTransmogScroll($scroll)){$player->sendMessage("§cHold a Transmog Scroll first.");return;}
         if($targetSlot<0||$targetSlot>=36||$targetSlot===$inventory->getHeldItemIndex()){$player->sendMessage("§cChoose the gear inventory slot.");return;}
         $target=$inventory->getItem($targetSlot);$enchantments=CosmicEnchantItemCodec::readItem($target);
         if($enchantments===[]){$player->sendMessage("§cThat item has no custom enchantments to organise.");return;}
+        if(!$godly){
+            $enchantments=$this->sortEnchantmentsByRarity($enchantments);
+            $this->finishTransmog($player, $targetSlot, $enchantments, $scroll, false);
+            return;
+        }
+        // Godly Transmog: the player CHOOSES the display order — they
+        // pick which enchantment shows first, the rest sort by rarity
+        // after it. The scroll is only consumed when they pick (closing
+        // the window costs nothing); the pending slot is re-validated then.
+        $scrollSlot = $inventory->getHeldItemIndex();
+        $ids = array_keys($enchantments);
+        $entries = [];
+        foreach($ids as $id){
+            $def = $this->plugin->getEnchantments()->get($id);
+            $label = $def !== null ? EnchantmentCatalog::tierColor($def->tier->value) . $def->name . " " . $this->roman($enchantments[$id]) : $id;
+            $book = \pocketmine\item\VanillaItems::ENCHANTED_BOOK();
+            $book->setCustomName($label);
+            $book->setLore(["§7Pick this enchantment to show FIRST on the item.", "§7The rest sort by rarity after it."]);
+            $entries[] = ["item" => $book, "action" => function(Player $p) use ($ids, $id, $targetSlot, $scrollSlot) : void{
+                $inv = $p->getInventory();
+                $scroll = $inv->getItem($scrollSlot);
+                if(!CosmicEnchantItemCodec::isGodlyTransmogScroll($scroll)){ $p->sendMessage("§cThe Godly Transmog Scroll is no longer in that slot."); return; }
+                $target = $inv->getItem($targetSlot);
+                $current = CosmicEnchantItemCodec::readItem($target);
+                if($current === [] || !isset($current[$id])){ $p->sendMessage("§cThat item no longer has those enchantments."); return; }
+                $rest = $current;
+                unset($rest[$id]);
+                $ordered = [$id => $current[$id]] + $this->sortEnchantmentsByRarity($rest);
+                $this->finishTransmog($p, $targetSlot, $ordered, $scroll, true);
+            }];
+        }
+        \Network\Core\UI\VirtualMenu::open($player, "§l§dGODLY TRANSMOG", $entries);
+    }
+
+    /** Sort enchantments by rarity tier (then name), the normal Transmog order. */
+    private function sortEnchantmentsByRarity(array $enchantments): array{
         $tierOrder=["simple"=>0,"unique"=>1,"elite"=>2,"ultimate"=>3,"legendary"=>4,"soul"=>5,"heroic"=>6,"mastery"=>7];
         uksort($enchantments,function(string $a,string $b)use($tierOrder):int{
             $da=$this->plugin->getEnchantments()->get($a);
@@ -378,13 +428,171 @@ final class CosmicEnchantService{
             $tb=$tierOrder[$db?->tier->value??"simple"]??99;
             return ($ta<=>$tb)?:strcmp($da?->name??$a,$db?->name??$b);
         });
+        return $enchantments;
+    }
+
+    /** Write the reordered enchantments, consume one scroll, announce. */
+    private function finishTransmog(Player $player, int $targetSlot, array $enchantments, \pocketmine\item\Item $scroll, bool $godly): void{
+        $inventory = $player->getInventory();
+        $target = $inventory->getItem($targetSlot);
         $name=$target->hasCustomName()?$target->getCustomName():$target->getVanillaName();
         $name=preg_replace('/\s+§7\[[0-9]+\]$/','',$name)??$name;
         $target=CosmicEnchantItemCodec::writeItem($target,$enchantments,$this->tiersFor($enchantments));
         $target->setCustomName($name." §7[".count($enchantments)."]");
-        $inventory->setItemInHand($scroll->getCount()<=1?VanillaItems::AIR():$scroll->setCount($scroll->getCount()-1));
+        $scrollSlot = $inventory->getHeldItemIndex();
+        $held = $inventory->getItemInHand();
+        if(CosmicEnchantItemCodec::isTransmogScroll($held) || CosmicEnchantItemCodec::isGodlyTransmogScroll($held)){
+            $inventory->setItemInHand($held->getCount()<=1?VanillaItems::AIR():$held->setCount($held->getCount()-1));
+        }else{
+            // The scroll moved since the form opened — consume from its recorded slot.
+            $inSlot = $inventory->getItem($scrollSlot);
+            if(CosmicEnchantItemCodec::isTransmogScroll($inSlot) || CosmicEnchantItemCodec::isGodlyTransmogScroll($inSlot)){
+                $inventory->setItem($scrollSlot, $inSlot->getCount()<=1?VanillaItems::AIR():$inSlot->setCount($inSlot->getCount()-1));
+            }
+        }
         $inventory->setItem($targetSlot,$target);
-        $player->sendMessage("§dTransmog complete. Enchantments sorted by rarity; count: ".count($enchantments).".");
+        $player->sendMessage($godly ? "§dGodly Transmog complete — you chose the order; count: ".count($enchantments)."." : "§dTransmog complete. Enchantments sorted by rarity; count: ".count($enchantments).".");
+    }
+
+    /** Roman numeral for a level (shared with the transmog form labels). */
+    private function roman(int $level): string{
+        $map = [[10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"]];
+        $out = "";
+        foreach($map as [$value, $numeral]){ while($level >= $value){ $out .= $numeral; $level -= $value; } }
+        return $out === "" ? "I" : $out;
+    }
+
+    /**
+     * Heroic Upgrade (wiki: Utility Items): converts diamond armour-set
+     * equipment into its heroic counterpart. The target must be armour
+     * that is either diamond or part of a set (our cosmic sets are
+     * leather/diamond — the wiki's "diamond armour set" is the set
+     * equipment, not the material). Rolls the rate stored on the
+     * upgrade; on failure the upgrade is consumed and the gear is
+     * unchanged (the wiki gives no destroy rule for this item).
+     */
+    public function applyHeroicUpgrade(Player $player,int $targetSlot):void{
+        $inventory=$player->getInventory();$upgrade=$inventory->getItemInHand();
+        $rate=CosmicEnchantItemCodec::readHeroicUpgrade($upgrade);
+        if($rate===null){$player->sendMessage("§cHold a Heroic Upgrade first.");return;}
+        if($targetSlot<0||$targetSlot>=36||$targetSlot===$inventory->getHeldItemIndex()){$player->sendMessage("§cChoose the armour inventory slot.");return;}
+        $target=$inventory->getItem($targetSlot);
+        if(!$target instanceof Armor){$player->sendMessage("§cA Heroic Upgrade only works on armour.");return;}
+        $isDiamond = str_contains(strtolower($target->getVanillaName()), "diamond");
+        if(!$isDiamond && CosmicEnchantItemCodec::readSetId($target) === null){$player->sendMessage("§cA Heroic Upgrade only works on diamond armour-set equipment.");return;}
+        if(CosmicEnchantItemCodec::isHeroicArmor($target)){$player->sendMessage("§cThat piece is already heroic.");return;}
+        $inventory->setItemInHand($upgrade->getCount()<=1?VanillaItems::AIR():$upgrade->setCount($upgrade->getCount()-1));
+        if(random_int(1, 100) > $rate){$player->sendMessage("§cThe Heroic Upgrade failed (" . $rate . "% success) — the upgrade is gone, your armour is unchanged.");return;}
+        $target=CosmicEnchantItemCodec::markHeroicArmor($target);
+        $lore=$target->getLore();$lore[]="§6Heroic Armour";$target->setLore($lore);
+        $inventory->setItem($targetSlot,$target);
+        $player->sendMessage("§6That armour is now heroic.");
+    }
+
+    /**
+     * Item Lore Crystal (wiki: Utility Items): applies a custom line of
+     * lore to equipment. The text is typed in a form (a drag cannot
+     * express it); the crystal is only consumed when the player submits
+     * the form. Lines are capped at 60 characters (plugin decision —
+     * the wiki gives no cap; it keeps lore spam out of names/lore).
+     * The coloured variant allows § colour codes in the line.
+     */
+    public function applyItemLoreCrystal(Player $player,int $targetSlot):void{
+        $inventory=$player->getInventory();$crystal=$inventory->getItemInHand();
+        if(!CosmicEnchantItemCodec::isItemLoreCrystal($crystal)){$player->sendMessage("§cHold an Item Lore Crystal first.");return;}
+        if($targetSlot<0||$targetSlot>=36||$targetSlot===$inventory->getHeldItemIndex()){$player->sendMessage("§cChoose the gear inventory slot.");return;}
+        $target=$inventory->getItem($targetSlot);
+        if($target->isNull()){$player->sendMessage("§cChoose a piece of gear to write lore on.");return;}
+        $coloured = CosmicEnchantItemCodec::isColouredItemLoreCrystal($crystal);
+        $crystalSlot = $inventory->getHeldItemIndex();
+        $player->sendForm(new \Network\Core\UI\TextInputForm("§l§cITEM LORE CRYSTAL", "§7Type the custom lore line for this item." . ($coloured ? "\n§7Colour codes (§) work on this crystal." : "\n§7Colour codes are stripped on a plain crystal."), "Lore line…", function(Player $p, ?string $text) use ($targetSlot, $crystalSlot, $coloured): void{
+            if($text === null || trim($text) === ""){ $p->sendMessage("§cNo lore line typed — the crystal was not used."); return; }
+            $text = trim($text);
+            if(!$coloured){ $text = str_replace("§", "", $text); }
+            if(mb_strlen($text) > 60){ $p->sendMessage("§cThat lore line is too long (max 60 characters)."); return; }
+            $inv = $p->getInventory();
+            $crystal = $inv->getItem($crystalSlot);
+            if(!CosmicEnchantItemCodec::isItemLoreCrystal($crystal)){ $p->sendMessage("§cThe Item Lore Crystal is no longer in that slot."); return; }
+            $target = $inv->getItem($targetSlot);
+            if($target->isNull()){ $p->sendMessage("§cThat gear is no longer in that slot."); return; }
+            $lore = $target->getLore();
+            $lore[] = "§7" . $text;
+            $target->setLore($lore);
+            $inv->setItem($crystalSlot, $crystal->getCount()<=1?VanillaItems::AIR():$crystal->setCount($crystal->getCount()-1));
+            $inv->setItem($targetSlot, $target);
+            $p->sendMessage("§cLore written: §7" . $text);
+        }));
+    }
+
+    /**
+     * Soul Tracker (wiki: Utility Items): drag a tracker onto gear to
+     * attach it. Souls the tracker already holds are RELEASED first as
+     * a Soul Gem (the wiki's "previously tracked souls will be released
+     * on application"), then the tier moves onto the gear with 0 stored
+     * souls — future kills while wearing it feed the gear's tracker.
+     */
+    public function applySoulTracker(Player $player,int $targetSlot):void{
+        $inventory=$player->getInventory();$tracker=$inventory->getItemInHand();
+        $state=CosmicEnchantItemCodec::readSoulTracker($tracker);
+        if($state===null){$player->sendMessage("§cHold a Soul Tracker first.");return;}
+        if($targetSlot<0||$targetSlot>=36||$targetSlot===$inventory->getHeldItemIndex()){$player->sendMessage("§cChoose the gear inventory slot.");return;}
+        $target=$inventory->getItem($targetSlot);
+        if($target->isNull()){$player->sendMessage("§cChoose a piece of gear to attach the tracker to.");return;}
+        if(CosmicEnchantItemCodec::readSoulTracker($target) !== null){$player->sendMessage("§cThat gear already has a Soul Tracker.");return;}
+        $inventory->setItemInHand($tracker->getCount()<=1?VanillaItems::AIR():$tracker->setCount($tracker->getCount()-1));
+        if($state["souls"] > 0){
+            $leftovers = $inventory->addItem(CosmicEnchantItemCodec::makeSoulGem($state["souls"]));
+            foreach($leftovers as $item){ $player->getWorld()->dropItem($player->getPosition(), $item); }
+            $player->sendMessage("§dReleased §f" . $state["souls"] . " §dtracked souls as a Soul Gem.");
+        }
+        $inventory->setItem($targetSlot, CosmicEnchantItemCodec::attachSoulTracker($target, $state["tier"], 0));
+        $player->sendMessage("§dSoul Tracker §7[" . ucfirst($state["tier"]) . "] §dattached — kills while wearing this gear feed it.");
+    }
+
+    /**
+     * /withdrawsouls <amount>: withdraw harvested souls from the item in
+     * hand (a tracker, or gear carrying one) as a Soul Gem. Falls back
+     * to the first tracker in the inventory when the held item has none.
+     */
+    public function withdrawSouls(Player $player,int $amount):void{
+        if($amount < 1){$player->sendMessage("§cUsage: /withdrawsouls <amount>");return;}
+        $inventory=$player->getInventory();
+        $slot = $inventory->getHeldItemIndex();
+        $item = $inventory->getItemInHand();
+        $state = CosmicEnchantItemCodec::readSoulTracker($item);
+        if($state === null){
+            $slot = null;
+            foreach($inventory->getContents() as $s => $candidate){
+                if(CosmicEnchantItemCodec::readSoulTracker($candidate) !== null){ $slot = $s; $item = $candidate; $state = CosmicEnchantItemCodec::readSoulTracker($candidate); break; }
+            }
+        }
+        if($state === null || $slot === null){$player->sendMessage("§cYou have no Soul Tracker with harvested souls — hold one, or wear gear with one attached.");return;}
+        if($amount > $state["souls"]){$player->sendMessage("§cThat tracker only holds §d" . $state["souls"] . " §csouls.");return;}
+        $inventory->setItem($slot, CosmicEnchantItemCodec::setSoulTrackerSouls($item, $state["souls"] - $amount));
+        $leftovers = $inventory->addItem(CosmicEnchantItemCodec::makeSoulGem($amount));
+        foreach($leftovers as $dropped){ $player->getWorld()->dropItem($player->getPosition(), $dropped); }
+        $player->sendMessage("§dWithdrew §f" . $amount . " §dsouls as a Soul Gem.");
+    }
+
+    /** /splitsouls <amount>: split a Soul Gem into a second gem of $amount. */
+    public function splitSouls(Player $player,int $amount):void{
+        if($amount < 1){$player->sendMessage("§cUsage: /splitsouls <amount>");return;}
+        $inventory=$player->getInventory();
+        foreach($inventory->getContents() as $slot => $item){
+            $charges = CosmicEnchantItemCodec::readSoulCharges($item);
+            if($charges === null || $charges <= $amount){ continue; }
+            $inventory->setItem($slot, CosmicEnchantItemCodec::writeSoulCharges($item, $charges - $amount));
+            $leftovers = $inventory->addItem(CosmicEnchantItemCodec::makeSoulGem($amount));
+            foreach($leftovers as $dropped){ $player->getWorld()->dropItem($player->getPosition(), $dropped); }
+            $player->sendMessage("§dSplit §f" . $amount . " §dsouls off into a new Soul Gem.");
+            return;
+        }
+        $player->sendMessage("§cYou need a Soul Gem holding more than " . $amount . " souls to split.");
+    }
+
+    /** Enchanter XP cost of one book of $tier (base price, no discount) — the AI climb pays the same price as players. */
+    public static function bookCostXp(string $tier): int{
+        return self::COSTS[strtolower(trim($tier))] ?? 0;
     }
 
     public function extractEnchantment(Player $player,int $targetSlot):void{
@@ -939,6 +1147,68 @@ final class CosmicEnchantService{
         $yeti=\Network\Core\Gear\GearService::yetiPieces();
         if(count($phantom)!==4||count($yeti)!==4){throw new RuntimeException("Cosmic leather GSet piece construction failed");}
         foreach(array_merge($phantom,$yeti) as $piece){if($piece->getCustomColor()===null||!$piece->hasCustomName()){throw new RuntimeException("Cosmic leather GSet dye/name metadata failed");}}
+        // Utility-item base audit (2026-12-11, docs/UTILITY-ITEM-BASES-
+        // 2026-12-11.md): every utility item's base vanilla item must
+        // match the wiki table. Runs at enable, in the live server, so
+        // the server load test proves the bases for real. Forced
+        // substitutes (Map / Ender Eye — no such items in Axolotl-PM
+        // 5.51.3) are asserted as the substitute, with the wiki base in
+        // the failure message so the switch is obvious when the
+        // runtime gains them.
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeWhiteScroll(), VanillaItems::PAPER(), "White Scroll", "Map");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeHolyWhiteScroll(), VanillaItems::PAPER(), "Holy White Scroll", "Map");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeBlackScroll(), VanillaItems::INK_SAC(), "Black Scroll", "Ink Sac");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeHeroicBlackScroll(), VanillaItems::INK_SAC(), "Heroic Black Scroll", "Ink Sac");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeGodlyBlackScroll(), VanillaItems::INK_SAC(), "Godly Black Scroll", "Ink Sac");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeEnchantmentOrb(), VanillaItems::ENDER_PEARL(), "Enchantment Orb", "Ender Eye");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeMagicDust(5), VanillaItems::SUGAR(), "Magic Dust +5%", "Sugar");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeMagicDust(10), VanillaItems::GLOWSTONE_DUST(), "Primal Dust +10%", "Glowstone Dust");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeRandomizationScroll(), VanillaItems::PAPER(), "Randomization Scroll", "Paper");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeGodlyRandomizationScroll(), VanillaItems::PAPER(), "Godly Randomization Scroll", "Paper");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeTransmogScroll(), VanillaItems::PAPER(), "Transmog Scroll", "Paper");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeSoulGem(), VanillaItems::EMERALD(), "Soul Gem", "Emerald");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeArmorSetCrystal("phantom"), VanillaItems::NETHER_STAR(), "Armor Set Crystal", "Nether Star");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeAntiMKitCrystal("ghost"), VanillaItems::NETHER_STAR(), "Anti M-Kit Crystal", "Nether Star");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeOmniCrystal(), VanillaItems::SNOWBALL(), "Omni Crystal", "Snowball");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeCrystalExtractor(), VanillaItems::GHAST_TEAR(), "Crystal Extractor", "Ghast Tear");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeAlchemyShard(), VanillaItems::FIREWORK_STAR(), "Alchemy Shard", "Firework Star");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeArmorSocket("amulet"), \pocketmine\block\VanillaBlocks::TRIPWIRE_HOOK()->asItem(), "Armor Socket", "Tripwire Hook");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeForcefieldTorch(), \pocketmine\block\VanillaBlocks::TORCH()->asItem(), "Anti Projectile Forcefield", "Torch");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeEmpPulse(), \pocketmine\block\VanillaBlocks::REDSTONE_TORCH()->asItem(), "EMP Pulse", "Redstone Torch");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeSoulPearl(), VanillaItems::ENDER_PEARL(), "Soul Pearl", "Ender Pearl");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeEscapistPearl(), VanillaItems::ENDER_PEARL(), "Escapist Pearl", "Ender Pearl");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeHauntedTombstone(), \pocketmine\block\VanillaBlocks::CLAY()->asItem(), "Haunted Tombstone", "Clay");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeSoulAnvil(), \pocketmine\block\VanillaBlocks::ANVIL()->asItem(), "Soul Anvil", "Anvil");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeBattlestaff(), VanillaItems::BLAZE_ROD(), "Battlestaff of Yijki", "Blaze Rod");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeHolyWater(), VanillaItems::MILK_BUCKET(), "Holy Water", "Milk Bucket");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeTitanBooster(), VanillaItems::ENDER_PEARL(), "Titan Attribute Booster", "Ender Eye");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeTitanExtractor(), VanillaItems::GHAST_TEAR(), "Titan Attribute Extractor", "Ghast Tear");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeGodlyTransmogScroll(), VanillaItems::PAPER(), "Godly Transmog Scroll", "Paper");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeHeroicUpgrade(), VanillaItems::DYE()->setColor(\pocketmine\block\utils\DyeColor::YELLOW()), "Heroic Upgrade", "Yellow Dye");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeItemLoreCrystal(), VanillaItems::DYE()->setColor(\pocketmine\block\utils\DyeColor::RED()), "Item Lore Crystal", "Red Dye");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeSoulTracker(), VanillaItems::PAPER(), "Soul Tracker", "Paper");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeExplosiveSnowball(), VanillaItems::SNOWBALL(), "Explosive Snowball", "Snowball");
+        $this->assertUtilityBase(CosmicEnchantItemCodec::makeItemMod("baby_reindeer"), VanillaItems::ENDER_PEARL(), "Item Mod", "Ender Eye");
+        if(!CosmicEnchantItemCodec::isGodlyTransmogScroll(CosmicEnchantItemCodec::makeGodlyTransmogScroll())){throw new RuntimeException("Godly Transmog Scroll codec failed");}
+        if(CosmicEnchantItemCodec::readHeroicUpgrade(CosmicEnchantItemCodec::makeHeroicUpgrade(75))!==75){throw new RuntimeException("Heroic Upgrade codec failed");}
+        if(!CosmicEnchantItemCodec::isItemLoreCrystal(CosmicEnchantItemCodec::makeItemLoreCrystal())||!CosmicEnchantItemCodec::isColouredItemLoreCrystal(CosmicEnchantItemCodec::makeItemLoreCrystal(true))||CosmicEnchantItemCodec::isColouredItemLoreCrystal(CosmicEnchantItemCodec::makeItemLoreCrystal(false))){throw new RuntimeException("Item Lore Crystal codec failed");}
+        $tracker=CosmicEnchantItemCodec::makeSoulTracker("godly");
+        if(CosmicEnchantItemCodec::readSoulTracker($tracker)!==["tier"=>"godly","souls"=>0]||CosmicEnchantItemCodec::readSoulTracker(CosmicEnchantItemCodec::addSoulTrackerSouls($tracker,40))["souls"]!==40){throw new RuntimeException("Soul Tracker codec failed");}
+        if(!CosmicEnchantItemCodec::isExplosiveSnowball(CosmicEnchantItemCodec::makeExplosiveSnowball())){throw new RuntimeException("Explosive Snowball codec failed");}
+        // Legacy recognition: an already-issued Ender Pearl carrying the
+        // old lore marker still reads as an orb/mod/booster (the Ender
+        // Eye base is runtime-blocked, so the NBT/lore marker — not the
+        // base — is the identity, and old items must never stop working).
+        $legacyOrb=\pocketmine\item\VanillaItems::ENDER_PEARL()->setCustomName("§bEnchantment Orb");
+        $legacyOrb->setLore(["§0[ONUTILITY:enchant_orb]"]);
+        if(!CosmicEnchantItemCodec::isEnchantmentOrb($legacyOrb)){throw new RuntimeException("Legacy Ender Pearl Enchantment Orb recognition failed");}
+    }
+
+    /** One utility item's base vanilla item matches the wiki table (or its recorded forced substitute). */
+    private function assertUtilityBase(\pocketmine\item\Item $made, \pocketmine\item\Item $expected, string $name, string $wikiBase) : void{
+        if($made->getTypeId() !== $expected->getTypeId()){
+            throw new \RuntimeException("Utility item base mismatch: " . $name . " is not " . $expected->getName() . " (wiki base: " . $wikiBase . ") — see docs/UTILITY-ITEM-BASES-2026-12-11.md");
+        }
     }
 
     public function giveWhiteScroll(Player $player):void{

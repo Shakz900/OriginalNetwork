@@ -81,6 +81,12 @@ final class FactionCommand extends Command{
                 return true;
             case "kick":
                 if($value===""){ $sender->sendMessage("§cUsage: /f kick <online-member>"); return true; }
+                // AI members are kicked through the same path (their
+                // membership is real DB membership with a deterministic
+                // UUID — see PlayerFactionAiService::kickAi).
+                if($this->plugin->getPlayerFactionAi()?->kickAi($this->plugin, $sender, $value)){
+                    return true;
+                }
                 $this->plugin->getFactionRecruitment()->kick($sender,$value);
                 return true;
             case "trust":
@@ -95,7 +101,19 @@ final class FactionCommand extends Command{
                 $this->plugin->getFactionTrust()->showAudit($sender);
                 return true;
             case "invite":
-                if($value === ""){ $sender->sendMessage("§cUsage: /f invite <online-player>"); return true; }
+                if($value === ""){ $sender->sendMessage("§cUsage: /f invite <online-player or AI name>"); return true; }
+                // AI free agents (LFF board + met in-world) accept or
+                // decline on personality, reputation, funds and the offer
+                // — never forced. Usage: /f invite <ai-name> [wage] [gear]
+                // e.g. /f invite Kael 500 gear
+                $inviteParts = preg_split('/\s+/', trim($value)) ?: [];
+                $ai = $this->plugin->getPlayerFactionAi();
+                if($ai !== null && $ai->isFreeAgent((string)($inviteParts[0] ?? ""))){
+                    $wage = (int)($inviteParts[1] ?? 0);
+                    $gearPromise = in_array(strtolower((string)($inviteParts[2] ?? "")), ["gear", "yes", "true"], true);
+                    $ai->recruit($this->plugin, $sender, (string)$inviteParts[0], $wage, $gearPromise, random_int(0, 9999) / 10000, time());
+                    return true;
+                }
                 $this->plugin->getFactions()->invite($sender, $value);
                 return true;
             case "accept":
@@ -104,10 +122,16 @@ final class FactionCommand extends Command{
             case "promote":
             case "officer":
                 if($value === ""){ $sender->sendMessage("§cUsage: /f promote <online-member>"); return true; }
+                if($this->plugin->getPlayerFactionAi()?->promoteAi($this->plugin, $sender, $value, true)){
+                    return true;
+                }
                 $this->plugin->getFactions()->promote($sender, $value, true);
                 return true;
             case "demote":
                 if($value === ""){ $sender->sendMessage("§cUsage: /f demote <online-officer>"); return true; }
+                if($this->plugin->getPlayerFactionAi()?->promoteAi($this->plugin, $sender, $value, false)){
+                    return true;
+                }
                 $this->plugin->getFactions()->promote($sender, $value, false);
                 return true;
             case "leader":
@@ -201,6 +225,14 @@ final class FactionCommand extends Command{
                 $this->plugin->getFactions()->showInfo($sender);
                 return true;
             case "claim":
+                // /f claim suggest — your AI members pick the best free
+                // chunk (corners first, then Warzone edge, never inside
+                // another faction's buffer). /f claim on its own claims
+                // the chunk you are standing in, as before.
+                if(strtolower(trim($value)) === "suggest"){
+                    $this->plugin->getPlayerFactionAi()?->suggestClaims($this->plugin, $sender);
+                    return true;
+                }
                 $this->plugin->getFactionTerritory()->claim($sender);
                 return true;
             case "unclaim":
@@ -317,6 +349,47 @@ final class FactionCommand extends Command{
                 return true;
             case "raidstatus":
                 $this->raidStatusCommand($sender);
+                return true;
+            case "banner":
+                // /f banner — $100,000 + 500 souls, 1 active, lasts 10s,
+                // /f assist uses it (5s teleport). Cannot be placed in
+                // the End. The Warzone help beacon: free base members
+                // respond to it.
+                $this->plugin->getPlayerFactionAi()?->placeBanner($this->plugin, $sender, time());
+                return true;
+            case "assist":
+                // /f assist — call free AI members to you (30s travel, 5s
+                // via an active banner). Allied AI factions answer too.
+                // Members choose: busy, undergeared or disloyal members
+                // do not come — nobody is force-teleported.
+                $this->plugin->getPlayerFactionAi()?->assist($this->plugin, $sender, time());
+                return true;
+            case "ai":
+                // /f ai — your AI members: status | collect | gear <name>
+                // | build — status shows members, loyalty, requests,
+                // deliveries and banner; collect takes queued gear;
+                // gear <name> hands the held item to a member; build
+                // builds the faction base at your claim.
+                $aiParts = preg_split('/\s+/', trim($value)) ?: [];
+                $aiAction = strtolower((string)($aiParts[0] ?? "status"));
+                $aiService = $this->plugin->getPlayerFactionAi();
+                if($aiService === null){ $sender->sendMessage("§cAI members are not ready yet."); return true; }
+                if($aiAction === "collect"){
+                    $aiService->deliverPending($this->plugin, $sender);
+                }elseif($aiAction === "gear" && isset($aiParts[1])){
+                    $aiService->giveGear($this->plugin, $sender, (string)$aiParts[1]);
+                }elseif($aiAction === "build"){
+                    $this->plugin->getFactionBaseBuilder()?->buildBase($this->plugin, $sender);
+                }else{
+                    $aiService->showStatus($this->plugin, $sender);
+                }
+                return true;
+            case "chest":
+                // /f chest — the faction gear chest: sets your AI members
+                // made, stored as real items at /f home. Tap to take,
+                // deposit the held item. Enemy raids can loot at most 3
+                // items and only during Raid Status.
+                $this->plugin->getFactionGearChest()?->openChest($this->plugin, $sender);
                 return true;
             case "raidstop":
                 $this->plugin->getFactionCampaign()->stopRaid($sender);

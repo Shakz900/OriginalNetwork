@@ -7,6 +7,7 @@ use pocketmine\item\Item;
 use pocketmine\lang\Translatable;
 use pocketmine\entity\Human;
 use pocketmine\player\Player;
+use pocketmine\block\utils\DyeColor;
 use pocketmine\nbt\tag\ByteTag;
 use pocketmine\nbt\tag\CompoundTag;
 use pocketmine\nbt\tag\IntTag;
@@ -23,17 +24,150 @@ use pocketmine\nbt\tag\IntTag;
  * notes), matching the CosmicPE wiki: enchantments are "color coded by rarity
  * and listed in lore" (wiki.cosmicpe.me/wiki/Enchanting).
  *
- * Wiki-sourced item bases (wiki.cosmicpe.me/wiki/Utility_Items):
- * Soul Gem is an Emerald, Enchantment Orb is an Ender Eye, Magic Dust with a
- * rate of 10% or more is called Primal Dust. White/Holy White Scrolls are
- * Maps on CosmicPE, but PocketMine-MP's VanillaItems exposes no map item, so
- * they stay on Paper here (see report).
+ * Wiki-sourced item bases (wiki.cosmicpe.me/wiki/Utility_Items and
+ * /wiki/G-Set_Creation, re-verified 2026-12-11 — see
+ * docs/UTILITY-ITEM-BASES-2026-12-11.md for the full audit table).
+ * Soul Gem is an Emerald, Enchantment Orb is an Ender Eye, Magic Dust
+ * with a rate of 10% or more is called Primal Dust (Glowstone Dust;
+ * under 10% it is Sugar), Alchemy Shard is a Firework Star, the Anti
+ * Projectile Forcefield is a Torch (not a Redstone Torch — the EMP
+ * Pulse is the redstone one).
+ *
+ * FORCED SUBSTITUTES (verified against Axolotl-PM 5.51.3, not guessed):
+ * White/Holy White Scrolls are Maps on CosmicPE, and Enchantment
+ * Orbs, Titan Attribute Boosters and Item Mods are Ender Eyes — but
+ * this runtime has NO map item and NO ender-eye item (neither
+ * VanillaItems::MAP()/ENDER_EYE() nor a MAP/ENDER_EYE entry in
+ * ItemTypeIds exists in 5.51.3), so no code here can construct one.
+ * White Scrolls therefore stay on Paper and the eye-based items stay
+ * on Ender Pearl. Shaakir is right that Paper looks white, not
+ * yellowish — a Map sprite is yellowish-brown, which is exactly the
+ * look the wiki's Map base gives the scroll on CosmicPE; we cannot
+ * reproduce it until the runtime gains maps. If Axolotl adds Map /
+ * Ender Eye items, switch these makers first (smokeTest asserts the
+ * bases, so the switch is one line each).
  */
 final class CosmicEnchantItemCodec{
     private const NBT_KEY = "ON";
     private const ITEM_PREFIX = "§0[ON:";
     private const BOOK_PREFIX = "§0[ONBOOK:";
     private const VOUCHER_PREFIX = "§0[ONVOUCHER:";
+
+    /**
+     * Heroic → base-enchant prerequisite (wiki Enchanting §1.2/§1.3):
+     * "A weapon must have the maximum level of a primary-tier enchantment
+     * before the respective heroic enchantment can be applied", and
+     * applying the heroic REMOVES the base from the item. Map: heroic id
+     * => [base id, required level = base max level]. Derived from the
+     * wiki cargo table by name (heroic names are intensified forms of
+     * their base: Lethal Sniper ← Sniper, Godly Overload ← Overload,
+     * Deadly Disarmor ← Disarmor — the last is wiki-explicit). Three
+     * are name-derived with weaker evidence (absolute_domination ←
+     * dominate, infinite_luck ← lucky, robotic_ruse ← undead_ruse —
+     * same word root, only candidate in the catalogue). ONE heroic has
+     * NO base in the catalogue: epidemic_carrier (no "carrier"
+     * primary exists) — it is absent here, so no prerequisite is
+     * enforced for it; recorded in docs/ENCHANT-VERIFICATION-2026-12-11.md.
+     */
+    public const HEROIC_BASE = [
+        "absolute_domination" => ["dominate", 4],
+        "alien_implants" => ["implants", 3],
+        "atomic_detonate" => ["detonate", 9],
+        "bewitched_hex" => ["hex", 5],
+        "bidirectional_teleportation" => ["teleportation", 5],
+        "bitter_overwhelm" => ["overwhelm", 4],
+        "bloody_deep_wounds" => ["deep_wounds", 3],
+        "brutal_barbarian" => ["barbarian", 4],
+        "custom_creeper_armor" => ["creeper_armor", 3],
+        "deadly_disarmor" => ["disarmor", 8],
+        "deep_bleed" => ["bleed", 6],
+        "demonic_lifesteal" => ["lifesteal", 5],
+        "divine_enlighted" => ["enlighted", 3],
+        "ethereal_dodge" => ["dodge", 5],
+        "extreme_insanity" => ["insanity", 8],
+        "ghostly_ghost" => ["ghost", 3],
+        "godly_overload" => ["overload", 3],
+        "guided_rocket_escape" => ["rocket_escape", 3],
+        "heroic_enchant_reflect" => ["enchant_reflect", 10],
+        "holy_aegis" => ["aegis", 6],
+        "infinite_luck" => ["lucky", 10],
+        "lethal_sniper" => ["sniper", 5],
+        "maliciously_corrupt" => ["corrupt", 4],
+        "martyr_valor" => ["valor", 5],
+        "master_blacksmith" => ["blacksmith", 5],
+        "master_inquisitive" => ["inquisitive", 4],
+        "mega_heavy" => ["heavy", 5],
+        "mighty_cactus" => ["cactus", 2],
+        "mighty_cleave" => ["cleave", 7],
+        "nocturnal_insomnia" => ["insomnia", 7],
+        "obsidian_guardians" => ["guardians", 10],
+        "paladin_armored" => ["armored", 4],
+        "perfect_solitude" => ["solitude", 3],
+        "permanent_execute" => ["execute", 7],
+        "planetary_deathbringer" => ["deathbringer", 3],
+        "polymorphic_metaphysical" => ["metaphysical", 4],
+        "reality_inversion" => ["inversion", 4],
+        "reflective_block" => ["block", 3],
+        "reinforced_tank" => ["tank", 4],
+        "righteous_anti_gank" => ["anti_gank", 4],
+        "robotic_ruse" => ["undead_ruse", 10],
+        "shadow_assassin" => ["assassin", 5],
+        "soul_hardened" => ["hardened", 3],
+        "titan_trap" => ["trap", 3],
+        "unrestrained_enrage" => ["enrage", 3],
+        "vampiric_devour" => ["devour", 4],
+        "vengeful_diminish" => ["diminish", 6],
+    ];
+
+    /** [base id, required level] for a heroic enchant, or null when it has no mapped base. */
+    public static function heroicBase(string $id) : ?array{
+        return self::HEROIC_BASE[strtolower(trim($id))] ?? null;
+    }
+
+    /**
+     * Canonical god-bow target (screenshot docs/reference/god-bow-lore-
+     * 2026-12-11.jpg): the build AI bow-makers aim for, in BUILD order
+     * (Sniper V first — Lethal Sniper V requires it at max level — then
+     * the screenshot's display order). Vanilla enchants (Flame I,
+     * Unbreaking III, Power V, Punch II, Infinity III) come from the
+     * vanilla table, not books, so they are not in this list. Trailer:
+     * Souls Harvested 75, 12 slots (Orb +3), Forged By Raven, PROTECTED.
+     * @return list<array{id: string, level: int}>
+     */
+    public const GOD_BOW_TARGET = [
+        ["id" => "sniper", "level" => 5],
+        ["id" => "lethal_sniper", "level" => 5],
+        ["id" => "silence", "level" => 4],
+        ["id" => "rage", "level" => 6],
+        ["id" => "dimension_rift", "level" => 4],
+        ["id" => "hellfire", "level" => 5],
+        ["id" => "longbow", "level" => 4],
+        ["id" => "eagle_eye", "level" => 5],
+        ["id" => "unfocus", "level" => 5],
+        ["id" => "arrow_lifesteal", "level" => 5],
+        ["id" => "piercing", "level" => 5],
+        ["id" => "snare", "level" => 4],
+        ["id" => "cringe", "level" => 1],
+    ];
+
+    /** Next missing god-bow enchant for a bow's current enchants (id => level), or null when the set is complete. */
+    public static function nextGodBowEnchant(array $current) : ?string{
+        foreach(self::GOD_BOW_TARGET as $want){
+            $id = (string)$want["id"];
+            if((int)($current[$id] ?? 0) >= (int)$want["level"]){ continue; }
+            // A base enchant is satisfied once its heroic successor is on
+            // the item at target level — applying the heroic REMOVES the
+            // base (wiki §1.3), so it must not be re-added afterwards.
+            $heroicDone = false;
+            foreach(self::GOD_BOW_TARGET as $other){
+                $base = self::HEROIC_BASE[(string)$other["id"]] ?? null;
+                if($base !== null && $base[0] === $id && (int)($current[$other["id"]] ?? 0) >= (int)$other["level"]){ $heroicDone = true; break; }
+            }
+            if($heroicDone){ continue; }
+            return $id;
+        }
+        return null;
+    }
 
     // ---------------------------------------------------------------- NBT ---
 
@@ -248,6 +382,10 @@ final class CosmicEnchantItemCodec{
             if($line === "§8Cosmic Enchantments" || $line === CosmicLoreRules::EQUIPMENT_LINE){ continue; }
             if(str_starts_with($line, self::ITEM_PREFIX) || str_starts_with($line, "§8[C] ") || str_starts_with($line, "§0[ON")){ continue; }
             if(str_starts_with($line, CosmicLoreRules::FLAVOUR_COLOR)){ continue; }
+            // Trailer lines (god-bow screenshot): souls, slots, forged-by,
+            // PROTECTED — rebuilt from NBT by trailerLines(), never kept.
+            if(str_starts_with($line, "§7Enchant Slots:") || str_starts_with($line, "§l§6Souls Harvested:") || str_starts_with($line, "§o§6\"Forged By") || $line === CosmicLoreRules::PROTECTED_LINE || $line === "§aPROTECTED"){ continue; }
+            if(preg_match('/^§a[0-9]+ Enchantment Slots/', $line) === 1){ continue; }
             // Vanilla line: "§fProtection IV" (white + known name + Roman).
             if(preg_match('/^§f([A-Za-z ]+) ([IVX]+)$/', $line, $m) === 1 && in_array($m[1], $vanillaNames, true)){ continue; }
             // Custom line, old Arabic ("§6Clarity §f2") or new Roman ("§6Clarity II").
@@ -257,7 +395,9 @@ final class CosmicEnchantItemCodec{
         $block = [];
         if($customs !== [] || $vanilla !== []){
             $block[] = CosmicLoreRules::EQUIPMENT_LINE;
-            ksort($vanilla);
+            // Vanilla enchants keep the order they were applied to the
+            // item (the god-bow screenshot: Flame, Unbreaking, Power,
+            // Punch, Infinity — not alphabetical, not registry order).
             foreach($vanilla as $id => $level){
                 $block[] = CosmicLoreRules::vanillaLoreLine((string)$id, (int)$level);
             }
@@ -343,7 +483,7 @@ final class CosmicEnchantItemCodec{
             $key = strtolower(str_replace(" ", "_", $name));
             $vanilla[$key] = max((int)($vanilla[$key] ?? 0), $instance->getLevel());
         }
-        $item->setLore(self::buildGearLore($item->getLore(), $vanilla, $enchantments, $tiers, $effectiveFlavour));
+        $item->setLore(array_merge(self::buildGearLore($item->getLore(), $vanilla, $enchantments, $tiers, $effectiveFlavour), self::trailerLines($item)));
         if($storedName !== null){
             $count = count($enchantments);
             $item->setCustomName(CosmicLoreRules::NAME_COLOR . CosmicLoreRules::stripCodes($storedName) . ($count > 0 ? CosmicLoreRules::countSuffix($count) : ""));
@@ -524,25 +664,34 @@ final class CosmicEnchantItemCodec{
 
     // -------------------------------------------------------- white scroll ---
 
+    /**
+     * White Scroll (wiki Enchanting: "To protect an item from being
+     * destroyed during book application, apply a white scroll onto the
+     * item. This protects the item from the next failed book application
+     * by consuming the scroll instead of destroying the item."). The
+     * screenshot's PROTECTED line IS this scroll: applying one adds
+     * "§l§fPROTECTED" (bold white) to the trailer, and the next failed
+     * book application consumes it (CosmicEnchantApplyOutcome::PROTECTED
+     * → removeProtection). Previously this wrote a grey "§7White Scroll
+     * Protection" line instead of PROTECTED — fixed 2026-12-11.
+     */
     public static function applyWhiteScroll(Item $item): Item{
         self::migrateLegacyMarkers($item);
-        if(self::isProtected($item)){ return $item; }
-        $lore = $item->getLore();
-        $lore[] = "§7White Scroll Protection";
-        $item->setLore($lore);
-        return self::setOnByte($item, "protected", true);
+        if(self::getOnByte($item, "protected")){ return $item; }
+        $item = self::setOnByte($item, "protected", true);
+        return self::rebuildTrailer($item);
     }
 
     public static function isProtected(Item $item): bool{
         if(self::getOnByte($item, "protected")){ return true; }
-        return in_array("§0[ONPROTECTED]", $item->getLore(), true);
+        return in_array("§0[ONPROTECTED]", $item->getLore(), true) || in_array("§7White Scroll Protection", $item->getLore(), true);
     }
 
+    /** Consume the White Scroll protection (failed book apply): strips PROTECTED, keeps holy protection if present. */
     public static function removeProtection(Item $item): Item{
         self::migrateLegacyMarkers($item);
-        $lore = array_values(array_filter($item->getLore(), static fn(string $line): bool => $line !== "§7White Scroll Protection"));
-        $item->setLore($lore);
-        return self::removeOnKey($item, "protected");
+        $item = self::removeOnKey($item, "protected");
+        return self::rebuildTrailer($item);
     }
 
     // ------------------------------------------------------- enchant slots ---
@@ -586,13 +735,97 @@ final class CosmicEnchantItemCodec{
         // Never let any path push a piece past its cap (16, or 18 on
         // special gear) — a stored over-cap value is corrected here.
         $newCapacity = max(0, min(self::maxEnchantCapacity($item), $newCapacity));
+        $oldCapacity = self::getOnInt($item, "capacity") ?? 9;
+        $item = self::setOnInt($item, "capacity", $newCapacity);
+        if($newCapacity > $oldCapacity){
+            $item = self::setOnInt($item, "capacity_orbs", (self::getOnInt($item, "capacity_orbs") ?? 0) + ($newCapacity - $oldCapacity));
+        }
+        return self::rebuildTrailer($item);
+    }
+
+    // --------------------------------------------------- god-bow trailer ----
+
+    /**
+     * God-bow trailer lines (screenshot docs/reference/god-bow-lore-
+     * 2026-12-11.jpg), in order: "Souls Harvested: N" (bold gold),
+     * "N Enchantment Slots (Orb [+M])" (green), "\"Forged By <name>\""
+     * (italic gold), "PROTECTED" (bold white). Every line is rendered
+     * from NBT here — the single source of truth — so writeItem,
+     * applyCapacityOrb, applyHolyWhiteScroll and the soul-tracker
+     * writers never duplicate or misplace them.
+     */
+    public static function trailerLines(Item $item) : array{
+        $lines = [];
+        $souls = self::soulsHarvested($item);
+        if($souls > 0){ $lines[] = "§l§6Souls Harvested: " . $souls; }
+        $slots = self::slotsLine($item);
+        if($slots !== null){ $lines[] = $slots; }
+        $forged = self::readForgedBy($item);
+        if($forged !== null && $forged !== ""){ $lines[] = "§o§6\"Forged By " . $forged . "\""; }
+        if(self::isHolyProtected($item) || self::isProtected($item)){ $lines[] = CosmicLoreRules::PROTECTED_LINE; }
+        return $lines;
+    }
+
+    /** Souls harvested by this gear: the attached Soul Tracker's souls, else the standalone count. */
+    public static function soulsHarvested(Item $item) : int{
+        $tracker = self::readSoulTracker($item);
+        if($tracker !== null){ return (int)$tracker["souls"]; }
+        return max(0, self::getOnInt($item, "souls_harvested") ?? 0);
+    }
+
+    public static function setSoulsHarvested(Item $item, int $count) : Item{
+        $item = self::setOnInt($item, "souls_harvested", max(0, $count));
+        return self::rebuildTrailer($item);
+    }
+
+    public static function addSoulsHarvested(Item $item, int $amount) : Item{
+        if($amount <= 0){ return $item; }
+        return self::setSoulsHarvested($item, self::soulsHarvested($item) + $amount);
+    }
+
+    /** Capacity orbs applied to this item (0 when none — legacy items infer orbs = capacity − 9). */
+    public static function capacityOrbs(Item $item) : int{
+        $orbs = self::getOnInt($item, "capacity_orbs");
+        if($orbs !== null){ return max(0, $orbs); }
+        $capacity = self::getOnInt($item, "capacity");
+        return $capacity !== null ? max(0, $capacity - 9) : 0;
+    }
+
+    /**
+     * "12 Enchantment Slots (Orb [+3])" (green). The line appears ONLY
+     * when an Enchantment Orb has been applied (orbs > 0): base slots +
+     * orb bonus = the number shown. An item with a stored capacity but
+     * no orb shows no slots line.
+     */
+    public static function slotsLine(Item $item) : ?string{
+        $orbs = self::capacityOrbs($item);
+        if($orbs <= 0){ return null; }
+        $capacity = self::getOnInt($item, "capacity");
+        if($capacity === null){ return null; }
+        return "§a" . $capacity . " Enchantment Slots §f(Orb [+" . $orbs . "])";
+    }
+
+    public static function setForgedBy(Item $item, string $name) : Item{
+        $item = self::setOnString($item, "forged_by", trim($name));
+        return self::rebuildTrailer($item);
+    }
+
+    public static function readForgedBy(Item $item) : ?string{
+        return self::getOnString($item, "forged_by");
+    }
+
+    /** Strip every trailer line from the lore and append the fresh ones from NBT. */
+    public static function rebuildTrailer(Item $item) : Item{
+        self::migrateLegacyMarkers($item);
         $lore = [];
         foreach($item->getLore() as $line){
-            if(!str_starts_with($line, "§0[ONCAP:") && !str_starts_with($line, "§7Enchant Slots:")){ $lore[] = $line; }
+            if(str_starts_with($line, "§7Enchant Slots:") || str_starts_with($line, "§l§6Souls Harvested:") || str_starts_with($line, "§o§6\"Forged By") || str_starts_with($line, "§dSoul Tracker §7[") || $line === CosmicLoreRules::PROTECTED_LINE || $line === "§aPROTECTED" || $line === "§7White Scroll Protection"){ continue; }
+            if(preg_match('/^§a[0-9]+ Enchantment Slots/', $line) === 1){ continue; }
+            $lore[] = $line;
         }
-        $lore[] = "§7Enchant Slots: " . $newCapacity;
+        foreach(self::trailerLines($item) as $line){ $lore[] = $line; }
         $item->setLore($lore);
-        return self::setOnInt($item, "capacity", $newCapacity);
+        return $item;
     }
 
     // --------------------------------------------------------- utility items ---
@@ -604,6 +837,13 @@ final class CosmicEnchantItemCodec{
      * optional; an orb with no stored rate applies at 100% (admin-issued
      * orbs), a rated orb rolls in CosmicEnchantService::applyOrb and is
      * consumed on failure.
+     */
+    /**
+     * Enchantment Orb (Ender Eye on CosmicPE — wiki: G-Set Creation).
+     * FORCED SUBSTITUTE: Axolotl-PM 5.51.3 has no ender-eye item, so
+     * the orb is an Ender Pearl until the runtime gains one (see the
+     * file header). The utility NBT marker is the identity, not the
+     * base — readers check isEnchantmentOrb(), never the type id.
      */
     public static function makeEnchantmentOrb(?int $successRate = null): Item{
         $item = \pocketmine\item\VanillaItems::ENDER_PEARL()->setCustomName("§bEnchantment Orb");
@@ -641,7 +881,12 @@ final class CosmicEnchantItemCodec{
      */
     public static function makeMagicDust(int $bonus = 10, string $tier = "unique"): Item{
         $name = $bonus >= 10 ? "§ePrimal Dust +" . $bonus . "%" : "§eMagic Dust +" . $bonus . "%";
-        $item = \pocketmine\item\VanillaItems::GLOWSTONE_DUST()->setCustomName($name);
+        // Wiki (Utility Items): Magic Dust is Sugar; at 10% or more it
+        // is called Primal Dust and is Glowstone Dust. The base item
+        // follows the name, not the other way round.
+        $item = ($bonus >= 10
+            ? \pocketmine\item\VanillaItems::GLOWSTONE_DUST()
+            : \pocketmine\item\VanillaItems::SUGAR())->setCustomName($name);
         $item->setLore(["§7Increases an enchanted book's success rate by " . $bonus . "%.", "§7Tier: §f" . ucfirst(strtolower(trim($tier))) . "", "§eDrag the dust onto an enchanted book."]);
         return self::setOnString($item, "utility", "magic_dust:" . $bonus . ":" . strtolower(trim($tier)));
     }
@@ -716,6 +961,24 @@ final class CosmicEnchantItemCodec{
 
     public static function isTransmogScroll(Item $item): bool{
         return self::getOnString($item, "utility") === "transmog_scroll" || in_array("§0[ONUTILITY:transmog_scroll]", $item->getLore(), true);
+    }
+
+    /**
+     * Godly Transmog Scroll (Paper on CosmicPE — wiki: Utility Items).
+     * A normal Transmog Scroll sorts enchantments by rarity; the godly
+     * one lets the player CUSTOMISE the order (they pick which enchant
+     * shows first, the rest sort by rarity after it). The choice is
+     * made in a form when the scroll is applied — see
+     * CosmicEnchantService::transmogItem($godly = true).
+     */
+    public static function makeGodlyTransmogScroll(): Item{
+        $item = \pocketmine\item\VanillaItems::PAPER()->setCustomName("§d§lGodly Transmog Scroll");
+        $item->setLore(["§7Organises custom enchantments and lets YOU choose their display order.", "§7Drag the scroll onto a piece of gear, then pick which enchantment shows first.", "§eDrag the scroll onto a piece of gear."]);
+        return self::setOnString($item, "utility", "godly_transmog_scroll");
+    }
+
+    public static function isGodlyTransmogScroll(Item $item): bool{
+        return self::getOnString($item, "utility") === "godly_transmog_scroll" || in_array("§0[ONUTILITY:godly_transmog_scroll]", $item->getLore(), true);
     }
 
     /**
@@ -812,12 +1075,20 @@ final class CosmicEnchantItemCodec{
         return in_array("§0[ONMASTERYSHARD]", $book->getLore(), true);
     }
 
+    /**
+     * White Scroll (Map on CosmicPE — wiki: Utility Items).
+     * FORCED SUBSTITUTE: Axolotl-PM 5.51.3 has no map item, so the
+     * scroll is Paper until the runtime gains one (see the file
+     * header). Paper is white; a Map sprite is yellowish-brown, which
+     * is the look Shaakir noticed is missing.
+     */
     public static function makeWhiteScroll(): Item{
         $item = \pocketmine\item\VanillaItems::PAPER()->setCustomName("§fWhite Scroll");
         $item->setLore(["§7Protects one item from destruction on a failed enchantment application.", "§7Consumed instead of destroying the item.", "§eDrag the scroll onto a piece of gear."]);
         return self::setOnString($item, "utility", "white_scroll");
     }
 
+    /** Holy White Scroll — same forced Paper substitute as the White Scroll (Map on CosmicPE). */
     public static function makeHolyWhiteScroll(): Item{
         $item = \pocketmine\item\VanillaItems::PAPER()->setCustomName("§f§lHoly White Scroll");
         $item->setLore(["§7Protects one item from being lost on death.", "§7Semi-corrupts the item; at 3 applications it is corrupted.", "§eDrag the scroll onto a piece of gear."]);
@@ -826,6 +1097,55 @@ final class CosmicEnchantItemCodec{
 
     public static function isHolyWhiteScroll(Item $item): bool{
         return self::getOnString($item, "utility") === "holy_white_scroll" || in_array("§0[ONUTILITY:holy_white_scroll]", $item->getLore(), true);
+    }
+
+    /**
+     * Heroic Upgrade (Yellow Dye on CosmicPE — wiki: Utility Items).
+     * Converts existing diamond armour-set equipment into its heroic
+     * counterpart. The wiki publishes a % success rate but no number —
+     * $successRate is stored on the item (default 100); a rated upgrade
+     * rolls in CosmicEnchantService::applyHeroicUpgrade and is consumed
+     * on failure, the gear surviving unchanged. The heroic marker is
+     * the existing markHeroicArmor() flag the combat listeners read.
+     */
+    public static function makeHeroicUpgrade(?int $successRate = 100): Item{
+        $successRate = $successRate === null ? 100 : max(0, min(100, $successRate));
+        $item = \pocketmine\item\VanillaItems::DYE()->setColor(DyeColor::YELLOW())->setCustomName("§eHeroic Upgrade");
+        $item->setLore(["§7Converts diamond armour-set equipment into its heroic counterpart.", "§7Success Rate: §f" . $successRate . "%", "§eDrag the upgrade onto a piece of armour."]);
+        return self::setOnString($item, "utility", "heroic_upgrade:" . $successRate);
+    }
+
+    /** Stored success rate of a Heroic Upgrade, or null when it is not one. */
+    public static function readHeroicUpgrade(Item $item): ?int{
+        $utility = self::getOnString($item, "utility");
+        if($utility !== null && preg_match('/^heroic_upgrade:([0-9]{1,3})$/', $utility, $m) === 1){ return max(0, min(100, (int)$m[1])); }
+        if(in_array("§0[ONUTILITY:heroic_upgrade]", $item->getLore(), true)){ return 100; }
+        return null;
+    }
+
+    /**
+     * (Coloured) Item Lore Crystal (Red Dye on CosmicPE — wiki: Utility
+     * Items). Applies a custom line of lore to customise equipment; the
+     * coloured variant lets the line carry colour codes. The text is
+     * typed by the player in a form when the crystal is applied — see
+     * CosmicEnchantService::applyItemLoreCrystal().
+     */
+    public static function makeItemLoreCrystal(bool $coloured = true): Item{
+        $item = \pocketmine\item\VanillaItems::DYE()->setColor(DyeColor::RED())->setCustomName($coloured ? "§cColoured Item Lore Crystal" : "§cItem Lore Crystal");
+        $item->setLore(["§7Apply a custom line of lore to customise equipment.", $coloured ? "§7This crystal lets the line carry colour codes." : "§7Drag the crystal onto a piece of gear, then type the lore line.", "§eDrag the crystal onto a piece of gear."]);
+        return self::setOnString($item, "utility", $coloured ? "item_lore_crystal:coloured" : "item_lore_crystal");
+    }
+
+    /** True for either Item Lore Crystal variant. */
+    public static function isItemLoreCrystal(Item $item): bool{
+        $utility = self::getOnString($item, "utility");
+        if($utility !== null && preg_match('/^item_lore_crystal(?::coloured)?$/', $utility) === 1){ return true; }
+        return in_array("§0[ONUTILITY:item_lore_crystal]", $item->getLore(), true);
+    }
+
+    /** True only for the coloured variant (colour codes allowed in the line). */
+    public static function isColouredItemLoreCrystal(Item $item): bool{
+        return self::getOnString($item, "utility") === "item_lore_crystal:coloured";
     }
 
     // -------------------------------------------------------------- soul gems ---
@@ -909,16 +1229,12 @@ final class CosmicEnchantItemCodec{
     public static function applyHolyWhiteScroll(Item $item): Item{
         if(self::isHolyCorrupted($item)){ return $item; }
         self::migrateLegacyMarkers($item);
-        $lore = $item->getLore();
         $count = self::getHolyCount($item) + 1;
-        if(!self::isHolyProtected($item)){
-            // Wiki (Item_mod_example.jpeg): green "PROTECTED".
-            $lore[] = CosmicLoreRules::PROTECTED_LINE;
-        }
-        if($count >= 3 + self::getHolyBonus($item)){ $lore[] = "§cCORRUPTED — no further Holy White Scrolls"; }
-        $item->setLore($lore);
         $item = self::setOnByte($item, "holyProtected", true);
-        return self::setOnInt($item, "holyCount", $count);
+        $item = self::setOnInt($item, "holyCount", $count);
+        $item = self::rebuildTrailer($item);
+        if($count >= 3 + self::getHolyBonus($item)){ $lore = $item->getLore(); $lore[] = "§cCORRUPTED — no further Holy White Scrolls"; $item->setLore($lore); }
+        return $item;
     }
 
     public static function isHolyProtected(Item $item): bool{
@@ -928,8 +1244,8 @@ final class CosmicEnchantItemCodec{
 
     public static function removeHolyProtection(Item $item): Item{
         self::migrateLegacyMarkers($item);
-        // Both the current green "PROTECTED" and the legacy white line.
-        $item->setLore(array_values(array_filter($item->getLore(), static fn(string $line): bool => $line !== CosmicLoreRules::PROTECTED_LINE && $line !== "§fHoly White Scroll Protection")));
+        // Current bold-white "PROTECTED", legacy green "PROTECTED" and the legacy white line.
+        $item->setLore(array_values(array_filter($item->getLore(), static fn(string $line): bool => $line !== CosmicLoreRules::PROTECTED_LINE && $line !== "§aPROTECTED" && $line !== "§fHoly White Scroll Protection")));
         return self::removeOnKey($item, "holyProtected");
     }
 
@@ -962,6 +1278,88 @@ final class CosmicEnchantItemCodec{
             }
         }
         return null;
+    }
+
+    /**
+     * Soul Tracker (Paper on CosmicPE — wiki: Utility Items). Collects
+     * souls on player kills, at the tracker's tier rate (Simple 5 …
+     * Godly 40 souls per kill). The tracker state (tier + stored souls)
+     * lives on the tracker item while it is carried, and moves onto a
+     * piece of gear when the tracker is dragged onto it — kills while
+     * wearing that gear feed the gear's tracker instead. "Previously
+     * tracked souls will be released on application": dragging a tracker
+     * that already holds souls onto gear releases those souls as a Soul
+     * Gem first (see CosmicEnchantService::applySoulTracker).
+     * /withdrawsouls <amount> withdraws harvested souls from the item
+     * in hand as a Soul Gem.
+     */
+    public const SOUL_TRACKER_RATES = ["simple" => 5, "unique" => 10, "elite" => 15, "ultimate" => 20, "legendary" => 25, "godly" => 40];
+
+    public static function makeSoulTracker(string $tier = "simple", int $souls = 0): Item{
+        $tier = strtolower(trim($tier));
+        if(!isset(self::SOUL_TRACKER_RATES[$tier])){ $tier = "simple"; }
+        $rate = self::SOUL_TRACKER_RATES[$tier];
+        $item = \pocketmine\item\VanillaItems::PAPER()->setCustomName("§dSoul Tracker §7[" . ucfirst($tier) . "]");
+        $item->setLore(["§7Collects §d" . $rate . " souls §7per player kill.", "§7Stored souls: §d" . max(0, $souls), "§7Drag onto a piece of gear to attach it, or hold it and use §f/withdrawsouls <amount>§7."]);
+        $item = self::setOnString($item, "utility", "soul_tracker:" . $tier);
+        return self::setOnInt($item, "soulTrackerSouls", max(0, $souls));
+    }
+
+    /** True only for a Soul Tracker ITEM (not gear carrying an attached tracker). */
+    public static function isSoulTrackerItem(Item $item): bool{
+        $utility = self::getOnString($item, "utility");
+        return $utility !== null && preg_match('/^soul_tracker:[a-z]+$/', $utility) === 1;
+    }
+
+    /** @return array{tier: string, souls: int}|null — for a tracker item OR gear carrying a tracker. */
+    public static function readSoulTracker(Item $item): ?array{
+        $utility = self::getOnString($item, "utility");
+        $tier = null;
+        if($utility !== null && preg_match('/^soul_tracker:([a-z]+)$/', $utility, $m) === 1){ $tier = $m[1]; }
+        if($tier === null){
+            $tier = self::getOnString($item, "soulTrackerTier");
+            if($tier === null || !isset(self::SOUL_TRACKER_RATES[$tier])){ return null; }
+        }
+        if(!isset(self::SOUL_TRACKER_RATES[$tier])){ return null; }
+        return ["tier" => $tier, "souls" => max(0, self::getOnInt($item, "soulTrackerSouls") ?? 0)];
+    }
+
+    /** Add $amount souls to a tracker (item or gear), updating its lore line. */
+    public static function addSoulTrackerSouls(Item $item, int $amount): Item{
+        $state = self::readSoulTracker($item);
+        if($state === null || $amount <= 0){ return $item; }
+        $souls = $state["souls"] + $amount;
+        $lore = [];
+        foreach($item->getLore() as $line){
+            if(str_starts_with($line, "§7Stored souls: ")){ $line = "§7Stored souls: §d" . $souls; }
+            $lore[] = $line;
+        }
+        $item->setLore($lore);
+        $item = self::setOnInt($item, "soulTrackerSouls", $souls);
+        return self::rebuildTrailer($item);
+    }
+
+    /** Set a tracker's stored souls to $souls, updating whichever lore line carries the count. */
+    public static function setSoulTrackerSouls(Item $item, int $souls): Item{
+        $state = self::readSoulTracker($item);
+        if($state === null){ return $item; }
+        $souls = max(0, $souls);
+        $lore = [];
+        foreach($item->getLore() as $line){
+            if(str_starts_with($line, "§7Stored souls: ")){ $line = "§7Stored souls: §d" . $souls; }
+            elseif(preg_match('/^(§dSoul Tracker §7\[[^\]]+\] §8— §d)[0-9]+( souls)$/', $line, $m) === 1){ $line = $m[1] . $souls . $m[2]; }
+            $lore[] = $line;
+        }
+        $item->setLore($lore);
+        $item = self::setOnInt($item, "soulTrackerSouls", $souls);
+        return self::rebuildTrailer($item);
+    }
+
+    /** Attach a tracker of $tier to gear, carrying $souls over (the "Souls Harvested" trailer line renders the count). */
+    public static function attachSoulTracker(Item $gear, string $tier, int $souls): Item{
+        $gear = self::setOnString($gear, "soulTrackerTier", $tier);
+        $gear = self::setOnInt($gear, "soulTrackerSouls", max(0, $souls));
+        return self::rebuildTrailer($gear);
     }
 
     public static function hasSoulGem(Human $player): bool{
@@ -1333,12 +1731,12 @@ final class CosmicEnchantItemCodec{
     // ------------------------------------------------------------- alchemy shard ---
 
     /**
-     * Alchemy Shard (nether star). Carried in inventory when combining
-     * books at the Alchemist, it allows Soul, Heroic and Mastery books and
-     * is consumed on use.
+     * Alchemy Shard (Firework Star — wiki: Utility Items). Carried in
+     * inventory when combining books at the Alchemist, it allows Soul,
+     * Heroic and Mastery books and is consumed on use.
      */
     public static function makeAlchemyShard(): Item{
-        $item = \pocketmine\item\VanillaItems::NETHER_STAR()->setCustomName("§dAlchemy Shard");
+        $item = \pocketmine\item\VanillaItems::FIREWORK_STAR()->setCustomName("§dAlchemy Shard");
         $item->setLore(["§7Carry one when combining books to allow Soul, Heroic and Mastery books at the Alchemist.", "§7Consumed on use."]);
         return self::setOnString($item, "utility", "alchemy_shard");
     }
@@ -1525,6 +1923,12 @@ final class CosmicEnchantItemCodec{
     }
 
     /** Item Mod item (Ender Eye base, wiki icon for Item Mods). */
+    /**
+     * Item Mod (Ender Eye on CosmicPE — wiki: Item Mods, icon
+     * cdn.wiki.cosmicpe.me/9/94/Ender_eye.png).
+     * FORCED SUBSTITUTE: Axolotl-PM 5.51.3 has no ender-eye item, so
+     * the mod token is an Ender Pearl until the runtime gains one.
+     */
     public static function makeItemMod(string $id): Item{
         $def = \Network\Core\Gear\CosmicItemModCatalog::get($id);
         if($def === null){ throw new \InvalidArgumentException("Unknown item mod: " . $id); }
@@ -1613,13 +2017,35 @@ final class CosmicEnchantItemCodec{
     }
 
     public static function makeForcefieldTorch(): Item{
+        // Wiki (Utility Items): Anti Projectile Forcefield is a TORCH.
+        // The Redstone Torch base belongs to the EMP Pulse, not this.
         $def = \Network\Core\Gear\CosmicSoulTrinketCatalog::get("forcefield");
-        return self::makeTrinket("forcefield", \pocketmine\block\VanillaBlocks::REDSTONE_TORCH()->asItem(), (string)$def["name"], (string)$def["desc"], (int)$def["soulCost"]);
+        return self::makeTrinket("forcefield", \pocketmine\block\VanillaBlocks::TORCH()->asItem(), (string)$def["name"], (string)$def["desc"], (int)$def["soulCost"]);
     }
 
     public static function makeSoulPearl(): Item{
         $def = \Network\Core\Gear\CosmicSoulTrinketCatalog::get("soul_pearl");
         return self::makeTrinket("soul_pearl", \pocketmine\item\VanillaItems::ENDER_PEARL(), (string)$def["name"], (string)$def["desc"], (int)$def["soulCost"]);
+    }
+
+    /**
+     * Explosive Snowball (Snowball on CosmicPE — wiki: Utility Items).
+     * A rare snowball imbued with TNT, launching the user and anyone
+     * nearby away. Placing it down creates an inter-dimensional rift
+     * that lets faction members travel to your location with /f assist
+     * — it is the snowball form of the /f banner beacon (same 10s
+     * duration, same 5s assist travel; the item itself is the cost, so
+     * no extra souls are charged). See ExplosiveSnowballListener and
+     * PlayerFactionAiService::placeRift().
+     */
+    public static function makeExplosiveSnowball(): Item{
+        $item = \pocketmine\item\VanillaItems::SNOWBALL()->setCustomName("§cExplosive Snowball");
+        $item->setLore(["§7A rare snowball imbued with TNT, launching the user and anyone nearby away.", "§7Place down to create an inter-dimensional rift — faction members travel to you with §f/f assist§7.", "§7Rift lasts 10s. §8Right-click to use."]);
+        return self::setOnString($item, "utility", "explosive_snowball");
+    }
+
+    public static function isExplosiveSnowball(Item $item): bool{
+        return self::getOnString($item, "utility") === "explosive_snowball" || in_array("§0[ONUTILITY:explosive_snowball]", $item->getLore(), true);
     }
 
     public static function makeHauntedTombstone(): Item{
@@ -1724,7 +2150,12 @@ final class CosmicEnchantItemCodec{
         return null;
     }
 
-    /** Titan Attribute Booster (Ender Eye base, wiki icon). +1 level, max 1 per 24 hours. */
+    /**
+     * Titan Attribute Booster (Ender Eye on CosmicPE — wiki: Utility
+     * Items). FORCED SUBSTITUTE: Axolotl-PM 5.51.3 has no ender-eye
+     * item, so the booster is an Ender Pearl until the runtime gains
+     * one. +1 level, max 1 per 24 hours.
+     */
     public static function makeTitanBooster(): Item{
         $item = \pocketmine\item\VanillaItems::ENDER_PEARL()->setCustomName("§5Titan Attribute Booster");
         $item->setLore(["§7Increases the level of any titan attribute imbued on a weapon by +1.", "§7Only 1 booster is applicable per 24 hours.", "§8Hold this and use §f/titan booster§8."]);

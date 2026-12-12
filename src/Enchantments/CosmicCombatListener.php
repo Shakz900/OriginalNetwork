@@ -81,7 +81,12 @@ final class CosmicCombatListener implements Listener{
             return;
         }
         $damager=$event->getDamager();
-        $attacker=$damager instanceof Human ? $damager : ($damager instanceof Arrow && $damager->getOwningEntity() instanceof Human ? $damager->getOwningEntity() : null);
+        // Bow-shot detection (PMMP fires EntityDamageByChildEntityEvent
+        // with damager = shooter, child = Arrow) — see
+        // CosmicEnchantDispatcher::isBowShot. Defined BEFORE the attacker
+        // derivation: the ownerless-arrow fallback below uses it.
+        $viaBow=CosmicEnchantDispatcher::isBowShot($event);
+        $attacker=$damager instanceof Human ? $damager : ($viaBow && $damager->getOwningEntity() instanceof Human ? $damager->getOwningEntity() : null);
         $now=time();
         $attackerSetStats=["outgoing"=>1.0,"incoming"=>1.0,"proc_bonus"=>0.0];
 
@@ -92,7 +97,7 @@ final class CosmicCombatListener implements Listener{
         // is excluded and the PvE bonus multiplies in instead.
         if($attacker instanceof Human){
             $isPvp = $victim instanceof Player;
-            $attackerSetStats = CosmicArmorSetService::getCombatMultipliers($attacker, $damager instanceof Arrow, false, $isPvp);
+            $attackerSetStats = CosmicArmorSetService::getCombatMultipliers($attacker, $viaBow, false, $isPvp);
             $attackerOutgoing = $attackerSetStats["outgoing"];
             if(!$isPvp && ($attackerSetStats["pve"] ?? 0.0) !== 0.0){
                 $attackerOutgoing *= 1.0 + $attackerSetStats["pve"];
@@ -231,7 +236,7 @@ final class CosmicCombatListener implements Listener{
                         $event->setBaseDamage($event->getBaseDamage()*($distance<=2.0?1.0+$bonus:max(0.60,1.0-0.08*$level)));
                         break;
                     case "arrow_lifesteal":
-                        if($damager instanceof Arrow){$heal=min(4.0,0.5*$level);$owner=$damager->getOwningEntity();if($owner instanceof Human){$owner->setHealth(min($owner->getMaxHealth(),$owner->getHealth()+$heal));self::procFx($owner,"heart","xp");}}
+                        if($viaBow){$heal=min(4.0,0.5*$level);if($attacker instanceof Human){$attacker->setHealth(min($attacker->getMaxHealth(),$attacker->getHealth()+$heal));self::procFx($attacker,"heart","xp");}}
                         break;                    case "blind":
                         $victim->getEffects()->add(new EffectInstance(VanillaEffects::BLINDNESS(),50+10*$level,0));
                         self::procFx($victim,"smoke");
@@ -263,7 +268,7 @@ final class CosmicCombatListener implements Listener{
         // Arrow shots: the damager is the Arrow, not the Human, so the weapon
         // loop above never runs for bows. Resolve the owner like
         // CosmicGSetProcListener does and roll arrow_lifesteal from their bow.
-        if($damager instanceof Arrow && $attacker instanceof Human){
+        if($viaBow && $attacker instanceof Human){
             $bowEnchants=CosmicEnchantItemCodec::readItem($attacker->getInventory()->getItemInHand());
             $alLevel=(int)($bowEnchants["arrow_lifesteal"]??0);
             $alDefinition=$this->plugin->getEnchantments()->get("arrow_lifesteal");
@@ -321,7 +326,7 @@ final class CosmicCombatListener implements Listener{
                 }
             }
         }
-        $victimSetStats=CosmicArmorSetService::getCombatMultipliers($victim,$damager instanceof Arrow,$negateVictimSets||$bypassVictimSets);
+        $victimSetStats=CosmicArmorSetService::getCombatMultipliers($victim,$viaBow,$negateVictimSets||$bypassVictimSets);
         $baseDamage=$event->getBaseDamage()*$victimSetStats["incoming"];
         // Death Pact (wiki): the wearer takes less damage for every 10%
         // of missing HP.
@@ -343,7 +348,7 @@ final class CosmicCombatListener implements Listener{
             return;
         }
         $heldTool=$victim->getInventory()->getItemInHand();
-        if($damager instanceof Arrow && $heldTool instanceof \pocketmine\item\Axe){
+        if($viaBow && $heldTool instanceof \pocketmine\item\Axe){
             $toolEnchants=CosmicEnchantItemCodec::readItem($heldTool);
             $breakLevel=(int)($toolEnchants["arrow_break"]??0);
             $breakDefinition=$this->plugin->getEnchantments()->get("arrow_break");
@@ -377,13 +382,13 @@ final class CosmicCombatListener implements Listener{
                 if($id==="heavy"){
                     if(isset($defenseApplied[$id])){continue;}
                     $defenseApplied[$id]=true;$level=$defenseMax[$id]??$level;
-                    if($damager instanceof Arrow){$baseDamage*=max(0.40,1.0-0.02*$level);}
+                    if($viaBow){$baseDamage*=max(0.40,1.0-0.02*$level);}
                     continue;
                 }
                 if($id==="mega_heavy"){
                     if(isset($defenseApplied[$id])){continue;}
                     $defenseApplied[$id]=true;$level=$defenseMax[$id]??$level;
-                    if($damager instanceof Arrow){$baseDamage*=max(0.40,1.0-min(0.60,0.10+0.02*$level));}
+                    if($viaBow){$baseDamage*=max(0.40,1.0-min(0.60,0.10+0.02*$level));}
                     continue;
                 }
                 if($id==="reinforced_tank"){
@@ -404,7 +409,7 @@ final class CosmicCombatListener implements Listener{
                 if($definition->tier===EnchantmentTier::SOUL){
                     CosmicEnchantItemCodec::consumeSoulGem($victim);
                 }
-                if($id==="arrow_deflect" && $damager instanceof Arrow){
+                if($id==="arrow_deflect" && $viaBow){
                     $baseDamage*=max(0.0,1.0-$definition->magnitude);
                     self::procFx($victim,"teleport","teleport");
                     $victim->sendTip("§bArrow Deflect");

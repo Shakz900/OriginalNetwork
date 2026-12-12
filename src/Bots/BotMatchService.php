@@ -230,6 +230,10 @@ final class BotMatchService{
             self::ROLE_SHOPKEEPER => [[190, 150, 110], [30, 140, 70], 13, 12, null, null],
             // Grey overalls, pale band — Ragkii the sweeper.
             self::ROLE_SWEEPER => [[180, 140, 105], [90, 90, 100], 11, 12, [20, 22, 200, 200, 200], null],
+            // White robe, gold trim — the Cosmic Agent (screenshot:
+            // big white name, "20 HP" in red below). Role id lives in
+            // SpawnNpcService::ROLE_AGENT ("agent").
+            "agent" => [[205, 175, 145], [235, 235, 235], 11, 12, [20, 22, 220, 180, 60], null],
         ];
         $palette = $palettes[$role] ?? $palettes[self::ROLE_BOT];
         return self::buildSkin($palette[0], $palette[1], $palette[2], $palette[3], $palette[4], $palette[5], $role);

@@ -104,7 +104,7 @@ enchantments:
   catalog:
     cringe:
       name: "Cringe"
-      tier: legendary
+      tier: unique
       max-level: 1
       trigger: passive
       effect: regeneration
