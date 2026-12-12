@@ -79,6 +79,19 @@ final class AiFactionDirector{
      * Runs with zero players online; login triggers nothing here.
      */
     public function tick() : void{
+        // Stage D: coalesce this tick's persistence into one flush
+        // per service (claims/ledger/memory) instead of a JSON write
+        // per claim/record.
+        $this->plugin->getAiSchedule()->beginBatch();
+        $this->resourceLedger->beginBatch();
+        $this->plugin->getSocialGraph()?->beginBatch();
+        try{ $this->tickInner(); } finally{
+            $this->plugin->getSocialGraph()?->endBatch();
+            $this->resourceLedger->endBatch();
+            $this->plugin->getAiSchedule()->endBatch();
+        }
+    }
+    private function tickInner() : void{
         if($this->plugin->getAdminControls()->isPaused() || !$this->plugin->getAdminControls()->isCampaignsEnabled() || $this->plugin->getHistory()->getSeason()["state"]!=="ACTIVE"){return;}
         $factions=$this->plugin->getFactionCampaign()->getFactions();
         if(count($factions)<2){return;}

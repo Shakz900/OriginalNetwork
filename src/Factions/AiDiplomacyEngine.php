@@ -19,6 +19,21 @@ final class AiDiplomacyEngine{
         return ["value"=>round($value,1),"verdict"=>$verdict,
             "explanation"=>"Alliance value ".round($value,1).": opinion ".round($opinionOfOther,1).", shared enemies ".$sharedEnemies.", their betrayals ".$theirBetrayals."."];
     }
+    /**
+     * Stage D player->AI diplomacy: an AI faction answers a player's
+     * request from its real alliance value (traits + remembered
+     * opinion + relative strength), never a coin flip. War
+     * declarations are always registered (you can declare war on
+     * anyone; they remember it).
+     */
+    public static function playerRequestDecision(string $type,float $allianceValue) : string{
+        return match($type){
+            "ally"=>$allianceValue>=25?"accept":"decline",
+            "truce"=>$allianceValue>=5?"accept":"decline",
+            "enemy"=>"accept",
+            default=>"decline",
+        };
+    }
     /** Should we abandon/betray an existing ally? Only when value collapsed AND personality permits. */
     public static function abandonDecision(array $traits,float $allianceValue,int $allyWeakness,int $lootOpportunity) : array{
         $temptation=($traits["betrayal_willingness"]??0.3)*60+min(30,$lootOpportunity/5000)+$allyWeakness*0.3;

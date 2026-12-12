@@ -124,6 +124,22 @@ final class FactionDiplomacyService implements Listener{
         return is_array($home) ? $home : null;
     }
 
+    /**
+     * Stage D scam/betrayal consequence: damage a relation to enemy
+     * (standing diplomacy is never overridden). Returns true when
+     * the relation changed.
+     */
+    public function damageRelation(string $a, string $b) : bool{
+        if($a === $b){ return false; }
+        $key = $this->key($a, $b);
+        $current = $this->state["relations"][$key] ?? null;
+        if(is_array($current) && !empty($current["standing"])){ return false; }
+        if(is_array($current) && ($current["type"] ?? "") === "enemy"){ return false; }
+        $this->state["relations"][$key] = ["type" => "enemy", "since" => time()];
+        $this->save();
+        return true;
+    }
+
     public function relation(string $firstFactionId, string $secondFactionId) : string{
         if($firstFactionId === $secondFactionId){ return "ally"; }
         $this->decayRelations();
@@ -181,8 +197,46 @@ final class FactionDiplomacyService implements Listener{
         $source = $this->faction($player);
         $target = $this->plugin->getDatabase()->getFactionByName($targetName);
         if($source === null || !$this->canManage($player, $source)){ return false; }
-        if($target === null || $target["faction_id"] === $source["faction_id"]){
-            $player->sendMessage("§cChoose a different existing player faction.");
+        if($target !== null && $target["faction_id"] === $source["faction_id"]){
+            $player->sendMessage("§cChoose a different existing faction.");
+            return false;
+        }
+        if($target === null){
+            // Stage D: the target may be one of the 20 AI factions.
+            // It evaluates the request like it evaluates AI-AI
+            // diplomacy: personality, remembered opinion of your
+            // faction, relative strength. Standing diplomacy
+            // (Hoxton allies/enemies) is never overridden by a request.
+            foreach($this->plugin->getFactionCampaign()->getFactions() as $aiFaction){
+                if(strcasecmp((string)($aiFaction["name"] ?? ""), $targetName) !== 0){ continue; }
+                $aiId = (string)$aiFaction["id"];
+                $sourceId = (string)$source["faction_id"];
+                $key = $this->key($sourceId, $aiId);
+                $current = $this->state["relations"][$key] ?? null;
+                if(is_array($current) && !empty($current["standing"])){
+                    $player->sendMessage("§e" . $aiFaction["name"] . " §7already has standing diplomacy with your faction (§f" . ($current["type"] ?? "neutral") . "§7).");
+                    return true;
+                }
+                $social = $this->plugin->getSocialGraph();
+                $opinion = $social?->opinionOf($aiId, $sourceId, time()) ?? 0.0;
+                $value = AiDiplomacyEngine::allianceValue(
+                    AiFactionPersonality::traits($aiId), $opinion, 0,
+                    100.0, 100.0 + count($aiFaction["members"] ?? []) * 10, 0);
+                $decision = AiDiplomacyEngine::playerRequestDecision($type, (float)$value["value"]);
+                if($decision === "accept"){
+                    $this->state["relations"][$key] = ["type" => $type, "since" => time()];
+                    $this->save();
+                    $social?->recordContextual($aiId, $sourceId, $type === "enemy" ? "attack" : "help",
+                        "verified", 0, time(), "player diplomacy " . $type . " accepted");
+                    $this->plugin->getServer()->broadcastMessage("§6DIPLOMACY §8» §f" . $source["name"] . " §7and §f" . $aiFaction["name"] . " §7are now §a" . strtoupper($type) . "§7.");
+                }else{
+                    $social?->recordContextual($aiId, $sourceId, "help", "verified", 0, time(),
+                        "player diplomacy " . $type . " declined (value " . $value["value"] . ")");
+                    $player->sendMessage("§e" . $aiFaction["name"] . " §7declined your " . $type . " request. §8(" . $value["explanation"] . ")");
+                }
+                return true;
+            }
+            $player->sendMessage("§cChoose a different existing faction.");
             return false;
         }
         $key = $this->key((string)$source["faction_id"], (string)$target["faction_id"]);

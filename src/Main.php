@@ -570,10 +570,15 @@ final class Main extends PluginBase{
                 // as the "other faction" key exactly like a player-faction
                 // id, so AI-vs-AI grudges land in the same store.
                 function(string $victim, string $scammer, int $amount) : void{ $this->aiFactionDirector->addGrudge($victim, $scammer, $amount); },
-                // No AI-AI diplomacy-damage call exists yet (the diplomacy
-                // service only handles player factions) — interim: an extra
-                // grudge hit, until a real relation-damage call exists.
-                function(string $victim, string $scammer) : void{ $this->aiFactionDirector->addGrudge($victim, $scammer, 10); },
+                // Stage D scam consequences: real relation damage +
+                // scam gossip propagation through the social graph
+                // (bounded hops), on top of the grudge.
+                function(string $victim, string $scammer) : void{
+                    $this->aiFactionDirector->addGrudge($victim, $scammer, 10);
+                    $this->factionDiplomacy->damageRelation($victim, $scammer);
+                    $this->socialGraph?->recordContextual($victim, $scammer, "scam", "witnessed", 0, time(), "escrow scam");
+                    $this->socialGraph?->spreadGossip("scam", $victim, $scammer . " scammed " . $victim . " in escrow", time());
+                },
                 fn(array $deal) : bool => $this->middlemen !== null && isset($deal["id"]) && $this->middlemen->hasVouchedMiddleman((int)$deal["id"])
             );
             $this->reports = new ReportService(
@@ -1098,6 +1103,10 @@ final class Main extends PluginBase{
         }catch(\Throwable $e){
             // One broken chunk-2 subsystem must never crash the plugin.
             $this->getLogger()->error("Chunk 2 tick failed: " . $e->getMessage());
+        } finally{
+            $this->socialGraph?->endBatch();
+            $this->aiProduction?->endBatch();
+            $this->aiSchedule->endBatch();
         }
     }
 
@@ -1200,8 +1209,16 @@ final class Main extends PluginBase{
         // has one (a rich buy inflates it; production shifts toward what
         // is now valuable). Otherwise the 1.5x base-value default.
         $marketPrice = $this->socialGraph?->recordedPrice($itemName) ?? (int)round($value * \Network\Core\Factions\AiFactionPersonality::economicProfile($factionId)["sell_markup"]);
-        $decision = AiProductionService::keepOrSell($itemName, 0, 2.0, 4.0, $marketPrice, $value);
-        if($decision !== "sell"){ return; }
+        // Real roster gear tier (Stage D) — was hardcoded 2.0, which
+        // made keep/sell blind to actual progression.
+        $avgTier = $this->factionCampaign->averageGearTier($factionId);
+        $decision = AiProductionService::keepOrSell($itemName, 0, $avgTier, 4.0, $marketPrice, $value);
+        if($decision !== "sell"){
+            // Kept gear is issued to the weakest member: production
+            // becomes real gear progression, not a vanished item.
+            $this->factionCampaign->recordProducedGear($factionId, $itemName, $value);
+            return;
+        }
         $item = self::aiProductionItem($itemName, (int)($produced["count"] ?? 1));
         if($item === null){ return; }
         $ah = $this->auctionHouse;

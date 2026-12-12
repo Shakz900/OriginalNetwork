@@ -69,6 +69,8 @@ final class AiScheduleService{
     private array $state = ["version"=>1,"last_seen"=>0,"last_offline_gap"=>0,"factions"=>[],
         "global"=>["next_ai_listing"=>0,"listing_window"=>[],"housekeeping_next"=>0]];
     private string $path;
+    private int $batchDepth = 0;
+    private bool $batchDirty = false;
 
     public function __construct(string $path, int $now){
         $this->path = $path;
@@ -80,8 +82,19 @@ final class AiScheduleService{
     }
 
     private function save() : void{
+        // Stage D batched persistence: inside a tick batch, writes
+        // coalesce into one flush at endBatch(). A crash mid-batch
+        // loses at most that tick's claims/records (the same
+        // at-most-one-cycle bound as before), never duplicates.
+        if($this->batchDepth > 0){ $this->batchDirty = true; return; }
         JsonFileStore::write($this->path, json_encode($this->state, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
     }
+    public function beginBatch() : void{ $this->batchDepth++; }
+    public function endBatch() : void{
+        if($this->batchDepth > 0){ $this->batchDepth--; }
+        if($this->batchDepth === 0 && $this->batchDirty){ $this->batchDirty = false; $this->save(); }
+    }
+
 
     /** Personality-scaled period: patient/cautious factions act less often; greedy list/buy sooner; aggressive produce/gamble sooner. Market heat shortens listing cooldown for traders. */
     public static function periodFor(string $factionId, string $activity, float $marketHeat = 0.0) : int{

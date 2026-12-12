@@ -33,6 +33,8 @@ final class AiResourceLedger{
     /** @var array{version:int,opening:array<string,array<string,int>>,balances:array<string,array<string,int>>,totals:array<string,array<string,int>>,chain_breaks:array<string,int>,entries:array<int,array<string,mixed>>} */
     private array $state = ["version"=>1,"opening"=>[],"balances"=>[],"totals"=>[],"chain_breaks"=>[],"entries"=>[]];
     private string $path;
+    private int $batchDepth = 0;
+    private bool $batchDirty = false;
 
     public function __construct(string $path){
         $this->path = $path;
@@ -41,8 +43,19 @@ final class AiResourceLedger{
     }
 
     private function save() : void{
+        // Stage D batched persistence: inside a tick batch, writes
+        // coalesce into one flush at endBatch(). A crash mid-batch
+        // loses at most that tick's claims/records (the same
+        // at-most-one-cycle bound as before), never duplicates.
+        if($this->batchDepth > 0){ $this->batchDirty = true; return; }
         JsonFileStore::write($this->path, json_encode($this->state, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
     }
+    public function beginBatch() : void{ $this->batchDepth++; }
+    public function endBatch() : void{
+        if($this->batchDepth > 0){ $this->batchDepth--; }
+        if($this->batchDepth === 0 && $this->batchDirty){ $this->batchDirty = false; $this->save(); }
+    }
+
 
     /**
      * Record one stockpile mutation. $delta is the ACTUAL signed change

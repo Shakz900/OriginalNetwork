@@ -138,7 +138,7 @@ final class FactionCampaignService extends Task{
                 ++$agentIndex;
             }
             $angle=deg2rad($i*18);
-            $this->factions[]=["id"=>strtolower($name),"name"=>$name,"members"=>$members,"power"=>100+count($members)*18,"vault"=>1200+count($members)*350,"wins"=>0,"losses"=>0,"base_breached"=>false,"base_x"=>(int)round(cos($angle)*140),"base_z"=>(int)round(sin($angle)*140)];
+            $this->factions[]=["id"=>strtolower($name),"name"=>$name,"members"=>$members,"power"=>100+count($members)*18,"vault"=>15000+count($members)*1500 /* Stage D: AI vault scale must reach spy ($25k) / mercenary ($19k+) prices or espionage+hiring are unreachable; 4 members=$21k, 30=$60k */,"wins"=>0,"losses"=>0,"base_breached"=>false,"base_x"=>(int)round(cos($angle)*140),"base_z"=>(int)round(sin($angle)*140)];
         }
     }
     private function save():void{
@@ -591,6 +591,47 @@ final class FactionCampaignService extends Task{
         }
         unset($faction);
         return false;
+    }
+
+    /**
+     * Stage D gear progression from real production: a kept produced
+     * item is issued to the faction's weakest member, converting its
+     * market value into that member's gear_xp/materials (the same
+     * pools updateAiGearProgression spends on tier-ups). Returns the
+     * member name, or null for an unknown faction. Nothing is
+     * granted without a produced item behind it.
+     */
+    public function recordProducedGear(string $factionId, string $itemName, int $baseValue) : ?string{
+        foreach($this->factions as &$faction){
+            if((string)$faction["id"] !== $factionId){ continue; }
+            $weakest = null; $weakestTier = PHP_INT_MAX;
+            foreach($faction["members"] as $i => $member){
+                $tier = (int)($member["gear_tier"] ?? 0);
+                if($tier < $weakestTier){ $weakestTier = $tier; $weakest = $i; }
+            }
+            if($weakest === null){ unset($faction); return null; }
+            $faction["members"][$weakest]["gear_xp"] = (int)($faction["members"][$weakest]["gear_xp"] ?? 0) + max(10, intdiv(max(0,$baseValue), 10));
+            $faction["members"][$weakest]["materials"] = (int)($faction["members"][$weakest]["materials"] ?? 0) + max(1, intdiv(max(0,$baseValue), 200));
+            $faction["members"][$weakest]["crafted_items"] = (int)($faction["members"][$weakest]["crafted_items"] ?? 0) + 1;
+            $name = (string)($faction["members"][$weakest]["name"] ?? "");
+            unset($faction);
+            $this->save();
+            return $name;
+        }
+        return null;
+    }
+
+    /** Average member gear tier for a faction (real roster, 0 if unknown). */
+    public function averageGearTier(string $factionId) : float{
+        foreach($this->factions as $faction){
+            if((string)$faction["id"] !== $factionId){ continue; }
+            $members = $faction["members"] ?? [];
+            if($members === []){ return 0.0; }
+            $sum = 0.0;
+            foreach($members as $member){ $sum += (float)($member["gear_tier"] ?? 0); }
+            return $sum / count($members);
+        }
+        return 0.0;
     }
     /** Visible AI agents (scout/worker/builder NPCs) keyed by faction id. */
     public function getAiAgents():array{return $this->aiAgents;}
@@ -2277,6 +2318,26 @@ final class FactionCampaignService extends Task{
      * Event-assigned scouts stay physical (they are travelling to a
      * real objective); urgent combat is never demoted.
      */
+    /**
+     * Show a demoted agent as a client-only ghost (Stage D) at its
+     * saved record position, to viewers within 128 blocks, capped at
+     * VisibleAiDirector::MAX_CLIENT_ONLY ghosts server-wide.
+     */
+    private function showAgentGhost(string $id,string $role,array $faction,array $member,array $record) : void{
+        $layer=$this->plugin->getClientEntities();
+        if($layer===null){return;}
+        $ghostId=$id.":".$role;
+        if($layer->ghost($ghostId)===null && $layer->ghostCount()>=\Network\Core\Bots\VisibleAiDirector::MAX_CLIENT_ONLY){return;}
+        $pos=new Vector3((float)($record["x"]??0),(float)($record["y"]??($this->floorY+1)),(float)($record["z"]??0));
+        $name=(string)($member["name"]??$record["name"]??$role);
+        $layer->register($ghostId,$name,"\xC2\xA7b".$name." \xC2\xA77[".(string)$faction["name"]." \xC2\xA78| \xC2\xA7e".strtoupper($role)."\xC2\xA77]",$pos,0.0,BotMatchService::createBotSkin());
+        foreach($this->plugin->getServer()->getOnlinePlayers() as $viewer){
+            if($viewer->getWorld()!==$this->world){continue;}
+            $vp=$viewer->getPosition();
+            if(sqrt(($vp->x-$pos->x)**2+($vp->z-$pos->z)**2)<=128.0){$layer->showTo($viewer,$ghostId);}
+        }
+    }
+
     private function reconcileAiFactionAgents() : void{
         $states=$this->agentStates();$now=time();
         $server=$this->plugin->getServer();
@@ -2321,9 +2382,18 @@ final class FactionCampaignService extends Task{
                     if($tier!==\Network\Core\Bots\VisibleAiDirector::TIER_FULL){
                         // Demote: save exact state, close entity, agent
                         // continues as the simulated record.
-                        $states->demote($id,$role,$this->agentSnapshot($faction,$role,$existing,$member),$now,
+                        $snap=$this->agentSnapshot($faction,$role,$existing,$member);
+                        $states->demote($id,$role,$snap,$now,
                             $tier===\Network\Core\Bots\VisibleAiDirector::TIER_CLIENT_ONLY?AiAgentStateService::TIER_CLIENT_ONLY:AiAgentStateService::TIER_SIMULATED);
                         $npc->close();unset($this->aiAgents[$id][$role]);$fullNow--;
+                        // Stage D: a client-only demotion leaves a packet
+                        // ghost at the exact saved position for nearby
+                        // viewers — visible, not ticking, not duplicated.
+                        if($tier===\Network\Core\Bots\VisibleAiDirector::TIER_CLIENT_ONLY){
+                            $this->showAgentGhost($id,$role,$faction,$member,$snap);
+                        }else{
+                            $this->plugin->getClientEntities()?->remove($id.":".$role);
+                        }
                         continue;
                     }
                     // Expansion moved: retarget the work centre; the
@@ -2336,9 +2406,16 @@ final class FactionCampaignService extends Task{
                     continue;
                 }
                 if($tier!==\Network\Core\Bots\VisibleAiDirector::TIER_FULL){
-                    if($record===null){$states->ensureRecord($id,$role,["member_id"=>(string)($member["id"]??""),"name"=>(string)($member["name"]??$role),"x"=>$anchorX,"y"=>(float)($this->floorY+1),"z"=>$anchorZ,"health"=>null,"max_health"=>null,"gear_tier"=>(int)($member["gear_tier"]??0),"task"=>$role,"task_progress"=>[],"inventory"=>[]],$now);}
+                    if($record===null){$states->ensureRecord($id,$role,["member_id"=>(string)($member["id"]??""),"name"=>(string)($member["name"]??$role),"x"=>$anchorX,"y"=>(float)($this->floorY+1),"z"=>$anchorZ,"health"=>null,"max_health"=>null,"gear_tier"=>(int)($member["gear_tier"]??0),"task"=>$role,"task_progress"=>[],"inventory"=>[]],$now);$record=$states->record($id,$role);}
+                    if($tier===\Network\Core\Bots\VisibleAiDirector::TIER_CLIENT_ONLY && is_array($record)){
+                        $this->showAgentGhost($id,$role,$faction,$member,$record);
+                    }elseif($tier===\Network\Core\Bots\VisibleAiDirector::TIER_SIMULATED){
+                        $this->plugin->getClientEntities()?->remove($id.":".$role);
+                    }
                     continue;
                 }
+                // Promotion replaces any ghost — one representation only.
+                $this->plugin->getClientEntities()?->remove($id.":".$role);
                 if(!$states->canSpawn($id,$role,$now)){continue;}
                 $spawnX=(float)($record["x"]??$def["x"]);$spawnZ=(float)($record["z"]??$def["z"]);
                 $spawnY=(float)($record["y"]??($this->floorY+1));

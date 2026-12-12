@@ -97,6 +97,8 @@ final class AiProductionService{
         return ["ok"=>$ok,"resources"=>$resources];
     }
     private string $path;
+    private int $batchDepth = 0;
+    private bool $batchDirty = false;
 
     public function __construct(string $path){
         $this->path = $path;
@@ -115,9 +117,20 @@ final class AiProductionService{
     }
 
     private function save() : void{
+        // Stage D batched persistence: inside a tick batch, writes
+        // coalesce into one flush at endBatch(). A crash mid-batch
+        // loses at most that tick's claims/records (the same
+        // at-most-one-cycle bound as before), never duplicates.
+        if($this->batchDepth > 0){ $this->batchDirty = true; return; }
         $json = json_encode($this->state, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);
         if(!JsonFileStore::write($this->path, $json)){ throw new RuntimeException("Unable to persist AI production state."); }
     }
+    public function beginBatch() : void{ $this->batchDepth++; }
+    public function endBatch() : void{
+        if($this->batchDepth > 0){ $this->batchDepth--; }
+        if($this->batchDepth === 0 && $this->batchDirty){ $this->batchDirty = false; $this->save(); }
+    }
+
 
     /** Register / top up a faction's stockpile and funds (live layer syncs from the campaign vault). */
     public function setFactionState(string $factionId, int $funds, array $stockpile) : void{
@@ -521,6 +534,39 @@ final class AiProductionService{
         }
         $report["remaining_needs"]=$this->planProduction($factionId,$recipeId,$members)["missing"];
         return $report;
+    }
+
+    /**
+     * Live AH ingredient prices (Stage D): cheapest genuine listing
+     * per market ingredient, bounded to 0.5x-2.5x the reference
+     * price so a manipulated listing cannot drain a faction or
+     * make ingredients free. Falls back to the recorded market
+     * price, then the reference price. Item names on listings are
+     * matched loosely (case/space/underscore-insensitive).
+     *
+     * @param array<int,array<string,mixed>> $listings AH listings
+     * @param array<string,int> $recordedPrices item name => recorded price
+     * @return array<string,int> resource => unit price
+     */
+    public static function liveMarketPrices(array $listings, array $recordedPrices = []) : array{
+        $norm = static fn(string $n) : string => strtolower(str_replace([" ", "-"], "_", trim($n)));
+        $cheapest = [];
+        foreach($listings as $listing){
+            $name = $norm((string)($listing["item_name"] ?? ""));
+            $price = (int)($listing["price"] ?? 0);
+            if($name === "" || $price < 1){ continue; }
+            if(!isset($cheapest[$name]) || $price < $cheapest[$name]){ $cheapest[$name] = $price; }
+        }
+        $recorded = [];
+        foreach($recordedPrices as $name => $price){ $recorded[$norm((string)$name)] = (int)$price; }
+        $out = [];
+        foreach(self::INGREDIENT_SOURCES as $resource => $source){
+            if(($source["route"] ?? "") !== "market"){ continue; }
+            $ref = max(1, (int)($source["reference_price"] ?? 1));
+            $candidate = $cheapest[$norm($resource)] ?? $recorded[$norm($resource)] ?? $ref;
+            $out[$resource] = max((int)ceil($ref * 0.5), min((int)floor($ref * 2.5), $candidate));
+        }
+        return $out;
     }
 
     public function craftItem(string $factionId, string $recipeId, int $count, int $now) : ?array{

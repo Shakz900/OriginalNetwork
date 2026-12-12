@@ -114,6 +114,15 @@ final class MercenaryService{
             "hiredAt" => $now, "expiresAt" => $now + $hours * 3600,
             "loyalty" => self::START_LOYALTY, "status" => "active",
             "kills" => 0, "fightsWon" => 0, "betrayed" => false,
+            // Wage escrow (Stage D): the caller already debited
+            // totalCost() from the real vault. That money is held
+            // against this contract: fee earned at signing, wages
+            // settle hour by hour exactly once, unearned wages are
+            // refundable on early termination — never created,
+            // never paid twice, never silently kept.
+            "escrow_total" => (int)self::totalCost($class, $hours),
+            "fee" => $def["fee"], "wage_per_hour" => $def["wagePerHour"],
+            "wages_paid" => 0, "refund_due" => 0, "settled_hours" => 0,
         ];
         $this->save();
         return $id;
@@ -180,14 +189,49 @@ final class MercenaryService{
         return "betrayed";
     }
 
+    /**
+     * Settle accrued wages from escrow, exactly once per elapsed
+     * hour. Returns the amount newly paid out by this call (0 when
+     * nothing new accrued or already settled). Idempotent: calling
+     * again at the same time pays nothing more.
+     */
+    public function settleWages(int $id, int $now) : int{
+        $c = $this->state["contracts"][$id] ?? null;
+        if($c === null){ return 0; }
+        $owed = self::wagesOwed($c, $now);
+        $already = (int)($c["wages_paid"] ?? 0);
+        $due = max(0, $owed - $already);
+        if($due === 0){ return 0; }
+        $c["wages_paid"] = $already + $due;
+        $def = self::CLASSES[$c["class"]] ?? null;
+        $c["settled_hours"] = $def !== null && $def["wagePerHour"] > 0
+            ? intdiv((int)$c["wages_paid"], $def["wagePerHour"]) : 0;
+        $this->state["contracts"][$id] = $c;
+        $this->save();
+        return $due;
+    }
+
+    /** Unearned escrow refundable if the contract ended at $now. */
+    public static function refundDue(array $contract, int $now) : int{
+        $escrow = (int)($contract["escrow_total"] ?? 0);
+        if($escrow <= 0){ return 0; }
+        $earned = (int)($contract["fee"] ?? 0) + self::wagesOwed($contract, $now);
+        return max(0, $escrow - $earned);
+    }
+
     /** End a contract early. The employer still owes wages accrued so far. */
     public function terminate(int $id, int $now, string $reason = "terminated") : ?int{
         $c = $this->state["contracts"][$id] ?? null;
         if($c === null || $c["status"] !== "active"){ return null; }
         $owed = self::wagesOwed($c, $now);
+        $this->settleWages($id, $now);
+        $c = $this->state["contracts"][$id];
         $c["status"] = $reason;
         $c["endedAt"] = $now;
         $c["wagesOwed"] = $owed;
+        // Unearned wages stay accounted as refund_due for the caller
+        // to credit back to the employer vault — recorded, not lost.
+        $c["refund_due"] = self::refundDue($c, $now);
         $this->state["contracts"][$id] = $c;
         $this->save();
         return $owed;
@@ -199,8 +243,11 @@ final class MercenaryService{
         $expired = 0;
         foreach($this->state["contracts"] as $id => $c){
             if($c["status"] === "active" && $now >= (int)($c["expiresAt"] ?? $now)){
+                // Full term served: settle every wage hour from escrow.
+                $this->settleWages((int)$id, $now);
                 $this->state["contracts"][$id]["status"] = "expired";
                 $this->state["contracts"][$id]["endedAt"] = $now;
+                $this->state["contracts"][$id]["refund_due"] = 0;
                 $expired++;
             }
         }

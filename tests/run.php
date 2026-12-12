@@ -1908,5 +1908,6 @@ require_once __DIR__ . '/ai-timing.php';
 require_once __DIR__ . '/stage-a-intel.php';
 require_once __DIR__ . '/stage-b.php';
 require_once __DIR__ . '/stage-c.php';
+require_once __DIR__ . '/stage-d.php';
 
 echo "ALL PRACTICE, BOT AND ENCHANTMENT DOMAIN TESTS PASSED" . PHP_EOL;
