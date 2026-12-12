@@ -256,7 +256,20 @@ final class CosmicGSetProcListener implements Listener{
             foreach($victim->getArmorInventory()->getContents() as $piece){
                 foreach(CosmicEnchantItemCodec::readItem($piece) as $aid=>$alevel){$victimArmor[$aid]=max((int)($victimArmor[$aid]??0),(int)$alevel);}
             }
-            foreach($enchants as $customId=>$customLevel){
+            // Armour-slot on_hit enchants (Mark of the Beast, Mortal
+            // Coil, Leadership, Planetary Deathbringer, Infinite Luck…)
+            // roll from the ATTACKER's armour too — previously only the
+            // held item was read, so they were dead in their real slot.
+            $attackerArmorEnchants=[];
+            foreach($attacker->getArmorInventory()->getContents() as $piece){
+                foreach(CosmicEnchantItemCodec::readItem($piece) as $aid=>$alevel){$attackerArmorEnchants[$aid]=max((int)($attackerArmorEnchants[$aid]??0),(int)$alevel);}
+            }
+            $procEnchants=$enchants;
+            foreach($attackerArmorEnchants as $aid=>$alevel){
+                $def=$this->plugin->getEnchantments()->get($aid);
+                if($def!==null && $def->trigger===EnchantmentTrigger::ON_HIT && !isset($procEnchants[$aid])){$procEnchants[$aid]=$alevel;}
+            }
+            foreach($procEnchants as $customId=>$customLevel){
                 if(in_array($customId,$handledWeapon,true)){continue;}
                 // Anti M-Kit Crystals (wiki: Crystals): the victim's crystal
                 // negates an enemy mastery enchant — unless the victim is
@@ -308,6 +321,12 @@ final class CosmicGSetProcListener implements Listener{
             if($definition===null || $definition->referenceOnly){continue;}
             if($definition->trigger===EnchantmentTrigger::PASSIVE){
                 if($definition->effect===EnchantmentEffectType::REGENERATION){$victim->getEffects()->add(new EffectInstance(VanillaEffects::REGENERATION(),40,0));}
+                // Passive damage reduction (Mighty Cactus, Soul Hardened,
+                // Custom Creeper Armor…) — previously no live caller.
+                $passiveEntry=CosmicEnchantEffectRegistry::get($customId);
+                if($passiveEntry!==null && in_array($passiveEntry["kind"],["dmg_reduction","explosion_immunity"],true)){
+                    $defense+=min(0.40, abs((float)$passiveEntry["value"])*$customLevel);
+                }
                 continue;
             }
             // Exterminator (Leggings, armor slot): when the wearer is

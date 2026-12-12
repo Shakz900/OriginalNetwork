@@ -183,6 +183,15 @@ final class CosmicEnchantItemCodec{
         return $item;
     }
 
+    /** Tag an item with a utility kind (lootbox consumables etc.). */
+    public static function tagUtility(Item $item, string $kind): Item{
+        return self::setOnString($item, "utility", $kind);
+    }
+
+    public static function readUtility(Item $item): ?string{
+        return self::getOnString($item, "utility");
+    }
+
     private static function setOnString(Item $item, string $key, string $value): Item{
         $on = self::onTag($item);
         $on->setString($key, $value);
@@ -375,7 +384,7 @@ final class CosmicEnchantItemCodec{
      * @param array<string, string> $tiers id => tier
      * @return string[]
      */
-    public static function buildGearLore(array $lore, array $vanilla, array $customs, array $tiers, ?string $flavour): array{
+    public static function buildGearLore(array $lore, array $vanilla, array $customs, array $tiers, ?string $flavour, ?string $armorPiece = null, bool $dyed = false): array{
         $vanillaNames = array_values(CosmicLoreRules::VANILLA_NAMES);
         $kept = [];
         foreach($lore as $line){
@@ -385,30 +394,38 @@ final class CosmicEnchantItemCodec{
             // Trailer lines (god-bow screenshot): souls, slots, forged-by,
             // PROTECTED — rebuilt from NBT by trailerLines(), never kept.
             if(str_starts_with($line, "§7Enchant Slots:") || str_starts_with($line, "§l§6Souls Harvested:") || str_starts_with($line, "§o§6\"Forged By") || $line === CosmicLoreRules::PROTECTED_LINE || $line === "§aPROTECTED"){ continue; }
-            if(preg_match('/^§a[0-9]+ Enchantment Slots/', $line) === 1){ continue; }
-            // Vanilla line: "§fProtection IV" (white + known name + Roman).
-            if(preg_match('/^§f([A-Za-z ]+) ([IVX]+)$/', $line, $m) === 1 && in_array($m[1], $vanillaNames, true)){ continue; }
+            if(preg_match('/^§a(§l)?[0-9]+ Enchantment Slots/', $line) === 1){ continue; }
+            if($line === "" || $line === "Dyed" || $line === "§4This armor is stronger than diamond."){ continue; }
+            if(preg_match('/^§7\+[0-9]+ Armor Value$/', $line) === 1 || preg_match('/^§7[0-9]+ Durability$/', $line) === 1){ continue; }
+            if(str_starts_with($line, "§f§lPROTECTED (§6*HOLY*") || str_starts_with($line, "§c§lSEMI CORRUPTED") || str_starts_with($line, "§cCORRUPTED")){ continue; }
+            // Vanilla line: grey (current) or white (legacy) + known name + Roman.
+            if(preg_match('/^§[7f]([A-Za-z ]+) ([IVX]+)$/', $line, $m) === 1 && in_array($m[1], $vanillaNames, true)){ continue; }
             // Custom line, old Arabic ("§6Clarity §f2") or new Roman ("§6Clarity II").
             if(preg_match('/^§[0-9a-f][A-Z][A-Za-z ]+ (?:§f[0-9]+|[IVX]+)$/', $line) === 1){ continue; }
             $kept[] = $line;
         }
+        // Screenshot layout (refs 03-09, 2026-12-12): vanilla enchants
+        // grey in application order, blank line, "Dyed" (dyed leather),
+        // custom enchants by rarity, italic-gold flavour, armour stat
+        // block, then kept lines (mods/masks/crystals), then trailer.
         $block = [];
-        if($customs !== [] || $vanilla !== []){
-            $block[] = CosmicLoreRules::EQUIPMENT_LINE;
-            // Vanilla enchants keep the order they were applied to the
-            // item (the god-bow screenshot: Flame, Unbreaking, Power,
-            // Punch, Infinity — not alphabetical, not registry order).
-            foreach($vanilla as $id => $level){
-                $block[] = CosmicLoreRules::vanillaLoreLine((string)$id, (int)$level);
-            }
-            foreach(CosmicLoreRules::sortByRarity($customs, $tiers) as $id => $level){
-                $block[] = CosmicLoreRules::customLoreLine((string)$id, (int)$level, $tiers[$id] ?? "");
-            }
+        foreach($vanilla as $id => $level){
+            $block[] = CosmicLoreRules::vanillaLoreLine((string)$id, (int)$level);
+        }
+        if($dyed){
+            $block[] = "";
+            $block[] = "Dyed";
+        }
+        foreach(CosmicLoreRules::sortByRarity($customs, $tiers) as $id => $level){
+            $block[] = CosmicLoreRules::customLoreLine((string)$id, (int)$level, $tiers[$id] ?? "");
         }
         if($flavour !== null && $flavour !== ""){
             $block[] = CosmicLoreRules::flavourLine($flavour);
         }
-        return array_merge($kept, $block);
+        if($armorPiece !== null){
+            foreach(CosmicLoreRules::armorStatLines($armorPiece) as $line){ $block[] = $line; }
+        }
+        return array_merge($block, $kept);
     }
 
     /** CosmicPE display name stored on this item (NBT "cosmic_name"), or null. */
@@ -483,12 +500,28 @@ final class CosmicEnchantItemCodec{
             $key = strtolower(str_replace(" ", "_", $name));
             $vanilla[$key] = max((int)($vanilla[$key] ?? 0), $instance->getLevel());
         }
-        $item->setLore(array_merge(self::buildGearLore($item->getLore(), $vanilla, $enchantments, $tiers, $effectiveFlavour), self::trailerLines($item)));
+        $armorPiece = self::armorPieceOf($item);
+        $dyed = $armorPiece !== null && self::isDyedLeather($item);
+        $item->setLore(array_merge(self::buildGearLore($item->getLore(), $vanilla, $enchantments, $tiers, $effectiveFlavour, $armorPiece, $dyed), self::trailerLines($item)));
         if($storedName !== null){
             $count = count($enchantments);
             $item->setCustomName(CosmicLoreRules::NAME_COLOR . CosmicLoreRules::stripCodes($storedName) . ($count > 0 ? CosmicLoreRules::countSuffix($count) : ""));
         }
         return self::writeEnchantsNbt($item, $enchantments);
+    }
+
+    /** Armour piece kind from the item type name, or null. */
+    public static function armorPieceOf(Item $item) : ?string{
+        $name = strtolower(method_exists($item, "getVanillaName") ? $item->getVanillaName() : $item->getName());
+        foreach(["boots", "leggings", "chestplate", "helmet"] as $piece){
+            if(str_contains($name, $piece)){ return $piece; }
+        }
+        return null;
+    }
+
+    public static function isDyedLeather(Item $item) : bool{
+        if(!str_contains(strtolower(method_exists($item, "getVanillaName") ? $item->getVanillaName() : $item->getName()), "leather")){ return false; }
+        return method_exists($item, "getCustomColor") && $item->getCustomColor() !== null;
     }
 
     // ------------------------------------------------------------ vouchers ---
@@ -762,7 +795,12 @@ final class CosmicEnchantItemCodec{
         if($slots !== null){ $lines[] = $slots; }
         $forged = self::readForgedBy($item);
         if($forged !== null && $forged !== ""){ $lines[] = "§o§6\"Forged By " . $forged . "\""; }
-        if(self::isHolyProtected($item) || self::isProtected($item)){ $lines[] = CosmicLoreRules::PROTECTED_LINE; }
+        if(self::isProtected($item)){ $lines[] = CosmicLoreRules::PROTECTED_LINE; }
+        if(self::isHolyProtected($item)){
+            $lines[] = CosmicLoreRules::holyProtectedLine();
+            $count = self::holyCount($item);
+            if($count > 0){ $lines[] = CosmicLoreRules::semiCorruptedLine(min($count, 3)); }
+        }
         return $lines;
     }
 
@@ -802,7 +840,7 @@ final class CosmicEnchantItemCodec{
         if($orbs <= 0){ return null; }
         $capacity = self::getOnInt($item, "capacity");
         if($capacity === null){ return null; }
-        return "§a" . $capacity . " Enchantment Slots §f(Orb [+" . $orbs . "])";
+        return CosmicLoreRules::slotsLine($capacity, $orbs);
     }
 
     public static function setForgedBy(Item $item, string $name) : Item{
@@ -820,7 +858,8 @@ final class CosmicEnchantItemCodec{
         $lore = [];
         foreach($item->getLore() as $line){
             if(str_starts_with($line, "§7Enchant Slots:") || str_starts_with($line, "§l§6Souls Harvested:") || str_starts_with($line, "§o§6\"Forged By") || str_starts_with($line, "§dSoul Tracker §7[") || $line === CosmicLoreRules::PROTECTED_LINE || $line === "§aPROTECTED" || $line === "§7White Scroll Protection"){ continue; }
-            if(preg_match('/^§a[0-9]+ Enchantment Slots/', $line) === 1){ continue; }
+            if(preg_match('/^§a(§l)?[0-9]+ Enchantment Slots/', $line) === 1){ continue; }
+            if(str_starts_with($line, "§f§lPROTECTED (§6*HOLY*") || str_starts_with($line, "§c§lSEMI CORRUPTED") || str_starts_with($line, "§cCORRUPTED")){ continue; }
             $lore[] = $line;
         }
         foreach(self::trailerLines($item) as $line){ $lore[] = $line; }
@@ -1202,7 +1241,7 @@ final class CosmicEnchantItemCodec{
             $lore[] = $line;
         }
         $lore[] = "§7Stored Soul charges: §d" . $charges;
-        $item->setCustomName("§dSoul Gem §7[" . $charges . " Souls]");
+        $item->setCustomName("§cSoul Gem §6[" . $charges . "]");
         $item->setLore($lore);
         return self::setOnInt($item, "soulCharges", $charges);
     }
@@ -1237,6 +1276,10 @@ final class CosmicEnchantItemCodec{
         return $item;
     }
 
+    public static function holyCount(Item $item): int{
+        return max(0, self::getOnInt($item, "holyCount") ?? 0);
+    }
+
     public static function isHolyProtected(Item $item): bool{
         if(self::getOnByte($item, "holyProtected")){ return true; }
         return in_array("§0[ONHOLYPROTECTED]", $item->getLore(), true);
@@ -1261,9 +1304,9 @@ final class CosmicEnchantItemCodec{
     }
 
     public static function makeSoulGem(int $charges = 1): Item{
-        $charges = max(1, min(2000, $charges));
+        $charges = max(1, min(10000, $charges));
         // Wiki (Utility Items): the Soul Gem is an Emerald.
-        $item = \pocketmine\item\VanillaItems::EMERALD()->setCustomName("§dSoul Gem §7[" . $charges . " Souls]");
+        $item = \pocketmine\item\VanillaItems::EMERALD()->setCustomName("§cSoul Gem §6[" . $charges . "]");
         $item->setLore(["§7Stored Soul charges: §d" . $charges, "§7Click to activate soul mode. The gem must stay in your inventory."]);
         $item = self::setOnByte($item, "soulGem", true);
         return self::setOnInt($item, "soulCharges", $charges);
@@ -1409,24 +1452,41 @@ final class CosmicEnchantItemCodec{
      * actually affect combat; without one the legacy boolean-only flag is
      * kept (no bonuses). Returns the item unchanged when rejected.
      */
+    /** All armor-crystal set ids on a piece (multi-crystal, refs 03-09). */
+    public static function readArmorSetCrystalSetIds(Item $item): array{
+        $csv = self::getOnString($item, "crystalSets");
+        if($csv !== null && $csv !== ""){ return array_values(array_filter(explode(",", $csv))); }
+        $single = self::getOnString($item, "crystalSet");
+        return $single !== null ? [$single] : [];
+    }
+
     public static function applyArmorSetCrystal(Item $item, ?string $setId = null, ?int $successRate = null): Item{
         self::migrateLegacyMarkers($item);
-        if(self::hasArmorSetCrystal($item) || self::hasAntiMKitCrystal($item)){ return $item; }
+        // Screenshots show Armor Crystal AND Anti M-Kit Crystal on one
+        // piece, and multi-set armor crystals — both are allowed; the
+        // same set twice is not.
         if(self::readSetId($item) !== null || self::isOmni($item)){ return $item; }
         if($setId !== null){
             $setId = \Network\Core\Gear\CosmicArmorSetService::normalize($setId);
             if($setId === null){ return $item; }
+            $existing = self::readArmorSetCrystalSetIds($item);
+            if(in_array($setId, $existing, true) || count($existing) >= 3){ return $item; }
             $bonuses = \Network\Core\Gear\CosmicArmorSetService::CRYSTAL_BONUS[$setId] ?? null;
             if($bonuses === null || count($bonuses) > 4){ return $item; }
-            $item = self::setOnString($item, "crystalSet", $setId);
+            $allSets = [...$existing, $setId];
+            $summed = self::readCrystalBonuses($item);
+            foreach($bonuses as $k => $v){ $summed[$k] = (float)($summed[$k] ?? 0) + (float)$v; }
+            $item = self::setOnString($item, "crystalSet", $allSets[0]);
+            $item = self::setOnString($item, "crystalSets", implode(",", $allSets));
+            $bonuses = $summed;
             // The success rate is stored on the piece so a Crystal
             // Extractor can give the crystal back "at the specified %"
             // (wiki: Crystals). Without it the extractor would have to
             // invent a rate.
             if($successRate !== null){ $item = self::setOnInt($item, "crystalRate", max(0, min(100, $successRate))); }
             $item = self::writeCrystalBonuses($item, $bonuses);
-            $lore = $item->getLore();
-            $lore[] = "§b" . CosmicLoreRules::crystalName($setId) . " Applied";
+            $lore = array_values(array_filter($item->getLore(), static fn(string $l) : bool => !str_starts_with($l, "§f§lArmor Crystal")));
+            $lore[] = CosmicLoreRules::armorCrystalLine($allSets);
             $item->setLore($lore);
             return self::setOnByte($item, "crystal", true);
         }
@@ -1610,14 +1670,10 @@ final class CosmicEnchantItemCodec{
      */
     public static function applyAntiMKitCrystal(Item $item, string $type): Item{
         self::migrateLegacyMarkers($item);
-        if(self::hasArmorSetCrystal($item) || self::hasAntiMKitCrystal($item)){ return $item; }
+        if(self::hasAntiMKitCrystal($item)){ return $item; }
         if(!isset(AntiMKitRules::TYPES[$type]) && $type !== AntiMKitRules::TRIPLE){ return $item; }
-        $codes = ["ghost" => "G", "necromancer" => "N", "death_knight" => "D"];
-        $label = $type === AntiMKitRules::TRIPLE
-            ? "Multi Anti M-Kit Crystal (G, N, D)"
-            : "Anti M-Kit Crystal (" . ($codes[$type] ?? "?") . ")";
         $lore = $item->getLore();
-        $lore[] = "§5" . $label;
+        $lore[] = CosmicLoreRules::antiMKitCrystalLine(AntiMKitRules::typesOf($type));
         $item->setLore($lore);
         return self::setOnString($item, "antiMkit", $type);
     }
@@ -1668,6 +1724,7 @@ final class CosmicEnchantItemCodec{
             $crystal = self::makeArmorSetCrystal($setId ?? "", self::readCrystalRate($item));
             $on = self::onTag($item);
             $on->removeTag("crystalSet");
+            $on->removeTag("crystalSets");
             $on->removeTag("crystalBonuses");
             $on->removeTag("crystalRate");
             $on->removeTag("crystal");
@@ -1812,11 +1869,15 @@ final class CosmicEnchantItemCodec{
         $maskIds = array_slice($maskIds, 0, \Network\Core\Gear\CosmicMaskCatalog::MAX_MASKS_PER_HELMET);
         $lore = [];
         foreach($item->getLore() as $line){
-            if(!str_starts_with($line, "§dMask:") && !str_starts_with($line, "§0[ONMASK:")){ $lore[] = $line; }
+            if(!str_starts_with($line, "§dMask:") && !str_starts_with($line, "§7MASKS ATTACHED:") && !str_starts_with($line, "§0[ONMASK:")){ $lore[] = $line; }
         }
-        foreach($maskIds as $id){
-            $def = \Network\Core\Gear\CosmicMaskCatalog::get($id);
-            $lore[] = "§dMask: §f" . ($def["name"] ?? ucwords(str_replace("_", " ", $id)));
+        if($maskIds !== []){
+            $names = [];
+            foreach($maskIds as $id){
+                $def = \Network\Core\Gear\CosmicMaskCatalog::get($id);
+                $names[$id] = (string)($def["name"] ?? ucwords(str_replace("_", " ", $id)));
+            }
+            $lore[] = CosmicLoreRules::masksAttachedLine($maskIds, $names);
         }
         $item->setLore($lore);
         $item = self::setOnStringList($item, "masks", $maskIds);
@@ -1874,13 +1935,34 @@ final class CosmicEnchantItemCodec{
         foreach($item->getLore() as $line){
             // Strip both the current "+ SLOT [Name]" lines and the legacy
             // "§eItem Mod: Name" lines, then re-append the current set.
-            if(str_starts_with($line, "§eItem Mod:")){ continue; }
-            if(preg_match('/^§b\+ (AMULET|BACKPACK|BELT) \[.*\]$/', $line) === 1){ continue; }
+            if(str_starts_with($line, "§eItem Mod:") || str_starts_with($line, "§f§lITEM MOD:")){ continue; }
+            if(preg_match('/^§b\+ (AMULET|BACKPACK|BELT|HELMET|BOOTS|CHESTPLATE|LEGGINGS|WEAPON|SWORD|AXE|BOW) \[.*\]$/', $line) === 1){ continue; }
             $lore[] = $line;
         }
+        $namedMods = [];
         foreach($modIds as $id){
             $def = \Network\Core\Gear\CosmicItemModCatalog::get($id);
-            $lore[] = CosmicLoreRules::modLine((string)($def["slot"] ?? "amulet"), (string)($def["name"] ?? ucwords(str_replace("_", " ", $id))));
+            $slot = (string)($def["slot"] ?? "amulet");
+            $name = (string)($def["name"] ?? ucwords(str_replace("_", " ", $id)));
+            if($name === "Crocs Gators"){ $name = 'Crocs "Gators"'; }
+            if(in_array($slot, ["amulet", "backpack", "belt"], true)){
+                $lore[] = CosmicLoreRules::modLine($slot, $name);
+            }else{
+                $namedMods[] = $name;
+            }
+        }
+        if($namedMods !== []){ $lore[] = CosmicLoreRules::itemModLine($namedMods); }
+        // Screenshot socket lines: belt/amulet/backpack always shown on
+        // armour, [N/A] when empty.
+        if(self::armorPieceOf($item) !== null){
+            $filled = [];
+            foreach($modIds as $id){
+                $slot = (string)(\Network\Core\Gear\CosmicItemModCatalog::get($id)["slot"] ?? "");
+                if(in_array($slot, ["amulet", "backpack", "belt"], true)){ $filled[$slot] = true; }
+            }
+            foreach(["belt", "amulet", "backpack"] as $slot){
+                if(!isset($filled[$slot])){ $lore[] = CosmicLoreRules::modLine($slot, "N/A"); }
+            }
         }
         $item->setLore($lore);
         return self::setOnStringList($item, "mods", $modIds);

@@ -357,7 +357,7 @@ final class CosmicEnchantDispatcher{
                 // the mark lasts (registry duration: 100 ticks = 5s).
                 if($id === "mark_of_the_beast" && $victim instanceof Human){
                     self::mark(self::entityKey($victim), (int)ceil(($entry["duration"] > 0 ? $entry["duration"] : 100) / 20));
-                    self::tip($attacker, "§cMarked: " . ($victim instanceof Player ? $victim->getName() : "target") . " takes 2x damage!");
+                    if($attacker instanceof Player){ $attacker->sendMessage(CombatProcMessages::markOfTheBeast($victim instanceof Player ? $victim->getName() : "target", 3.0)); }
                     return 1.0;
                 }
                 // Wiki (Dimension Rift): turns the blocks under the target
@@ -452,6 +452,9 @@ final class CosmicEnchantDispatcher{
                     }
                     self::silence(self::entityKey($victim), (int)ceil(CosmicEnchantEffectCalculator::silenceDuration($id, $level) / 20));
                     self::tip($victim, "§5SILENCED §7— defensive enchants disabled");
+                    if($id === "neutralize" && $attacker instanceof Player){
+                        $attacker->sendMessage(CombatProcMessages::neutralize($victim instanceof Player ? $victim->getName() : "target"));
+                    }
                 }
                 return 1.0;
             case "hex":

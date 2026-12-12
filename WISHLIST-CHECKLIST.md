@@ -168,6 +168,8 @@ Approach as lead engineer delivering a complete production-ready Minecraft netwo
 7. **Final quality gate before declaring complete:** entire automated test suite, static analysis, validate DB migrations, test economic transactions + crash recovery, test every command + permission, test AI faction interactions, test combat + events, test actual Bedrock client, test server performance under realistic load. If live testing cannot be performed, explicitly identify what remains unverified.
 Final instruction: a finished network, not another partially completed milestone. Keep working through outstanding wishlist, integrate systems, test, fix failures, provide evidence. Do not confuse writing code with delivering working gameplay.
 
+- [x] CHECKPOINT 1 (2026-12-12, playable fun first) — screenshots look (loot tables/right-click lootboxes, god armour lore tier colours Heroic §d/Soul §c, combat proc chat, Leviathan boss + Soul Mode + boss scoreboard), teammates fight beside leader (equipped 44 HP, focus-fire, heal/retreat/follow), director real health_ratio + full personality-weighted event context + goals drive orderRecover/orderContest, BotCombatBrain emergency override, pathfinder drops/stuck. Docs: docs/SCREENSHOT-SPEC-2026-12-12.md, docs/AI-LOGIC-AUDIT-2026-12-12.md. Checkpoint 2 (35-section deep standard) NOT started. Live Bedrock verification NOT done.
+
 ## 10. Axolotl 5.51.3 API compatibility gate — 2026-12-11 (COMPLETE)
 
 Gate ordered by Shaakir 2026-12-11 13:26 GMT, between chunk 1 and chunk 2. Audit AND fix — no stubs, no features removed, all 20 AI factions preserved. Full findings (F0–F38), fixes and test evidence in `AXOLOTL-API-COMPATIBILITY-AUDIT.md`.

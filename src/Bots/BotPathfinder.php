@@ -76,7 +76,7 @@ final class BotPathfinder{
                         continue;
                     }
                 }
-                foreach([$current[1], $current[1] + 1, $current[1] - 1] as $ny){
+                foreach([$current[1], $current[1] + 1, $current[1] - 1, $current[1] - 2, $current[1] - 3] as $ny){
                     $nextKey = self::key($nx, $ny, $nz);
                     if(!isset($walkable[$nextKey]) || isset($closed[$nextKey])){
                         continue;
@@ -123,8 +123,9 @@ final class BotPathfinder{
                 if(!$world->isChunkLoaded($x >> 4, $z >> 4)){
                     continue;
                 }
-                for($y = max($world->getMinY() + 1, $sy - 2); $y <= min($world->getMaxY() - 2, $sy + 2); ++$y){
-                    if($world->getBlockAt($x, $y - 1, $z)->isSolid()
+                for($y = max($world->getMinY() + 1, $sy - 4); $y <= min($world->getMaxY() - 2, $sy + 2); ++$y){
+                    $floor = $world->getBlockAt($x, $y - 1, $z);
+                    if($floor->isSolid() && !str_contains(strtolower($floor->getName()), "lava")
                         && !$world->getBlockAt($x, $y, $z)->isSolid()
                         && !$world->getBlockAt($x, $y + 1, $z)->isSolid()){
                         $walkable[self::key($x, $y, $z)] = true;
@@ -133,6 +134,19 @@ final class BotPathfinder{
             }
         }
         return self::findPath($walkable, [$sx, $sy, $sz], [$gx, $gy, $gz], $maxExpanded);
+    }
+
+    /**
+     * Stuck detection + recovery: if the bot barely moved toward its
+     * goal over the window, sidestep perpendicular (alternating sides)
+     * and re-path. Pure so movement code and tests share it.
+     * @return array{stuck: bool, offset: array{0: float, 1: float}}
+     */
+    public static function stuckRecovery(float $moved, float $headingX, float $headingZ, int $attempt) : array{
+        if($moved >= 0.5){ return ["stuck" => false, "offset" => [0.0, 0.0]]; }
+        $side = $attempt % 2 === 0 ? 1.0 : -1.0;
+        $len = max(0.001, hypot($headingX, $headingZ));
+        return ["stuck" => true, "offset" => [$headingZ / $len * 6.0 * $side, -$headingX / $len * 6.0 * $side]];
     }
 
     private static function heuristic(array $node, array $goal) : float{

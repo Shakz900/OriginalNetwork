@@ -55,7 +55,7 @@ final class CosmicLoreRules{
     public const EQUIPMENT_LINE = "§9Equipment";
     public const NAME_COLOR = "§6";
     public const COUNT_COLOR = "§b";
-    public const VANILLA_COLOR = "§f";
+    public const VANILLA_COLOR = "§7"; // grey, screenshot refs 03-09
     public const FLAVOUR_COLOR = "§o§6";
     public const PROTECTED_LINE = "§l§fPROTECTED";
 
@@ -215,6 +215,86 @@ final class CosmicLoreRules{
     public static function crystalName(string $setId) : string{
         $code = self::CRYSTAL_CODES[strtolower(trim($setId))] ?? "?";
         return ucwords(str_replace("_", " ", $setId)) . " Crystal (" . $code . ")";
+    }
+
+    /** Set-name colours in crystal lore (screenshot refs 03-09). */
+    public const SET_COLORS = [
+        "ghost" => "§b", "necromancer" => "§a", "death_knight" => "§9",
+        "dimensional_traveler" => "§5", "engineer" => "§6", "ancient" => "§b",
+        "dragon_slayer" => "§6", "phantom" => "§c", "supreme" => "§4",
+        "yeti" => "§b", "koth" => "§d", "ranger" => "§a",
+    ];
+
+    public static function setDisplayName(string $setId) : string{
+        $names = ["koth" => ". K.O.T.H .", "dimensional_traveler" => "Dimensional Traveler",
+            "dragon_slayer" => "Dragon Slayer", "death_knight" => "Death Knight"];
+        return $names[$setId] ?? ucwords(str_replace("_", " ", $setId));
+    }
+
+    /** "§6Anti M-Kit Crystal (§bGhost§6, §aNecromancer§6, §9Death Knight§6)" */
+    public static function antiMKitCrystalLine(array $types) : string{
+        $parts = [];
+        foreach($types as $t){ $parts[] = (self::SET_COLORS[$t] ?? "§f") . self::setDisplayName($t) . "§6"; }
+        return "§6Anti M-Kit Crystal (" . implode(", ", $parts) . ")";
+    }
+
+    /** "§6Armor Crystal (§5Dimensional Traveler§6, §6Engineer§6, ...)" */
+    public static function armorCrystalLine(array $setIds) : string{
+        $parts = [];
+        foreach($setIds as $t){ $parts[] = (self::SET_COLORS[$t] ?? "§f") . self::setDisplayName($t) . "§6"; }
+        return "§6Armor Crystal (" . implode(", ", $parts) . ")";
+    }
+
+    /** Mask name colours in MASKS ATTACHED line (ref-09). */
+    public const MASK_COLORS = ["thanos" => "§6", "animal_control" => "§b",
+        "monopoly" => "§b", "terminator" => "§4", "lover" => "§c"];
+
+    /** "§7MASKS ATTACHED: §6Thanos§7, §bAnimal Control§7, ..." */
+    public static function masksAttachedLine(array $maskIds, array $names) : string{
+        $parts = [];
+        foreach($maskIds as $id){ $parts[] = (self::MASK_COLORS[$id] ?? "§f") . ($names[$id] ?? ucwords(str_replace("_", " ", $id))); }
+        return "§7MASKS ATTACHED: " . implode("§7, ", $parts);
+    }
+
+    /** "§f§lITEM MOD: §6Big Timbs§f, §aCrocs \"Gators\"" */
+    public static function itemModLine(array $displayNames) : string{
+        $colors = ["Big Timbs" => "§6", 'Crocs "Gators"' => "§a", "Neon Emotions" => "§c",
+            "North Star" => "§a", "Flaming Halo" => "§6", "Power Core" => "§d", "Cowboy Boots" => "§e"];
+        $parts = [];
+        foreach($displayNames as $n){ $parts[] = ($colors[$n] ?? "§e") . $n; }
+        return "§f§lITEM MOD: " . implode("§f, ", $parts);
+    }
+
+    public static function holyProtectedLine() : string{ return "§f§lPROTECTED (§6*HOLY*§f)"; }
+
+    public static function semiCorruptedLine(int $count, int $cap = 3) : string{
+        return "§c§lSEMI CORRUPTED §7(" . $count . "/" . $cap . " holy whitescrolls applied)";
+    }
+
+    /** "§a§l14 Enchantment Slots §7(Orb [§a+5§7])" */
+    public static function slotsLine(int $capacity, int $orbs) : string{
+        return "§a§l" . $capacity . " Enchantment Slots §7(Orb [§a+" . $orbs . "§7])";
+    }
+
+    /** Rainbow "~... P.E.A.C.E. ...~" transmog flavour (refs 06-09). */
+    public static function peaceLine() : string{
+        return "§6~... §5P§d.§bE§a.§eA§6.§cC§d.§aE§6. ...~";
+    }
+
+    /**
+     * Armour stat block (refs 03-09): blank, "+N Armor Value",
+     * "NNN Durability", "§4This armor is stronger than diamond."
+     * Values are the screenshot diamond-equivalent values for dyed
+     * leather god armour.
+     * @return string[]
+     */
+    public static function armorStatLines(string $piece) : array{
+        $stats = ["boots" => [3, 686], "leggings" => [6, 935],
+            "chestplate" => [8, 1000], "helmet" => [3, 810]];
+        if(!isset($stats[$piece])){ return []; }
+        [$value, $durability] = $stats[$piece];
+        return ["", "§7+" . $value . " Armor Value", "§7" . $durability . " Durability",
+            "§4This armor is stronger than diamond."];
     }
 
     /** Strip Minecraft colour codes from a name for flavour lookup. */

@@ -328,6 +328,19 @@ final class CosmicCombatListener implements Listener{
         }
         $victimSetStats=CosmicArmorSetService::getCombatMultipliers($victim,$viaBow,$negateVictimSets||$bypassVictimSets);
         $baseDamage=$event->getBaseDamage()*$victimSetStats["incoming"];
+        // "This armor is stronger than diamond" made mechanical: cosmic
+        // leather set pieces defend as diamond. PMMP reduces by the
+        // leather points; bridge the difference (4%/point) here.
+        $diamondPoints=["helmet"=>3,"chestplate"=>8,"leggings"=>6,"boots"=>3];
+        $leatherPoints=["helmet"=>1,"chestplate"=>3,"leggings"=>2,"boots"=>1];
+        $extraPoints=0;
+        foreach($victim->getArmorInventory()->getContents() as $piece){
+            $kind=CosmicEnchantItemCodec::armorPieceOf($piece);
+            if($kind===null || !str_contains(strtolower($piece->getName()),"leather")){continue;}
+            if(CosmicEnchantItemCodec::readSetId($piece)===null && CosmicEnchantItemCodec::readItem($piece)===[]){continue;}
+            $extraPoints+=($diamondPoints[$kind]-$leatherPoints[$kind]);
+        }
+        if($extraPoints>0){ $baseDamage*=max(0.2,1.0-$extraPoints*0.04); }
         // Death Pact (wiki): the wearer takes less damage for every 10%
         // of missing HP.
         $victimArmorEnchants = [];

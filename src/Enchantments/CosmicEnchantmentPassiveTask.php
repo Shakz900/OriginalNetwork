@@ -57,7 +57,7 @@ final class CosmicEnchantmentPassiveTask extends Task{
                         if($relation==="ally"||$relation==="truce"){continue;}
                         $heal=BloodLustRules::healPerTick($lustLevel,(int)$bleedTick["deepBleedLevel"]);
                         $healer->setHealth(min($healer->getMaxHealth(),$healer->getHealth()+$heal));
-                        $healer->sendTip("§cBlood Lust +".number_format($heal,1)." HP");
+                        $healer->sendMessage(CombatProcMessages::bloodLust($heal));
                     }
                 }
             }

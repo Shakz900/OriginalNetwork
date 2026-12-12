@@ -44,6 +44,18 @@ final class BotCombatBrain{
         if($lastAction === BotAction::RETREAT && $state->healthRatio < $retreatThreshold + 0.08){
             return BotAction::RETREAT;
         }
+        // EMERGENCY OVERRIDE (Checkpoint 1 regression): critical survival
+        // beats hysteresis — a bot at death's door never keeps ATTACK /
+        // COMBO / BOW just because it was doing it last tick.
+        if($state->healthRatio <= 0.18){
+            return BotAction::RETREAT;
+        }
+        if($state->healthRatio <= 0.30 && $state->distance <= 8.0 && $state->hasPearl && $state->pearlReady){
+            return BotAction::PEARL;
+        }
+        if($state->healthRatio <= 0.42 && $state->hasHealingItem && $state->healingReady){
+            return BotAction::HEAL;
+        }
         if($lastAction === BotAction::ATTACK && $state->lineOfSight && $state->distance <= $profile->maximumReach){
             return BotAction::ATTACK;
         }
@@ -52,13 +64,6 @@ final class BotCombatBrain{
         }
         if($lastAction === BotAction::BOW && $role === BotRole::ARCHER && $state->lineOfSight && $state->distance >= 5.0 && $state->distance <= 16.0){
             return BotAction::BOW;
-        }
-        // Survival decisions take priority over target pressure.
-        if($state->healthRatio <= 0.18){
-            return BotAction::RETREAT;
-        }
-        if($state->healthRatio <= 0.42 && $state->hasHealingItem && $state->healingReady){
-            return BotAction::HEAL;
         }
         // Punish: the opponent is mid-heal / just pearled and we are close
         // enough to make them regret it instead of letting them reset.
