@@ -199,7 +199,7 @@ final class AuctionHouseService{
      * vault instead of a player wallet. Returns the listing id, or null
      * when the faction is already at its listing cap.
      */
-    public function listForFaction(string $factionId, string $factionName, Item $item, int $price) : ?int{
+    public function listForFaction(string $factionId, string $factionName, Item $item, int $price, ?string $pieceId = null) : ?int{
         if($item->isNull() || $item->getCount() < 1 || $price < 1){ return null; }
         // AI factions trade cosmic content only — set pieces, books,
         // scrolls, orbs, soul gems, pets, spawners, lootboxes. Wood,
@@ -241,6 +241,9 @@ final class AuctionHouseService{
             "price" => $price,
             "created_at" => $now,
             "expires_at" => $now + self::EXPIRY_SECONDS,
+            // Registry identity travels with the listing so sale,
+            // cancel and expiry settle the exact piece (2026-12-12).
+            "piece_id" => $pieceId,
         ];
         $this->save();
         $this->calloutIfOverpriced($item->getName(), $factionName . " (AI Faction)", $price);
@@ -257,15 +260,26 @@ final class AuctionHouseService{
         }
     }
 
-    /** AI faction cancels its own listing; item returns to its gear chest. */
+    /** Registry piece back to stored on cancel/expiry (no physical duplicate). */
+    private function registryReturn(array $listing, string $event) : bool{
+        $pieceId = $listing["piece_id"] ?? null;
+        if(!is_string($pieceId) || $pieceId === ""){ return false; }
+        $lifecycle = $this->plugin->getAiLifecycle();
+        if($lifecycle === null || $lifecycle->piece($pieceId) === null){ return false; }
+        return $lifecycle->transitionPiece($pieceId, "stored", null, time(), $event);
+    }
+
+    /** AI faction cancels its own listing; registry piece returns to stored, other items to gear chest. */
     public function cancelForFaction(string $factionId, int $id) : bool{
         $listing = $this->state["listings"][$id] ?? null;
         if($listing === null || (string)($listing["seller_uuid"] ?? "") !== "faction:" . $factionId){ return false; }
         $item = ItemCodec::decode($listing["item"] ?? null);
         unset($this->state["listings"][$id]);
-        $chest = $this->plugin->getFactionGearChest();
-        if($item !== null && ($chest === null || !$chest->deposit($factionId, $item))){
-            $this->state["returns"]["faction:" . $factionId][] = $listing["item"] ?? [];
+        if(!$this->registryReturn($listing, "ah_listing_cancelled_returned")){
+            $chest = $this->plugin->getFactionGearChest();
+            if($item !== null && ($chest === null || !$chest->deposit($factionId, $item))){
+                $this->state["returns"]["faction:" . $factionId][] = $listing["item"] ?? [];
+            }
         }
         $this->save();
         return true;
@@ -346,6 +360,12 @@ final class AuctionHouseService{
             $buyer->sendMessage("§cSale failed; you were refunded.");
             return;
         }
+        $pieceId = $listing["piece_id"] ?? null;
+        if(is_string($pieceId) && $pieceId !== ""){
+            $this->plugin->getAiLifecycle()?->transferPiece($pieceId,
+                "player:" . $buyer->getUniqueId()->toString(), "sold",
+                $buyer->getUniqueId()->toString(), time(), "ah_sale_to_player");
+        }
         $leftovers = $buyer->getInventory()->addItem($item);
         foreach($leftovers as $leftover){
             $buyer->getWorld()->dropItem($buyer->getPosition(), $leftover);
@@ -399,7 +419,37 @@ final class AuctionHouseService{
             ? $campaign->adjustFactionVault(substr($sellerUuid, 8), $proceeds)
             : $this->plugin->getEconomy()->credit($sellerUuid, $proceeds, "Auction House sale #" . $id);
         $chest = $this->plugin->getFactionGearChest();
-        $delivered = $paid && $chest !== null && $chest->deposit($factionId, $item);
+        $delivered = false;
+        if($paid){
+            $pieceId = $listing["piece_id"] ?? null;
+            $lifecycle = $this->plugin->getAiLifecycle();
+            if(is_string($pieceId) && $pieceId !== "" && $lifecycle !== null
+                && $lifecycle->piece($pieceId) !== null){
+                // Exact registry piece transfers + strategic distribution;
+                // no physical duplicate enters the gear chest.
+                $delivered = $lifecycle->transferPiece($pieceId, $factionId, "stored", null,
+                    time(), "ah_sale_to_faction");
+                if($delivered){
+                    $campaign->distributeRegistryPiece($factionId, $pieceId, time());
+                }
+            }else{
+                $key = \Network\Core\Gear\CosmicItemFactory::keyOf($item);
+                $adopted = false;
+                if($key !== null){
+                    foreach(\Network\Core\Factions\CosmicProgressionService::sets() as $setId => $setName){
+                        foreach(["helmet","chestplate","leggings","boots"] as $slot){
+                            if($key === $setId . "_" . $slot){
+                                $adopted = $campaign->adoptExternalPiece($factionId,
+                                    ["kind" => "piece", "set" => $setId, "slot" => $slot],
+                                    CosmicEnchantItemCodec::readItem($item),
+                                    "ah", "ah_purchase_" . $id, time()) !== null;
+                            }
+                        }
+                    }
+                }
+                $delivered = $adopted || ($chest !== null && $chest->deposit($factionId, $item));
+            }
+        }
         if(!$delivered){
             // Roll back exactly: refund vault, restore listing. If the
             // seller was already paid but delivery failed, claw back.
@@ -438,8 +488,8 @@ final class AuctionHouseService{
                 if($sellerUuid !== ""){
                     // Faction sellers cannot collect a player returns
                     // box: expired AI items return to the gear chest.
-                    $returned = false;
-                    if(str_starts_with($sellerUuid, "faction:")){
+                    $returned = $this->registryReturn($listing, "ah_listing_expired_returned");
+                    if(!$returned && str_starts_with($sellerUuid, "faction:")){
                         $item = ItemCodec::decode($listing["item"] ?? null);
                         $chest = $this->plugin->getFactionGearChest();
                         $returned = $item !== null && $chest !== null

@@ -225,4 +225,68 @@ before 12h in sim).
 - Organic main run: 360 pieces, 4 complete Cosmic sets, 0 complete G-Sets, first G piece 18h; multi-seed coarse: complete G-Set in 3/10 scenarios; controlled A completes G-Set via real mechanics (29 applied books). Zero in main run is legitimate difficulty + candidate enchant bottleneck, evidence in docs/SIM-7DAY-REPORT-2026-12-12.md.
 - Tests: tests/stage-d.php exit 0 (79 PASS); tests/run.php exit 0 (2,740 PASS lines).
 - Axolotl load: not rerun this pass. Live Bedrock: NOT verified.
-- PHAR/hash: parent to build after verification/push; previous PHAR SHA-256 2fe02549... is historical (db7f8b3).
+- PHAR/hash: parent built 4,198,480 bytes, SHA-256 f6dacdaa...64d5e, pushed 7b9dec4+b57bad6.
+
+## Fix-all + audit-inconsistency correction (2026-12-12, Shaakir "Fix all")
+
+Parent snapshot-pushed previous head `1a66f39` as `7b9dec4` + `b57bad6`
+(phar 4,198,480 bytes, SHA-256 f6dacdaa...64d5e) — earlier "unpushed"
+statements for that work are superseded. New local commits (parent
+verifies/pushes/phar): `9f3e130` canonical reporting, `80e23e1` AH
+registry/sell-back/Hoxton envoy/registry dressing, `0f7a501` internal
+politics + book strategy, `b88b683` live social party, `ac36cb1` sim
+report, `2aa12ca` scenario assertion, `2ffd5d7` Axolotl load fixes.
+
+Audit inconsistencies fixed, no drop-rate changes, no forced G-Set:
+- One canonical definition: set-progress, final state, leaderboards
+  all read the immutable final snapshot + equipment ledger (root
+  cause was final-state reading `$final[$fid]` instead of
+  `$final["factions"][$fid]`, zeroing sets/avg tier/bottleneck).
+- Avg gear tier is continuous mean TIER_VALUE over armour slots
+  (0-6); Strongest Sets leaderboard non-zero (RR 1.18 top).
+- Bottleneck never blank for any faction (incl. no candidate/pieces).
+- Determinism: main run 900s fine steps vs multi-seed 3600s coarse
+  are different labelled inputs and legitimately diverge; identical
+  inputs proven deterministic by summary-hash test in stage-d.
+- Regenerated exact-168h report: main fine run now organically
+  1 complete Cosmic + 1 complete G-Set (RR), 124 listings/96 sales,
+  61 battles, betrayals 0; coarse multi-seed complete G in 5/10
+  scenarios (7 sets total), normal coarse seed 20261212 zero —
+  labelled coarse, not a contradiction.
+
+Fix-all implementations:
+1. Live social party end-to-end (AiSocialPartyService + campaign):
+   proposal in faction chat -> accept/decline -> travel (scout
+   steered) -> Warzone patrol -> presence spotting -> ally/enemy
+   call-ins -> resolveBattle multi-faction fight -> retreat ->
+   loot disposition keep/store/AH/sell-back. SOTW gates preserved.
+2. AH listings carry registry piece_id; faction buys transfer the
+   exact piece + strategic distribution (player-listed pieces
+   adopted with enchants); cancel/expiry returns piece to stored
+   registry (no physical duplicate); player buys mark piece sold.
+   Sell-back settles via escrow hold (victim debit -> transfer ->
+   winner credit minus 2% fee, exact refund on failure; AI-to-AI
+   only, player escrow immune).
+3. Hoxton envoy: grant before chest clear; non-campaign player
+   faction loot registers stored + gear-chest consumables; empty
+   grant aborts claim with chest intact.
+4. Visible agents dressed from equipped registry pieces
+   (dressFromRegistry; empty slot = nothing worn; demote/promote
+   snapshot carries equipment ids; skirmish/raid/captain/scout).
+5. Internal politics (AiInternalPoliticsService): influence,
+   rivalries/disagreement, dissatisfaction, leaving risk,
+   challenge/succession from records, stability/morale effects —
+   sim + live. Stable factions: no manufactured coup.
+6. Book strategy: canonical fit scoring, candidate-first stored
+   book management, inter-faction stored-book swap/sale, targeted
+   AH book shortage from missing slots. No forced drops.
+7. Axolotl 5.51.3 load rerun on new PHAR: Done (12.107s), exit 0,
+   0 CRITICAL/ERROR/Fatal, 0 leaked entities, 0 cannon spam.
+   Found+fixed two pre-existing load defects: missing
+   AiLifecycleService import in Main (plugin failed to enable),
+   VanillaBlocks::END_PORTAL() undefined in 5.51.3 (Nether portal
+   fallback per docblock).
+8. Tests: full suite exit 0, 2,767 PASS lines (includes stage-d
+   acceptance). Builder PHAR 4,246,437 bytes, SHA-256
+   28329a7d7cf3f2e2a024c870b74b7aaaaae3fb26afde122d2928398ebcfc9b6d
+   (parent rebuilds for cross-check). Live Bedrock NOT verified.

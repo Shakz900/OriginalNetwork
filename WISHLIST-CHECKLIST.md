@@ -234,4 +234,6 @@ needs Shaakir's Windows server + Bedrock client.
 - [x] Exact 168h sim endpoint + immutable daily snapshots + ledgers + scheduler + multi-seed (tests/stage-d.php exit 0)
 - [x] G-Set investigation: defects fixed, controlled completion proven, organic pursuit evidenced; main-run zero explained, not forced
 - [ ] Live Bedrock verification (Shaakir client) — still outstanding
-- [ ] Axolotl load rerun — outstanding this pass
+- [x] Axolotl load rerun — Done (12.107s), 0 CRITICAL/ERROR, 0 leaked, 0 cannon spam (fix-all pass)
+
+- [x] FIX-ALL (2026-12-12, Shaakir): live social party patrol end-to-end, AH registry transfer/returns + sell-back escrow, Hoxton envoy grant, registry dressing, internal politics, targeted book strategy, canonical sim reporting (one snapshot definition, continuous avg tier, non-blank bottlenecks, coarse/fine determinism labelled+proven). Full suite 2,767 PASS exit 0; Axolotl Done (12.107s) clean; PHAR 4,246,437 bytes SHA-256 28329a7d...9b6d (builder; parent rebuilds/pushes). Main fine sim organically 1 complete G-Set; coarse normal zero — different labelled input. Live Bedrock unverified.
