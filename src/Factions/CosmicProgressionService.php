@@ -79,6 +79,29 @@ final class CosmicProgressionService{
         "sheep" => 6000, "mooshroom" => 20000, "wolf" => 6000,
     ];
 
+    /**
+     * G-Set frequency tuning (Shaakir 2026-12-12 11:30 GMT): by
+     * day 5-6 a typical active member should hold a FEW complete
+     * G-Sets, striving onward to fully maxed sets. Bottleneck maths
+     * at previous rates: ~360 pieces + 915 applied enchants across
+     * ~430 members in 7 days (~0.8 pieces, ~2 enchants/member) vs a
+     * G-Set needing 4 same-set pieces x 6+ enchants. The choke was
+     * acquisition cadence (sim envoy 10 chests/3h vs live 15-30
+     * chests/30min), one piece per chest, expensive book tiers, and
+     * enchanting pooled on one candidate. Tuning aligns sim to live
+     * cadence, multi-piece chests, cheap-core books first, and
+     * roster-wide enchanting. No forced drops: every piece/book/XP
+     * still comes from a real roll, grind, or purchase; phase gates
+     * keep hour 1 bare-cosmic only.
+     */
+    public const TUNING = [
+        "envoy_wave_seconds" => 1800,   // live: 36000 ticks
+        "envoy_chests" => 24,           // live: 15-30 by population
+        "boss_seconds" => 3600,         // live: 72000 ticks
+        "koth_seconds" => 3600,         // live KOTH every 20min; AI contest hourly
+        "enchant_attempts_per_member_cycle" => 1,
+    ];
+
     /** Set rarity weight: common specialty sets drop more often than KOTH/Ancient. */
     private const SET_WEIGHTS = [
         "yeti" => 14, "engineer" => 14, "ranger" => 13,
@@ -184,18 +207,73 @@ final class CosmicProgressionService{
             "event" => 0.65 + min(0.25, $phase * 0.04),  // boss/KOTH/LMS
             default => 0.45,                              // generic loot
         };
-        if(self::rand($state) < min(0.97, $pieceChance)){
-            $items[] = self::rollPiece($state * 31 + 7, $phase);
-        }
-        if($source === "lootbox" && self::rand($state) < 0.35){
-            $items[] = self::rollPiece($state * 17 + 3, $phase);
+        // A CosmicPE envoy/lootbox chest holds several progression
+        // items, not one coin-flip piece. Rolls scale with tier and
+        // phase; phase 0 (first hour) stays sparse bare-cosmic.
+        $pieceRolls = match($source){
+            "envoy" => $phase === 0 ? 1 : 2 + intdiv($tierRank, 3),
+            "lootbox" => $phase === 0 ? 2 : 4,
+            "event" => $phase === 0 ? 1 : 3,
+            default => $phase === 0 ? 1 : 2,
+        };
+        for($r = 0; $r < $pieceRolls; $r++){
+            if(self::rand($state) < min(0.97, $pieceChance)){
+                $piece = self::rollPiece($state * 31 + 7 + $r * 101, $phase);
+                // CosmicPE envoy/lootbox/boss gear drops ENCHANTED.
+                // Count scales with source/tier/phase; hour 1 stays
+                // near-bare, heroic (purple) only from phase 4 and
+                // only as the finished form of its orange base.
+                $enchantCount = $phase === 0 ? (self::rand($state) < 0.5 ? 0 : 1)
+                    : match($source){
+                        "lootbox" => 5 + (int)floor(self::rand($state) * 4),
+                        "event" => 5 + intdiv($phase, 2) + (int)floor(self::rand($state) * 3),
+                        default => 3 + intdiv($tierRank, 2) + (int)floor(self::rand($state) * 3),
+                    };
+                // SOTW arc: no G/God piece before 6h, first advanced
+                // 6-12h — dropped enchants capped by phase.
+                if($phase === 1 || $phase === 2){ $enchantCount = min($enchantCount, 2); }
+                if($phase === 3){ $enchantCount = min($enchantCount, 4); }
+                $kind = $piece["slot"] === "weapon"
+                    ? (string)($piece["weapon_kind"] ?? "sword") : (string)$piece["slot"];
+                $pool = EnchantmentKnowledge::finalEnchants($kind);
+                // Heroic (purple) scarcity: none dropped before day 2,
+                // then only a minority of pieces carry one (orange
+                // base first everywhere else; Shaakir 11:35 GMT).
+                $heroicAllowed = $phase >= 6
+                    || ($phase === 5 && self::rand($state) < 0.25);
+                if(!$heroicAllowed){
+                    foreach(array_keys($pool) as $eid){
+                        if(isset(\Network\Core\Enchantments\CosmicEnchantItemCodec::HEROIC_BASE[$eid])){
+                            unset($pool[$eid]);
+                        }
+                    }
+                }
+                $ids = array_keys($pool);
+                $enchants = [];
+                for($e = 0; $e < min($enchantCount, count($ids)); $e++){
+                    $pick = (int)floor(self::rand($state) * count($ids)) % count($ids);
+                    $eid = $ids[$pick];
+                    array_splice($ids, $pick, 1);
+                    $enchants[$eid] = max(1, (int)$pool[$eid]
+                        - (self::rand($state) < 0.35 ? 1 : 0));
+                }
+                $piece["enchants"] = $enchants;
+                $piece["value"] = self::pieceValue($piece["set"] ?? null,
+                    (string)$piece["slot"], $enchants);
+                $items[] = $piece;
+            }
         }
         // Book voucher: envoy tier, or a phase-appropriate tier elsewhere.
         $voucherTier = in_array($tier, self::BOOK_TIERS, true) ? $tier
             : self::BOOK_TIERS[min(4, max(0, $phase))];
         if($tier === "godly"){ $voucherTier = "heroic"; }
+        $voucherCount = $phase === 0 ? 1 : match($source){
+            "lootbox" => 3, "event" => 2,
+            default => 1 + intdiv($tierRank, 2),
+        };
         $items[] = ["kind" => "item", "item" => "book_voucher_" . $voucherTier,
-            "count" => 1, "value" => self::ITEM_VALUES["book_voucher_" . $voucherTier]];
+            "count" => $voucherCount,
+            "value" => self::ITEM_VALUES["book_voucher_" . $voucherTier] * $voucherCount];
         // Scrolls / orbs / soul gems — the AH staples.
         $scrollRoll = self::rand($state);
         if($scrollRoll < 0.38){
@@ -251,7 +329,7 @@ final class CosmicProgressionService{
         $hours = $seconds / 3600.0;
         // A member can only work so many spawners at once; extra
         // spawners help up to a cap (room throughput, not magic).
-        $effective = array_slice(array_values($spawners), 0, 6);
+        $effective = array_slice(array_values($spawners), 0, 12);
         $kills = 0; $xp = 0; $byType = [];
         foreach($effective as $spawner){
             $type = strtolower((string)($spawner["type"] ?? "zombie"));
@@ -262,12 +340,12 @@ final class CosmicProgressionService{
             // per (hp/6) seconds of focused work, level raises spawn rate.
             $killsPerHour = (3600.0 / max(2.0, (int)$data["hp"] / 5.0))
                 * (0.55 + 0.15 * $level) * (0.7 + $skill * 0.6);
-            $killsPerHour = min(650.0, $killsPerHour * 2.2);
+            $killsPerHour = min(950.0, $killsPerHour * 2.2);
             // The spawner room's throughput is shared by everyone
             // grinding it at once — ten members do not each get a
             // full room's worth of mobs.
             $typeKills = (int)floor($killsPerHour * $hours
-                * (0.85 + self::rand($state) * 0.3) / max(1, $grinders));
+                * (0.85 + self::rand($state) * 0.3) / max(1.0, sqrt((float)$grinders)));
             if($typeKills <= 0){ continue; }
             $xpPerKill = is_int($data["xp"]) ? $data["xp"] : 2; // "1-3" averages 2
             $kills += $typeKills;
@@ -310,8 +388,13 @@ final class CosmicProgressionService{
         $maxTierIndex = min($maxTierIndex, $developmentCap);
         // Early piece: cheap books build the core. Developed piece:
         // only high tiers move it toward G/God.
-        $preferred = $enchantCount < 3 ? [1, 2, 0, 3]
-            : ($enchantCount < 6 ? [3, 2, 4, 1] : [4, 5, 6, 3, 7]);
+        // Elite/ultimate first: simple/unique books are mostly
+        // weapon/tool enchants and cannot build armour; elite has
+        // the best armour density per XP. Expensive tiers only once
+        // the piece is developed and striving for fully maxed.
+        $preferred = $enchantCount < 3 ? [2, 3, 1]
+            : ($enchantCount < 6 ? [2, 3, 4]
+            : ($enchantCount < 9 ? [3, 4, 2, 5] : [4, 5, 6, 7]));
         foreach($preferred as $index){
             if($index > $maxTierIndex){ continue; }
             $tier = self::BOOK_TIERS[$index];
@@ -362,6 +445,10 @@ final class CosmicProgressionService{
      * @return array{index:int,book:array<string,mixed>,piece:array<string,mixed>,score:float}|null
      */
     public static function bestStoredBook(array $storedBooks, array $pieces) : ?array{
+        // Bounded scan: priority pieces/books first (tuned volumes
+        // make the full cross-product quadratic).
+        $pieces = array_slice($pieces, 0, 60);
+        $storedBooks = array_slice($storedBooks, 0, 40, true);
         $best = null;
         foreach($storedBooks as $i => $book){
             foreach($pieces as $priority => $piece){
@@ -409,12 +496,18 @@ final class CosmicProgressionService{
      */
     public static function redeemBook(string $tier, array $definitions, int $seed) : ?array{
         $tier = strtolower(trim($tier));
-        $candidates = [];
-        foreach($definitions as $id => $def){
-            if(strtolower((string)($def["tier"] ?? "")) === $tier){
-                $candidates[(string)$id] = $def;
+        static $candidateCache = [];
+        $cacheKey = $tier . "|" . count($definitions);
+        if(!isset($candidateCache[$cacheKey])){
+            $candidates = [];
+            foreach($definitions as $id => $def){
+                if(strtolower((string)($def["tier"] ?? "")) === $tier){
+                    $candidates[(string)$id] = $def;
+                }
             }
+            $candidateCache[$cacheKey] = $candidates;
         }
+        $candidates = $candidateCache[$cacheKey];
         if($candidates === []){ return null; }
         $state = $seed === 0 ? 777777777 : abs($seed);
         $ids = array_keys($candidates);
@@ -457,6 +550,11 @@ final class CosmicProgressionService{
         $roll = self::rand($state) * 100.0;
         if($roll < (int)$book["success"]){
             $enchants = $currentEnchants;
+            // Heroic (purple) replaces its orange/legendary base,
+            // which had to be applied first (canApply enforces it;
+            // Shaakir 2026-12-12 11:35 GMT). No heroic without base.
+            $heroicBase = \Network\Core\Enchantments\CosmicEnchantItemCodec::heroicBase((string)$book["id"]);
+            if($heroicBase !== null){ unset($enchants[$heroicBase[0]]); }
             $enchants[(string)$book["id"]] = (int)$book["level"];
             return ["outcome" => "applied", "enchants" => $enchants, "reason" => ""];
         }
@@ -490,7 +588,7 @@ final class CosmicProgressionService{
         foreach($target as $want){
             if((int)($enchants[(string)$want["id"]] ?? 0) >= (int)$want["level"]){ $matched++; }
         }
-        if($count >= 9 && $matched >= 6){ return "god"; }
+        if($count >= 10 && $matched >= 7){ return "god"; } // max spec is 12-15 enchants/piece (screenshots 2026-12-12)
         if($count >= 6 && $matched >= 3){ return "gset"; }
         if($count >= 7){ return "gset"; }
         return "enchanted";

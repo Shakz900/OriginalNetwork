@@ -287,7 +287,7 @@ final class AiLifecycleService{
                 $this->state = array_replace($this->state, $decoded);
                 $this->migrateLegacyPieces();
                 foreach($this->state["pieces"] as $piece){
-                    $this->factionIndex[(string)($piece["faction"] ?? "")][] = (string)$piece["id"];
+                    $this->factionIndex[(string)($piece["faction"] ?? "")][(string)$piece["id"]] = true;
                 }
             }else{
                 @copy($path, $path . ".corrupt-" . time() . ".bak");
@@ -311,7 +311,7 @@ final class AiLifecycleService{
     /** @return array<int,array<string,mixed>> */
     public function piecesForFaction(string $factionId) : array{
         $out = [];
-        foreach($this->factionIndex[$factionId] ?? [] as $pieceId){
+        foreach(array_keys($this->factionIndex[$factionId] ?? []) as $pieceId){
             $piece = $this->state["pieces"][$pieceId] ?? null;
             if($piece !== null && ($piece["faction"] ?? "") === $factionId){ $out[] = $piece; }
         }
@@ -392,7 +392,7 @@ final class AiLifecycleService{
         ];
         $piece["value"] = self::pieceValue($piece);
         $this->state["pieces"][$id] = $piece;
-        $this->factionIndex[$factionId][] = $id;
+        $this->factionIndex[$factionId][$id] = true;
         $this->save();
         return $piece;
     }
@@ -445,7 +445,7 @@ final class AiLifecycleService{
         $this->state["pieces"][$pieceId]["owner"] = $owner;
         $this->state["pieces"][$pieceId]["history"][] = ["at" => $now,
             "event" => $event, "from" => $from, "to" => $toFaction];
-        $this->factionIndex[$toFaction][] = $pieceId;
+        $this->factionIndex[$toFaction][$pieceId] = true;
         $this->save();
         return true;
     }
@@ -496,6 +496,98 @@ final class AiLifecycleService{
             && ($weapon["tier"] ?? "") === "god";
         return ["cosmic_set" => $cosmicSet, "gset" => $gset, "god" => $god,
             "set_pieces" => $setPieces];
+    }
+
+    /**
+     * Every complete set a member OWNS (equipped + stored spares
+     * assigned to them), not just the one worn: Shaakir 11:30 GMT,
+     * by day 5-6 a typical member should hold a few G-Sets and keep
+     * striving for fully maxed sets. Fully maxed = 4 armour pieces
+     * of one set, every piece God tier with 12+ enchants (screenshot max spec 12-15/piece, 14-16 slots), plus a God
+     * weapon owned. Counts are read off registry pieces only.
+     *
+     * @param array<string,array<string,mixed>> $piecesById
+     * @return array{cosmic:int,gset:int,god:int,maxed:int,sets:array<int,array{set:string,tier:string,enchants:int,slots:array<string,int>}>}
+     */
+    public static function memberOwnedSets(array $member, array $piecesById) : array{
+        $slots = ["helmet", "chestplate", "leggings", "boots"];
+        $bySet = []; $godWeapon = false;
+        foreach($piecesById as $piece){
+            if(($piece["owner"] ?? null) !== ($member["id"] ?? null)){ continue; }
+            if(in_array($piece["status"] ?? "", ["lost", "retired", "sold", "listed"], true)){ continue; }
+            if(($piece["slot"] ?? "") === "weapon"){
+                if(($piece["tier"] ?? "") === "god"){ $godWeapon = true; }
+                continue;
+            }
+            if(($piece["set"] ?? null) === null || !in_array($piece["slot"] ?? "", $slots, true)){ continue; }
+            $bySet[(string)$piece["set"]][(string)$piece["slot"]][] = $piece;
+        }
+        $out = ["cosmic" => 0, "gset" => 0, "god" => 0, "maxed" => 0, "sets" => []];
+        foreach($bySet as $set => $bySlot){
+            // Greedy complete sets: one piece per slot, best tier first.
+            foreach($bySlot as &$list){
+                usort($list, static fn($a, $b) =>
+                    (self::TIER_VALUE[(string)($b["tier"] ?? "cosmic")] ?? 0)
+                    <=> (self::TIER_VALUE[(string)($a["tier"] ?? "cosmic")] ?? 0));
+            }
+            unset($list);
+            while(true){
+                $picked = [];
+                foreach($slots as $slot){
+                    if(empty($bySlot[$slot])){ break; }
+                    $picked[$slot] = array_shift($bySlot[$slot]);
+                }
+                if(count($picked) < 4){ break; }
+                $minTier = min(array_map(static fn($pc) =>
+                    self::TIER_VALUE[(string)($pc["tier"] ?? "cosmic")] ?? 0, $picked));
+                $enchants = array_sum(array_map(static fn($pc) =>
+                    count($pc["enchants"] ?? []), $picked));
+                $tier = $minTier >= self::TIER_VALUE["god"] ? "god"
+                    : ($minTier >= self::TIER_VALUE["gset"] ? "gset" : "cosmic");
+                $out["cosmic"]++;
+                if($tier !== "cosmic"){ $out["gset"]++; }
+                if($tier === "god"){ $out["god"]++; }
+                $maxed = $tier === "god" && $godWeapon && array_reduce($picked,
+                    static fn($c, $pc) => $c && count($pc["enchants"] ?? []) >= 12, true);
+                if($maxed){ $out["maxed"]++; }
+                $out["sets"][] = ["set" => CosmicProgressionService::setName($set),
+                    "tier" => $maxed ? "maxed" : $tier, "enchants" => $enchants,
+                    "slots" => array_map(static fn($pc) => count($pc["enchants"] ?? []), $picked)];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Owned-set counts for EVERY member in one pass over the registry
+     * (snapshots/reporting; memberOwnedSets per member is O(roster x
+     * pieces) and too slow at tuned piece volumes).
+     *
+     * @param array<string,array<string,mixed>> $piecesById
+     * @return array<string,array{cosmic:int,gset:int,god:int,maxed:int,sets:array}>
+     */
+    public static function ownedSetsByMember(array $piecesById) : array{
+        $byOwner = [];
+        foreach($piecesById as $piece){
+            $owner = $piece["owner"] ?? null;
+            if(is_string($owner) && $owner !== ""){ $byOwner[$owner][] = $piece; }
+        }
+        $out = [];
+        foreach($byOwner as $owner => $owned){
+            $out[$owner] = self::memberOwnedSets(["id" => $owner],
+                array_combine(array_map(static fn($pc) => (string)$pc["id"], $owned), $owned));
+        }
+        return $out;
+    }
+
+    /** Long-term objective ladder: complete -> few sets -> fully maxed. */
+    public static function memberObjective(array $member, array $piecesById) : string{
+        $owned = self::memberOwnedSets($member, $piecesById);
+        if($owned["maxed"] >= 1){ return "max_more_sets"; }
+        if($owned["gset"] >= 3){ return "fully_maxed_set"; }
+        if($owned["gset"] >= 1){ return "few_gsets"; }
+        if($owned["cosmic"] >= 1){ return "complete_gset"; }
+        return "first_cosmic_set";
     }
 
 
@@ -687,6 +779,61 @@ final class AiLifecycleService{
             if(!$moved){ break; }
         }
         return $moves;
+    }
+
+    /**
+     * Roster-wide spare-set assembly (few G-Sets per member): stored
+     * spare pieces are reassigned between members so complete sets
+     * form instead of fragments sitting on different owners. Only
+     * stored spares move; equipped gear is never stripped. Greedy by
+     * set: complete sets go to members with fewest owned sets.
+     * Returns number of pieces reassigned.
+     */
+    public function assembleOwnedSets(array $members, string $factionId, int $now) : int{
+        $slots = ["helmet", "chestplate", "leggings", "boots"];
+        $bySetSlot = [];
+        foreach($this->piecesForFaction($factionId) as $piece){
+            if(($piece["status"] ?? "") !== "stored"
+                || ($piece["set"] ?? null) === null
+                || !in_array($piece["slot"] ?? "", $slots, true)){ continue; }
+            $bySetSlot[(string)$piece["set"]][(string)$piece["slot"]][] = $piece;
+        }
+        if($bySetSlot === [] || $members === []){ return 0; }
+        $factionPieces = [];
+        foreach($this->piecesForFaction($factionId) as $pc){ $factionPieces[(string)$pc["id"]] = $pc; }
+        $owned = self::ownedSetsByMember($factionPieces);
+        $memberIds = array_map(static fn($m) => (string)$m["id"], $members);
+        $moved = 0;
+        foreach($bySetSlot as $set => $bySlot){
+            foreach($bySlot as &$list){
+                usort($list, static fn($a, $b) =>
+                    count($b["enchants"] ?? []) <=> count($a["enchants"] ?? []));
+            }
+            unset($list);
+            while(true){
+                $complete = true;
+                foreach($slots as $slot){ if(empty($bySlot[$slot])){ $complete = false; break; } }
+                if(!$complete){ break; }
+                // Member with fewest owned G/cosmic sets gets the set.
+                usort($memberIds, static function($a, $b) use ($owned){
+                    $sa = ($owned[$a]["gset"] ?? 0) * 10 + ($owned[$a]["cosmic"] ?? 0);
+                    $sb = ($owned[$b]["gset"] ?? 0) * 10 + ($owned[$b]["cosmic"] ?? 0);
+                    return $sa <=> $sb;
+                });
+                $owner = $memberIds[0];
+                foreach($slots as $slot){
+                    $piece = array_shift($bySlot[$slot]);
+                    if(($piece["owner"] ?? null) !== $owner){
+                        $this->transitionPiece((string)$piece["id"], "stored", $owner, $now,
+                            "spare_set_assembly");
+                        $moved++;
+                    }
+                }
+                $owned[$owner]["cosmic"] = (int)($owned[$owner]["cosmic"] ?? 0) + 1;
+                $owned[$owner]["gset"] = (int)($owned[$owner]["gset"] ?? 0) + 1;
+            }
+        }
+        return $moved;
     }
 
     // ---- Strategic distribution ----

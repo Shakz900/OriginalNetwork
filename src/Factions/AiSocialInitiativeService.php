@@ -202,30 +202,95 @@ final class AiSocialInitiativeService{
      * @return array{action:string,ask_price:int,reason:string}
      *         action: keep|store|ah|sell_back
      */
+    /**
+     * What to do with looted gear (Shaakir 2026-12-12 11:31 GMT):
+     * keep/equip, offer to the faction leader, faction chest, AH
+     * (complete sets/weapons at a premium) or sell-back — only if
+     * they WANT to: personality (greed/loyalty/cooperation), member
+     * need and value decide, never automatic every kill. $context:
+     * complete_set, weapon, piece_count, leader_needs.
+     *
+     * @param array<string,mixed> $context
+     * @return array{action:string,ask_price:int,reason:string}
+     */
     public static function lootDisposition(array $piece, bool $memberNeedsIt,
-        array $traits, int $victimVault, int $seed) : array{
+        array $traits, int $victimVault, int $seed, array $context = []) : array{
         $state = $seed === 0 ? 808080 : abs($seed);
         $value = (int)($piece["value"] ?? 5000);
         $tier = (string)($piece["tier"] ?? "cosmic");
+        $completeSet = (bool)($context["complete_set"] ?? false);
+        $weapon = (bool)($context["weapon"] ?? (($piece["slot"] ?? "") === "weapon"));
         if($memberNeedsIt && self::rand($state) < 0.85){
             return ["action" => "keep", "ask_price" => 0,
                 "reason" => "a member needs this piece; issued strategically"];
         }
         $greed = (float)($traits["greed"] ?? 0.5);
-        $sellBackChance = ($tier === "god" || $tier === "gset") && $victimVault > $value * 2
-            ? 0.25 + $greed * 0.35 : 0.05;
-        $roll = self::rand($state);
-        if($roll < $sellBackChance){
-            return ["action" => "sell_back",
+        $loyalty = (float)($traits["loyalty"] ?? 0.5);
+        $coop = (float)($traits["cooperation"] ?? 0.5);
+        // Weighted choice among the remaining dispositions.
+        $weights = [
+            "sell_back" => ($tier === "god" || $tier === "gset") && $victimVault > $value * 2
+                ? 0.10 + $greed * 0.25 : 0.02,
+            // Loyal/cooperative factions offer the leader first pick.
+            "leader_offer" => ($completeSet || $weapon || $tier === "god")
+                ? 0.08 + $loyalty * 0.30 + $coop * 0.15 : 0.03,
+            // High-tier spares go to the faction chest for members.
+            "faction_chest" => in_array($tier, ["gset", "god"], true) || $completeSet
+                ? 0.15 + $coop * 0.20 : 0.08,
+            // Greedy factions cash in; complete sets/weapons fetch a
+            // premium over the sum of pieces.
+            "ah" => 0.15 + $greed * 0.45,
+            "keep" => 0.10,
+        ];
+        $roll = self::rand($state) * array_sum($weights);
+        $action = "faction_chest";
+        foreach($weights as $name => $w){
+            if($roll < $w){ $action = $name; break; }
+            $roll -= $w;
+        }
+        return match($action){
+            "sell_back" => ["action" => "sell_back",
                 "ask_price" => (int)round($value * (1.6 + $greed * 0.9)),
-                "reason" => "victim faction will pay over market to get it back"];
+                "reason" => "victim faction will pay over market to get it back"],
+            "leader_offer" => ["action" => "leader_offer", "ask_price" => 0,
+                "reason" => "offered to the faction leader first"],
+            "ah" => ["action" => "ah",
+                "ask_price" => (int)round($value * ($completeSet ? 1.35
+                    : ($weapon ? 1.25 : 1.0)) * (0.95 + $greed * 0.3)),
+                "reason" => $completeSet ? "complete looted set listed as a bundle at a premium"
+                    : ($weapon ? "looted weapon listed at a premium"
+                    : "genuine surplus; listed on the AH")],
+            "keep" => ["action" => "keep", "ask_price" => 0,
+                "reason" => "kept as a spare for the roster"],
+            default => ["action" => "faction_chest", "ask_price" => 0,
+                "reason" => "stored in the faction chest for members"],
+        };
+    }
+
+    /**
+     * Faction leader answers a loot offer: accept (leader needs it),
+     * redirect (another member needs it more), decline (chest/AH).
+     * Need/strategy/relationship (loyalty/cooperation) decide.
+     *
+     * @return array{decision:string,reason:string}
+     */
+    public static function leaderLootDecision(array $traits, bool $leaderNeeds,
+        bool $memberNeeds, int $value, int $seed) : array{
+        $state = $seed === 0 ? 606060 : abs($seed);
+        $loyalty = (float)($traits["loyalty"] ?? 0.5);
+        if($leaderNeeds && self::rand($state) < 0.85){
+            return ["decision" => "accept", "reason" => "leader needs it for their set"];
         }
-        if(in_array($tier, ["gset", "god"], true) && self::rand($state) < 0.45){
-            return ["action" => "store", "ask_price" => 0,
-                "reason" => "high-tier spare for the base vault"];
+        if($memberNeeds && self::rand($state) < 0.45 + $loyalty * 0.4){
+            return ["decision" => "redirect",
+                "reason" => "leader redirects it to the member who needs it most"];
         }
-        return ["action" => "ah", "ask_price" => (int)round($value * (0.95 + $greed * 0.3)),
-            "reason" => "genuine surplus; listed on the AH"];
+        if(!$leaderNeeds && $value > 60000 && self::rand($state) < 0.5){
+            return ["decision" => "decline",
+                "reason" => "leader declines; too valuable to sit unused"];
+        }
+        return ["decision" => $leaderNeeds ? "accept" : "decline",
+            "reason" => $leaderNeeds ? "leader takes it" : "leader declines; faction chest"];
     }
 
     /**

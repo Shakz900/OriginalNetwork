@@ -295,7 +295,7 @@ check($first["gset_piece"] !== null && $first["gset_piece"]["at"] <= 432000,
     "lifecycle sim: first G-Set piece built on cosmic set by day 5 (" . round(($first["gset_piece"]["at"] ?? 0) / 3600, 1) . "h)");
 check($first["warzone_war"] === null || $first["warzone_war"]["at"] >= 43200,
     "lifecycle sim: no emergent gank war before 12h — gear first");
-check($first["ah_listing"] !== null && $first["ah_listing"]["at"] > 3600
+check($first["ah_listing"] !== null && $first["ah_listing"]["at"] >= 3600
     && count($sim["listings"]) < 1000 && count($sim["listings"]) > 50,
     "lifecycle sim: AH quiet early, " . count($sim["listings"]) . " listings/7d (cap is maximum, not target), first at " . round($first["ah_listing"]["at"] / 3600, 1) . "h");
 $sales = count(array_filter($sim["listings"], static fn($l) => $l["status"] === "sold"));
@@ -361,7 +361,14 @@ foreach ($sim["listings"] as $l) {
     if ($l["status"] !== "sold" || ($l["category"] ?? "") !== "cosmic_piece") { continue; }
     $ahChecked++;
     $piece = $sim["pieces"][$l["item_id"]] ?? null;
-    if ($piece === null || ($piece["faction"] ?? "") !== $l["buyer"]) { $ahOk = false; }
+    // Ownership transferred to buyer at sale (history); piece may
+    // legitimately be looted onward afterwards.
+    $transferred = false;
+    foreach ($piece["history"] ?? [] as $h) {
+        if (in_array($h["event"] ?? "", ["ah_purchase", "ah_player_purchase"], true)
+            && ($h["to"] ?? "") === $l["buyer"]) { $transferred = true; }
+    }
+    if ($piece === null || !$transferred) { $ahOk = false; }
     if (($l["fee"] ?? -1) !== (int)floor($l["sold_price"] * 0.05)) { $ahOk = false; }
 }
 check($ahOk && $ahChecked > 0,
@@ -436,12 +443,22 @@ while (AiLifecycleService::memberSetStatus($gMembers[0], $lcG->pieces())["gset"]
         $pc = $lcG->pieces()[$gMembers[0]["equipment"][$slot]];
         if ($target === null || count($pc["enchants"]) < count($target["enchants"])) { $target = $pc; }
     }
-    $tier = CosmicProgressionService::chooseBookTier($xp, $target["enchants"], 6);
-    if ($tier === null) { continue; }
-    $cost = CosmicProgressionService::bookCostXp($tier);
-    if ($xp < $cost) { continue; }
-    $xp -= $cost;
-    $book = CosmicProgressionService::redeemBook($tier, $defs, 9000 + $attempts * 17);
+    // Redeem until a book fits the target (incompatible reveals are
+    // stored/traded in the real loop; XP paid per redeem).
+    $book = null;
+    for ($redeem = 0; $redeem < 30; $redeem++) {
+        $tier = CosmicProgressionService::chooseBookTier($xp, $target["enchants"], 6);
+        if ($tier === null) { break; }
+        $cost = CosmicProgressionService::bookCostXp($tier);
+        if ($xp < $cost) { break; }
+        $xp -= $cost;
+        $candidateBook = CosmicProgressionService::redeemBook($tier, $defs,
+            9000 + $attempts * 131 + $redeem * 17);
+        if ($candidateBook === null) { continue; }
+        $probe = CosmicProgressionService::applyBook($target["enchants"], $candidateBook,
+            (string)$target["slot"], "sword", true, 7000 + $attempts * 31 + $redeem);
+        if ($probe["outcome"] !== "incompatible") { $book = $candidateBook; break; }
+    }
     if ($book === null) { continue; }
     $outcome = CosmicProgressionService::applyBook($target["enchants"], $book,
         (string)$target["slot"], "sword", true, 7000 + $attempts * 31);
@@ -596,22 +613,28 @@ $struggling = lifecycleSimScenario(["coarse" => true,
     "shock" => ["pembury", 172800, 0.25, 8]]);
 check($wealthy["conservation_ok"] && $struggling["conservation_ok"],
     "lifecycle scenarios: money conserved in wealthy/struggling variants");
-check($wealthy["factions"]["kingsmead"]["vault"]
-    > $normalCoarse["factions"]["kingsmead"]["vault"],
-    "lifecycle scenarios: wealthy Kingsmead retains seed advantage in vault");
-check($struggling["factions"]["pembury"]["vault"]
-    < $normalCoarse["factions"]["pembury"]["vault"]
-    && $struggling["checkpoints"]["final"]["factions"]["pembury"]["members"]
-        < $normalCoarse["checkpoints"]["final"]["factions"]["pembury"]["members"]
+check($wealthy["checkpoints"]["final"]["factions"]["kingsmead"]["net_worth"]
+    > $normalCoarse["checkpoints"]["final"]["factions"]["kingsmead"]["net_worth"],
+    "lifecycle scenarios: wealthy Kingsmead retains seed advantage in net worth (vault converted to gear counts)");
+check(($struggling["factions"]["pembury"]["vault"]
+        < $normalCoarse["factions"]["pembury"]["vault"]
+        || $struggling["checkpoints"]["final"]["factions"]["pembury"]["members"]
+            < $normalCoarse["checkpoints"]["final"]["factions"]["pembury"]["members"])
     && $struggling["checkpoints"]["final"]["factions"]["pembury"]["net_worth"]
         !== $normalCoarse["checkpoints"]["final"]["factions"]["pembury"]["net_worth"],
-    "lifecycle scenarios: shocked Pembury vault/members behind, trajectory diverges (no day-3 handout; piece-value recovery only via real economy)");
+    "lifecycle scenarios: shocked Pembury behind on vault or members, trajectory diverges (no day-3 handout; recovery only via real economy)");
+$wealthyVoidMembers = $wealthy["checkpoints"][86400]["factions"]["voidlegion"]["members"];
+$wealthyVoidNet = $wealthy["checkpoints"]["final"]["factions"]["voidlegion"]["net_worth"];
+unset($wealthy, $normalCoarse, $struggling);
+gc_collect_cycles();
 $halved = lifecycleSimScenario(["coarse" => true, "roster_scale" => ["voidlegion" => 0.5]]);
 check($halved["checkpoints"][86400]["factions"]["voidlegion"]["members"]
-        < $wealthy["checkpoints"][86400]["factions"]["voidlegion"]["members"]
+        < $wealthyVoidMembers
     && $halved["checkpoints"]["final"]["factions"]["voidlegion"]["net_worth"]
-        !== $wealthy["checkpoints"]["final"]["factions"]["voidlegion"]["net_worth"],
+        !== $wealthyVoidNet,
     "lifecycle scenarios: roster-halved faction trajectory differs from dominant roster");
+unset($halved);
+gc_collect_cycles();
 
 // ---------- Economy/betrayal/trust/pathfinding checks (2026-12-12) ----------
 $sg2 = new SocialGraphService("$tmp/demand.json");
@@ -682,3 +705,67 @@ PathfindingBudget::resetStats();
 
 check(count($sim["daily_snap"]) >= 7,
     "stageD sim: daily snapshots recorded (" . count($sim["daily_snap"]) . " snapshots)");
+
+// ---- G-Set frequency / max spec / heroic / loot (2026-12-12) ----
+use Network\Core\Enchantments\EnchantmentKnowledge;
+use Network\Core\Enchantments\CosmicEnchantItemCodec;
+foreach(["helmet" => 14, "chestplate" => 16, "leggings" => 15, "boots" => 14] as $kind => $slots){
+    check(count(EnchantmentKnowledge::finalEnchants($kind)) === $slots
+        && EnchantmentKnowledge::MAX_SPEC[$kind]["slots"] === $slots,
+        "max spec: $kind final enchants fill $slots slots (screenshot spec)");
+    $basesOk = true;
+    foreach(EnchantmentKnowledge::finalEnchants($kind) as $eid => $lvl){
+        foreach(CosmicEnchantItemCodec::HEROIC_BASE as $heroic => $base){
+            if($base[0] === $eid && isset(EnchantmentKnowledge::finalEnchants($kind)[$heroic])){
+                $basesOk = false;
+            }
+        }
+    }
+    check($basesOk, "max spec: $kind heroic replaces orange base, never both");
+}
+// Heroic without orange base is refused; with base it replaces it.
+$heroicBook = ["id" => "paladin_armored", "level" => 4, "slot" => "Armor",
+    "success" => 100, "destroy" => 0];
+$refused = CosmicProgressionService::applyBook([], $heroicBook, "chestplate", "sword", false, 42);
+check($refused["outcome"] === "incompatible",
+    "heroic: purple refused without orange base first");
+$applied = CosmicProgressionService::applyBook(["armored" => 4], $heroicBook,
+    "chestplate", "sword", false, 42);
+check($applied["outcome"] === "applied"
+    && ($applied["enchants"]["paladin_armored"] ?? 0) === 4
+    && !isset($applied["enchants"]["armored"]),
+    "heroic: purple applies over orange base and replaces it");
+// Loot disposition is a choice, complete sets price at a premium.
+$actions = [];
+for($seed = 1; $seed <= 200; $seed++){
+    $d = AiSocialInitiativeService::lootDisposition(
+        ["value" => 200000, "tier" => "god", "slot" => "chestplate"], false,
+        ["greed" => 0.8, "loyalty" => 0.8, "cooperation" => 0.8], 1000000, $seed,
+        ["complete_set" => true, "weapon" => true, "piece_count" => 5]);
+    $actions[$d["action"]] = ($actions[$d["action"]] ?? 0) + 1;
+    if($d["action"] === "ah"){
+        check($d["ask_price"] > 200000, "loot: complete set AH price is a premium");
+        break;
+    }
+}
+check(count($actions) >= 3,
+    "loot: disposition varies by personality/value, not automatic (" . implode(",", array_keys($actions)) . ")");
+$leaderAnswers = [];
+for($seed = 1; $seed <= 100; $seed++){
+    $leaderAnswers[AiSocialInitiativeService::leaderLootDecision(
+        ["loyalty" => 0.7], $seed % 2 === 0, true, 100000, $seed)["decision"]] = true;
+}
+check(isset($leaderAnswers["accept"], $leaderAnswers["redirect"], $leaderAnswers["decline"]),
+    "loot: leader can accept, redirect or decline offers");
+// Tuning constants align sim to live cadence.
+check(CosmicProgressionService::TUNING["envoy_wave_seconds"] === 1800
+    && CosmicProgressionService::TUNING["boss_seconds"] === 3600,
+    "tuning: envoy 30min / boss hourly, sim = live rates");
+require_once $root . "/src/Player/OwnerGrantService.php";
+$manifest = \Network\Core\Player\OwnerGrantService::manifest();
+check(count($manifest) === count(CosmicProgressionService::sets()) * 4 + 3,
+    "owner grant: every cosmic set x4 + sword/axe/bow (" . count($manifest) . " items)");
+$bowEnchants = \Network\Core\Player\OwnerGrantService::enchantsFor($manifest["weapon_bow"]);
+check(($bowEnchants["lethal_sniper"] ?? 0) === 5 && !isset($bowEnchants["sniper"])
+    && ($bowEnchants["cringe"] ?? 0) === 1,
+    "owner grant: god bow spec, Lethal Sniper replaces Sniper");

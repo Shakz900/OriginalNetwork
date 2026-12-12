@@ -60,9 +60,9 @@ final class AiScheduleService{
         "mining" => 1800,       // base-material work block (builders only)
         "spawner" => 900,       // spawner-room management / grind rotation
         "enchanting" => 900,    // Enchanter visit (buy/redeem/apply books)
-        "envoy" => 10800,       // envoy wave participation decision
-        "koth" => 21600,        // KOTH participation decision
-        "boss" => 21600,        // boss event participation decision
+        "envoy" => 1800,        // envoy wave participation (live wave every 30min)
+        "koth" => 3600,         // KOTH participation decision
+        "boss" => 3600,         // boss event participation (live hourly)
         "diplomacy" => 86400,   // alliance re-evaluation / betrayal decision
         "war" => 43200,         // war mobilisation / patrol proposal
         "raid" => 43200,        // raid mobilisation

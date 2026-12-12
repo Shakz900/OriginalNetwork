@@ -42,6 +42,9 @@ final class PlayerListener implements Listener{
         // Hoxton: seed the owner's main player faction (standing
         // diplomacy binds to the real record from first join).
         $this->plugin->ensureStandingPlayerFaction($player);
+        // One-time owner grant: fully maxed every cosmic set + weapons
+        // into PVs/inventory on the owner's next join (idempotent).
+        $this->plugin->getOwnerGrant()?->grantOnJoin($player);
 
         // Teleport + titles run a few ticks after join, not inside the join
         // event itself: the player is not reliably spawned yet at event time.

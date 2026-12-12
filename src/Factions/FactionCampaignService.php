@@ -659,7 +659,8 @@ final class FactionCampaignService extends Task{
             foreach($descriptors as $descriptor){
                 if(($descriptor["kind"]??"")==="piece" && $lifecycle!==null){
                     $piece=$lifecycle->registerAcquiredPiece($factionId,$descriptor,$source,
-                        $acquiredBy,$now,["source"=>$source]);
+                        $acquiredBy,$now,["source"=>$source],
+                        is_array($descriptor["enchants"]??null)?$descriptor["enchants"]:[]);
                     $choice=AiLifecycleService::distributionChoice($faction["members"],$piece,
                         $lifecycle->pieces(),"peace",$now);
                     if($choice!==null){
@@ -669,7 +670,7 @@ final class FactionCampaignService extends Task{
                             $previous=$member["equipment"][$slot]??null;
                             if($previous!==null){
                                 $member["previous_equipment"][$slot]=$previous;
-                                $lifecycle->transitionPiece((string)$previous,"stored",null,$now,"replaced_by_cosmic_piece");
+                                $lifecycle->transitionPiece((string)$previous,"stored",(string)$member["id"],$now,"spare_set_piece");
                             }
                             $member["equipment"][$slot]=$piece["id"];
                             $member["received"][]=$piece["id"];
@@ -679,6 +680,29 @@ final class FactionCampaignService extends Task{
                             $piece["issued_to"]=(string)($member["name"]??"");
                         }
                         unset($member);
+                    }
+                    if($choice===null){
+                        // Spare set building: assign to the member
+                        // closest to completing this set.
+                        $sameSet=[]; 
+                        foreach($lifecycle->piecesForFaction($factionId) as $ownedPc){
+                            if(($ownedPc["set"]??null)===($piece["set"]??null)
+                                && ($ownedPc["owner"]??null)!==null
+                                && !in_array($ownedPc["status"]??"",["lost","retired","sold","listed"],true)){
+                                $sameSet[(string)$ownedPc["owner"]][(string)$ownedPc["slot"]]=true;
+                            }
+                        }
+                        $spareOwner=null; $spareScore=PHP_INT_MAX;
+                        foreach($faction["members"] as $candM){
+                            $have=$sameSet[(string)$candM["id"]]??[];
+                            $score=-count($have)*50+(isset($have[(string)$piece["slot"]])?200:0)
+                                +(float)($candM["skill"]??0.5);
+                            if($score<$spareScore){ $spareScore=$score; $spareOwner=(string)$candM["id"]; }
+                        }
+                        if($spareOwner!==null){
+                            $lifecycle->transitionPiece($piece["id"],"stored",$spareOwner,$now,
+                                "spare_assigned_few_sets_objective");
+                        }
                     }
                     $summary["pieces"][]=$piece;
                     continue;
@@ -712,7 +736,8 @@ final class FactionCampaignService extends Task{
         // silently vanish after a chest was cleared (2026-12-12 fix).
         foreach($descriptors as $descriptor){
             if(($descriptor["kind"]??"")==="piece" && $lifecycle!==null){
-                $piece=$lifecycle->registerAcquiredPiece($factionId,$descriptor,$source,$acquiredBy,$now,["source"=>$source]);
+                $piece=$lifecycle->registerAcquiredPiece($factionId,$descriptor,$source,$acquiredBy,$now,["source"=>$source],
+                    is_array($descriptor["enchants"]??null)?$descriptor["enchants"]:[]);
                 $summary["pieces"][]=$piece;
                 continue;
             }
@@ -958,42 +983,36 @@ final class FactionCampaignService extends Task{
             }
             $faction["stored_books"]=is_array($faction["stored_books"]??null)?$faction["stored_books"]:[];
             $applied=0;
+            // Roster-wide enchanting (few G-Sets per member by day
+            // 5-6, striving fully maxed): one attempt per member per
+            // cycle (3 books per member per visit), least-enchanted
+            // equipped piece first — same rates/targeting as sim.
+            for($enchantPass=0;$enchantPass<3;$enchantPass++){
             foreach($faction["members"] as &$member){
-                if($applied>=3){ break; }
+                if($applied>=max(12,count($faction["members"]))*3){ break; }
                 $pieces=$lifecycle->pieces();
-                // Candidate set pieces are the enchanting focus.
-                $progress=AiLifecycleService::setProgress($faction["members"],$pieces,$factionId);
                 $target=null;
-                if((int)($progress["candidate"]["have"]??0)>=2){
-                    foreach($faction["members"] as $candMember){
-                        if((string)$candMember["id"]!==(string)$progress["candidate"]["member_id"]){ continue; }
-                        foreach(["helmet","chestplate","leggings","boots"] as $slot){
-                            $pieceId=$candMember["equipment"][$slot]??null;
-                            $piece=$pieceId!==null?($pieces[$pieceId]??null):null;
-                            if($piece===null || ($piece["set"]??null)!==$progress["candidate"]["set"]){ continue; }
-                            if(($piece["tier"]??"")==="god"){ continue; }
-                            if($target===null || count($piece["enchants"]??[])<count($target["enchants"]??[])){ $target=$piece; }
-                        }
-                    }
-                }
-                if($target===null){
-                    foreach(["chestplate","helmet","leggings","boots","weapon"] as $slot){
-                        $pieceId=$member["equipment"][$slot]??null;
-                        $piece=$pieceId!==null?($pieces[$pieceId]??null):null;
-                        if($piece!==null && ($piece["tier"]??"")!=="god"){ $target=$piece; break; }
+                foreach(["chestplate","helmet","leggings","boots","weapon"] as $slot){
+                    $pieceId=$member["equipment"][$slot]??null;
+                    $piece=$pieceId!==null?($pieces[$pieceId]??null):null;
+                    if($piece===null || ($piece["tier"]??"")==="god"
+                        || count($piece["enchants"]??[])>=12
+                        || ($phase<3 && count($piece["enchants"]??[])>=4)){ continue; }
+                    if($target===null || count($piece["enchants"]??[])<count($target["enchants"]??[])){
+                        $target=$piece;
                     }
                 }
                 if($target===null){ continue; }
                 // Stored revealed books first, best canonical fit.
                 $book=null; $tier=null;
-                $factionPieces=array_values(array_filter($lifecycle->piecesForFaction($factionId),
-                    static fn($pc)=>in_array($pc["status"]??"",["equipped","stored"],true)));
-                usort($factionPieces,static fn($a,$b)=>
-                    (($b["id"]??"")===$target["id"])<=>((($a["id"]??"")===$target["id"])));
-                $bestBook=CosmicProgressionService::bestStoredBook($faction["stored_books"],$factionPieces);
-                if($bestBook!==null){
-                    $book=$bestBook["book"]; $target=$bestBook["piece"]; $tier=(string)$book["tier"];
-                    array_splice($faction["stored_books"],$bestBook["index"],1);
+                $bestIdx=null; $bestScore=0;
+                foreach(array_slice($faction["stored_books"],0,40,true) as $sbIdx=>$sb){
+                    $score=CosmicProgressionService::bookFitScore($sb,$target);
+                    if($score>$bestScore){ $bestScore=$score; $bestIdx=$sbIdx; }
+                }
+                if($bestIdx!==null){
+                    $book=$faction["stored_books"][$bestIdx]; $tier=(string)$book["tier"];
+                    array_splice($faction["stored_books"],$bestIdx,1);
                 }
                 foreach(array_keys($faction["cosmic_inventory"]??[]) as $itemKey){
                     if(str_starts_with((string)$itemKey,"book_voucher_")){
@@ -1063,6 +1082,8 @@ final class FactionCampaignService extends Task{
                 $member["gear_tier"]=(int)round(AiLifecycleService::memberGearTier($member,$lifecycle->pieces()));
             }
             unset($member);
+            }
+            $lifecycle->assembleOwnedSets($faction["members"],$factionId,$now);
             unset($faction);
             $this->save();
             return $summary;
@@ -2821,10 +2842,13 @@ final class FactionCampaignService extends Task{
         $this->plugin->getHistory()->record("ai_party_fight",$fid,$enemyId,$winnerFaction,
             AiLifecycleService::displayName($fid)." patrol fought ".AiLifecycleService::displayName($enemyId)
             ." in the Warzone: ".count($battle["kills"])." kills, ".$battle["turning_point"],7);
-        // Loot disposition for fallen equipped pieces.
+        // Loot disposition for a fallen enemy's gear as a GROUP:
+        // keep / leader offer / faction chest / AH bundle premium /
+        // sell-back, only if they want (personality/needs/value).
         foreach($battle["kills"] as $kill){
             $victimFaction=(string)$kill["victim_faction"];
             $killerFaction=(string)$kill["killer_faction"];
+            $pieces=[];
             foreach($kill["victim_equipment"] as $pieceId){
                 $piece=$lifecycle->piece((string)$pieceId);
                 if($piece===null){ continue; }
@@ -2838,31 +2862,81 @@ final class FactionCampaignService extends Task{
                 }
                 unset($f);
                 $lifecycle->transferPiece((string)$pieceId,$killerFaction,"stored",null,$now,"looted_warzone_patrol");
-                $disp=AiSocialInitiativeService::lootDisposition($piece,false,
-                    AiFactionPersonality::traits($killerFaction),$this->factionVault($victimFaction),
-                    crc32((string)$pieceId.$now));
-                if($disp["action"]==="sell_back"){
-                    $this->settleSellBack($killerFaction,$victimFaction,(string)$pieceId,
-                        (int)$disp["ask_price"],crc32((string)$pieceId."sb"),$now);
-                }elseif($disp["action"]==="keep"){
-                    $this->distributeRegistryPiece($killerFaction,(string)$pieceId,$now,"war");
-                }elseif($disp["action"]==="ah"){
+                $pieces[]=$lifecycle->piece((string)$pieceId) ?? $piece;
+            }
+            if($pieces===[]){ continue; }
+            $value=array_sum(array_map(static fn($pc)=>(int)($pc["value"]??0),$pieces));
+            $armour=array_filter($pieces,static fn($pc)=>($pc["slot"]??"")!=="weapon");
+            $sets=array_unique(array_map(static fn($pc)=>(string)($pc["set"]??""),$armour));
+            $completeSet=count($armour)>=4 && count($sets)===1 && $sets[0]!=="";
+            $probe=$pieces[0]; $probe["value"]=$value;
+            $disp=AiSocialInitiativeService::lootDisposition($probe,false,
+                AiFactionPersonality::traits($killerFaction),$this->factionVault($victimFaction),
+                crc32((string)$pieces[0]["id"].$now),
+                ["complete_set"=>$completeSet,"weapon"=>count($pieces)>count($armour),
+                 "piece_count"=>count($pieces)]);
+            $action=(string)$disp["action"];
+            if($action==="leader_offer"){
+                $answer=AiSocialInitiativeService::leaderLootDecision(
+                    AiFactionPersonality::traits($killerFaction),false,true,$value,
+                    crc32((string)$pieces[0]["id"]."leader".$now));
+                $this->plugin->getHistory()->record("loot_leader_offer",$killerFaction,
+                    $victimFaction,$answer["decision"],
+                    AiLifecycleService::displayName($killerFaction)." offered looted "
+                    .($completeSet?"complete set":count($pieces)." piece(s)")
+                    ." to their leader: ".$answer["decision"]." (".$answer["reason"].")",7);
+                $action=$answer["decision"]==="decline" ? "faction_chest" : "keep";
+            }
+            if($action==="sell_back"){
+                $settled=false;
+                foreach($pieces as $piece){
+                    $r=$this->settleSellBack($killerFaction,$victimFaction,(string)$piece["id"],
+                        max(1,(int)round((int)$disp["ask_price"]*max(1,(int)$piece["value"])/max(1,$value))),
+                        crc32((string)$piece["id"]."sb"),$now);
+                    $settled=$settled || (bool)($r["settled"]??false);
+                }
+                if(!$settled){ $action="faction_chest"; }
+            }elseif($action==="keep"){
+                foreach($pieces as $piece){
+                    $this->distributeRegistryPiece($killerFaction,(string)$piece["id"],$now,"war");
+                }
+            }elseif($action==="ah"){
+                $items=[]; $ids=[];
+                foreach($pieces as $piece){
                     $item=\Network\Core\Gear\CosmicItemFactory::pieceItem(
                         isset($piece["set"])&&is_string($piece["set"])?$piece["set"]:null,
                         (string)$piece["slot"],
                         isset($piece["weapon_kind"])&&is_string($piece["weapon_kind"])?$piece["weapon_kind"]:null,
                         is_array($piece["enchants"]??null)?$piece["enchants"]:[]);
-                    $ah=$this->plugin->getAuctionHouse();
-                    if($item!==null && $ah!==null){
-                        $lifecycle->transitionPiece((string)$pieceId,"listed",null,$now,"loot_ah_listing");
-                        if($ah->listForFaction($killerFaction,AiLifecycleService::displayName($killerFaction),
-                            $item,max(1,(int)$disp["ask_price"]),(string)$pieceId)===null){
-                            $lifecycle->transitionPiece((string)$pieceId,"stored",null,$now,"loot_ah_refused");
-                        }
-                    }
+                    if($item!==null){ $items[]=$item; $ids[]=(string)$piece["id"]; }
                 }
-                $party["loot"][]=(string)$piece["name"]." (".$disp["action"].")";
+                $ah=$this->plugin->getAuctionHouse();
+                $label=$completeSet
+                    ? "Complete ".(string)($pieces[0]["set_name"]??"Cosmic")." G-Set (looted)"
+                    : "Looted ".(string)$pieces[0]["name"];
+                if($items!==[] && $ah!==null){
+                    foreach($ids as $pid){ $lifecycle->transitionPiece($pid,"listed",null,$now,"loot_ah_bundle_listing"); }
+                    if($ah->listBundleForFaction($killerFaction,AiLifecycleService::displayName($killerFaction),
+                        $items,max(1,(int)$disp["ask_price"]),$ids,$label,
+                        (string)($kill["victim_name"]??$victimFaction))===null){
+                        foreach($ids as $pid){ $lifecycle->transitionPiece($pid,"faction_chest",null,$now,"loot_ah_refused_to_chest"); }
+                        $action="faction_chest";
+                    }
+                }else{ $action="faction_chest"; }
             }
+            if($action==="faction_chest"){
+                foreach($pieces as $piece){
+                    $lifecycle->transitionPiece((string)$piece["id"],"faction_chest",null,$now,"looted_to_faction_chest");
+                    $item=\Network\Core\Gear\CosmicItemFactory::pieceItem(
+                        isset($piece["set"])&&is_string($piece["set"])?$piece["set"]:null,
+                        (string)$piece["slot"],
+                        isset($piece["weapon_kind"])&&is_string($piece["weapon_kind"])?$piece["weapon_kind"]:null,
+                        is_array($piece["enchants"]??null)?$piece["enchants"]:[]);
+                    $chest=$this->plugin->getFactionGearChest();
+                    if($item!==null && $chest!==null){ $chest->deposit($killerFaction,$item); }
+                }
+            }
+            $party["loot"][]=count($pieces)." piece(s) (".$action.")";
         }
         if($enemyParty!==null){
             $this->socialParties[$enemyId]["state"]="retreat";
@@ -3011,7 +3085,7 @@ final class FactionCampaignService extends Task{
         foreach($this->plugin->getServer()->getOnlinePlayers() as $viewer){
             if($viewer->getWorld()!==$this->world){continue;}
             $vp=$viewer->getPosition();
-            if(sqrt(($vp->x-$pos->x)**2+($vp->z-$pos->z)**2)<=128.0){$layer->showTo($viewer,$ghostId);}
+            if(sqrt(($vp->x-$pos->x)**2+($vp->z-$pos->z)**2)<=\Network\Core\Bots\VisibleAiDirector::CLIENT_ONLY_DISTANCE){$layer->showTo($viewer,$ghostId);}
         }
     }
 

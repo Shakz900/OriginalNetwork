@@ -70,6 +70,11 @@ function lifecycleSimScenario(array $opts = []) : array{
     $ledger = new AiResourceLedger($tmp . "/ledger.json");
     $social = new SocialGraphService($tmp . "/social.json");
     $lifecycle = new AiLifecycleService();
+    $factionPiecesById = static function(string $fid) use ($lifecycle) : array{
+        $out = [];
+        foreach($lifecycle->piecesForFaction($fid) as $pc){ $out[(string)$pc["id"]] = $pc; }
+        return $out;
+    };
     $definitions = lifecycleSimDefinitions();
     foreach([$schedule, $ledger, $social] as $svc){
         if(method_exists($svc, "beginBatch")){ $svc->beginBatch(); }
@@ -137,7 +142,7 @@ function lifecycleSimScenario(array $opts = []) : array{
             })(AiFactionPersonality::traits($id)),
             "allies" => [], "enemies" => [], "opinion" => [],
             "morale" => 0.7, "reputation" => 0.0, "departed" => [], "stored_books" => [],
-            "objective" => "complete_gset", "objective_since" => $t0,
+            "objective" => "fully_maxed_sets", "objective_since" => $t0,
             "totals" => ["kills" => 0, "deaths" => 0, "xp_ground" => 0, "xp_spent" => 0,
                 "books_bought" => 0, "books_applied" => 0, "envoy_chests" => 0,
                 "boss_kills" => 0, "koth_wins" => 0, "warzone_seconds" => 0,
@@ -213,7 +218,7 @@ function lifecycleSimScenario(array $opts = []) : array{
         foreach($descriptors as $d){
             if(($d["kind"] ?? "") === "piece"){
                 $piece = $lifecycle->registerAcquiredPiece($fid, $d, $source, $by, $now,
-                    ["source" => $source]);
+                    ["source" => $source], is_array($d["enchants"] ?? null) ? $d["enchants"] : []);
                 $F[$fid]["totals"]["pieces"]++;
                 $dayN = intdiv($now - $t0, 86400) + 1;
                 $F[$fid]["daily"][$dayN]["pieces"] =
@@ -231,8 +236,8 @@ function lifecycleSimScenario(array $opts = []) : array{
                         $prev = $m["equipment"][$slot] ?? null;
                         if($prev !== null){
                             $m["previous_equipment"][$slot] = $prev;
-                            $lifecycle->transitionPiece((string)$prev, "stored", null, $now,
-                                "replaced_by_cosmic_piece");
+                            $lifecycle->transitionPiece((string)$prev, "stored",
+                                (string)$m["id"], $now, "spare_set_piece");
                         }
                         $m["equipment"][$slot] = $piece["id"];
                         $m["received"][] = $piece["id"];
@@ -241,6 +246,36 @@ function lifecycleSimScenario(array $opts = []) : array{
                         $piece["issued_to"] = (string)$m["name"];
                     }
                     unset($m);
+                }
+                $fresh = $lifecycle->pieces()[$piece["id"]] ?? null;
+                if($fresh !== null && ($fresh["status"] ?? "") === "stored"
+                    && ($fresh["owner"] ?? null) === null){
+                    // Spare set building (few-sets objective): assign
+                    // to the member weakest in that slot so spares
+                    // accumulate into complete sets roster-wide.
+                    $spareOwner = null; $spareScore = PHP_INT_MAX;
+                    $sameSetSlots = [];
+                    foreach($lifecycle->piecesForFaction($fid) as $ownedPc){
+                        if(($ownedPc["set"] ?? null) === ($piece["set"] ?? null)
+                            && ($ownedPc["owner"] ?? null) !== null
+                            && !in_array($ownedPc["status"] ?? "", ["lost", "retired", "sold", "listed"], true)){
+                            $sameSetSlots[(string)$ownedPc["owner"]][(string)$ownedPc["slot"]] = true;
+                        }
+                    }
+                    foreach($F[$fid]["members"] as $candM){
+                        $eqId = $candM["equipment"][(string)$piece["slot"]] ?? null;
+                        $eqPiece = $eqId !== null ? $lifecycle->piece((string)$eqId) : null;
+                        $haveSlots = $sameSetSlots[(string)$candM["id"]] ?? [];
+                        $score = ($eqPiece === null ? -100 : count($eqPiece["enchants"] ?? []))
+                            - count($haveSlots) * 50
+                            + (isset($haveSlots[(string)$piece["slot"]]) ? 200 : 0)
+                            + (float)($candM["skill"] ?? 0.5);
+                        if($score < $spareScore){ $spareScore = $score; $spareOwner = (string)$candM["id"]; }
+                    }
+                    if($spareOwner !== null){
+                        $lifecycle->transitionPiece($piece["id"], "stored", $spareOwner, $now,
+                            "spare_assigned_few_sets_objective");
+                    }
                 }
                 if($firsts["cosmic_piece"] === null){
                     $firsts["cosmic_piece"] = ["at" => $now - $t0, "faction" => $F[$fid]["name"],
@@ -303,80 +338,142 @@ function lifecycleSimScenario(array $opts = []) : array{
         unset($m);
     };
 
-    // Loot disposition for a fallen enemy piece (keep/store/AH/sell-back).
-    $disposeLoot = static function(string $winnerId, string $victimId, array $piece,
-        int $now) use (&$F, $lifecycle, &$listings, &$listingSeq, &$episodes, $t0) : string{
-        $need = AiLifecycleService::buyNeed((string)$piece["name"],
-            $F[$winnerId]["members"], $lifecycle->pieces(), [], 99)["need"];
-        $disp = AiSocialInitiativeService::lootDisposition(
-            $piece, $need, $F[$winnerId]["traits"],
-            (int)($F[$victimId]["vault"] ?? 0), crc32($piece["id"] . $now));
+    // Loot disposition for a fallen enemy's gear as a GROUP (keep /
+    // leader offer / faction chest / AH bundle premium / sell-back —
+    // only if they want, personality/needs/value; Shaakir 11:31 GMT).
+    $issueLootPiece = static function(string $winnerId, array $piece, int $now,
+        ?string $onlyMemberId = null) use (&$F, $lifecycle) : void{
+        $lifecycle->transferPiece((string)$piece["id"], $winnerId, "stored", null, $now,
+            "looted_kept_for_faction");
+        $choice = $onlyMemberId !== null ? ["member_id" => $onlyMemberId, "reason" => "leader accepted the offer"]
+            : AiLifecycleService::distributionChoice($F[$winnerId]["members"],
+                $lifecycle->pieces()[(string)$piece["id"]], $lifecycle->pieces(), "war", $now);
+        if($choice === null){ return; }
+        foreach($F[$winnerId]["members"] as &$m){
+            if((string)$m["id"] !== $choice["member_id"]){ continue; }
+            $slot = (string)$piece["slot"];
+            $prev = $m["equipment"][$slot] ?? null;
+            if($prev !== null && (string)$prev !== (string)$piece["id"]){
+                $m["previous_equipment"][$slot] = $prev;
+                $lifecycle->transitionPiece((string)$prev, "stored",
+                    (string)$m["id"], $now, "spare_set_piece");
+            }
+            $m["equipment"][$slot] = $piece["id"];
+            $lifecycle->transitionPiece((string)$piece["id"], "equipped",
+                (string)$m["id"], $now, "looted_issue: " . $choice["reason"]);
+        }
+        unset($m);
+    };
+    $disposeLootGroup = static function(string $winnerId, string $victimId,
+        array $pieces, string $victimName, int $now)
+        use (&$F, $lifecycle, &$listings, &$listingSeq, &$episodes, $t0, $issueLootPiece) : string{
+        if($pieces === []){ return "none"; }
+        $value = array_sum(array_map(static fn($pc) => (int)$pc["value"], $pieces));
+        $armour = array_filter($pieces, static fn($pc) => ($pc["slot"] ?? "") !== "weapon");
+        $sets = array_unique(array_map(static fn($pc) => (string)($pc["set"] ?? ""), $armour));
+        $completeSet = count($armour) >= 4 && count($sets) === 1 && $sets[0] !== "";
+        $hasWeapon = count($pieces) > count($armour);
+        $best = $pieces[0];
+        foreach($pieces as $pc){ if((int)$pc["value"] > (int)$best["value"]){ $best = $pc; } }
+        $need = false;
+        foreach($pieces as $pc){
+            if(AiLifecycleService::buyNeed((string)$pc["name"], $F[$winnerId]["members"],
+                $lifecycle->pieces(), [], 99)["need"]){ $need = true; break; }
+        }
+        $probe = $best; $probe["value"] = $value;
+        $disp = AiSocialInitiativeService::lootDisposition($probe, $need,
+            $F[$winnerId]["traits"], (int)($F[$victimId]["vault"] ?? 0),
+            crc32($best["id"] . $now),
+            ["complete_set" => $completeSet, "weapon" => $hasWeapon,
+             "piece_count" => count($pieces)]);
         $decision = (string)$disp["action"];
-        $label = (string)$piece["name"] . " (" . (string)$piece["tier"] . ")";
+        $label = $completeSet
+            ? "complete " . (string)($best["set_name"] ?? "cosmic") . " set"
+                . ($hasWeapon ? " + weapon" : "") . " (" . count($pieces) . " pieces)"
+            : count($pieces) . " looted piece(s) incl. " . (string)$best["name"];
         if($decision === "sell_back"){
             $neg = AiSocialInitiativeService::sellBackNegotiation(
-                (int)$disp["ask_price"], (int)$piece["value"], $F[$victimId]["vault"],
+                (int)$disp["ask_price"], $value, $F[$victimId]["vault"],
                 $F[$victimId]["traits"], $F[$winnerId]["traits"],
-                crc32($piece["id"] . "neg" . $now));
-            $neg["price"] = (int)$neg["counter"];
-            $neg["ask"] = (int)$disp["ask_price"];
-            if($neg["accepted"] && $F[$victimId]["vault"] >= $neg["price"]){
-                $F[$victimId]["vault"] -= $neg["price"];
-                $F[$winnerId]["vault"] += $neg["price"];
-                $lifecycle->transferPiece((string)$piece["id"], $victimId, "stored", null, $now,
-                    "sold_back_after_loot");
+                crc32($best["id"] . "neg" . $now));
+            if($neg["accepted"] && $F[$victimId]["vault"] >= (int)$neg["counter"]){
+                $price = (int)$neg["counter"];
+                $F[$victimId]["vault"] -= $price;
+                $F[$winnerId]["vault"] += $price;
+                foreach($pieces as $pc){
+                    $lifecycle->transferPiece((string)$pc["id"], $victimId, "stored", null,
+                        $now, "sold_back_after_loot");
+                }
                 $episodes[] = ["at" => $now - $t0, "kind" => "sell_back",
                     "text" => $F[$winnerId]["name"] . " sold the looted " . $label
                         . " back to " . $F[$victimId]["name"] . " for $"
-                        . number_format($neg["price"]) . " (asked $"
-                        . number_format($neg["ask"]) . ")."];
+                        . number_format($price) . " (asked $"
+                        . number_format((int)$disp["ask_price"]) . ")."];
                 return "sell_back";
             }
             $decision = "ah";
         }
+        if($decision === "leader_offer"){
+            $leader = null;
+            foreach($F[$winnerId]["members"] as $m){
+                if(($m["role"] ?? "") === "leader"){ $leader = $m; break; }
+            }
+            $leaderNeeds = $leader !== null && AiLifecycleService::buyNeed(
+                (string)$best["name"], [$leader], $lifecycle->pieces(), [], 99)["need"];
+            $answer = AiSocialInitiativeService::leaderLootDecision(
+                $F[$winnerId]["traits"], $leaderNeeds, $need, $value,
+                crc32($best["id"] . "leader" . $now));
+            $episodes[] = ["at" => $now - $t0, "kind" => "leader_loot_offer",
+                "text" => "[Faction] " . $F[$winnerId]["name"] . ": looted " . $label
+                    . " from " . $victimName . " offered to leader "
+                    . (string)($leader["name"] ?? "?") . " — " . $answer["decision"]
+                    . " (" . $answer["reason"] . ")."];
+            if($answer["decision"] === "accept" && $leader !== null){
+                foreach($pieces as $pc){ $issueLootPiece($winnerId, $pc, $now, (string)$leader["id"]); }
+                return "leader_accept";
+            }
+            if($answer["decision"] === "redirect"){
+                foreach($pieces as $pc){ $issueLootPiece($winnerId, $pc, $now); }
+                return "leader_redirect";
+            }
+            $decision = "faction_chest";
+        }
         if($decision === "ah"){
-            $lifecycle->transferPiece((string)$piece["id"], $winnerId, "listed", null, $now,
-                "looted_ah_listing");
-            $price = max(100, (int)round((int)$piece["value"] * 1.15));
+            $ids = [];
+            foreach($pieces as $pc){
+                $ids[] = (string)$pc["id"];
+                $lifecycle->transferPiece((string)$pc["id"], $winnerId, "listed", null, $now,
+                    "looted_ah_bundle_listing");
+            }
+            $price = max(100, (int)$disp["ask_price"]);
             $listings[++$listingSeq] = ["id" => $listingSeq, "seller" => $winnerId,
-                "item" => (string)$piece["name"], "item_key" => "piece:" . $piece["id"],
-                "item_id" => (string)$piece["id"], "category" => "cosmic_piece",
-                "reason" => "looted surplus disposition",
+                "item" => $label, "item_key" => "bundle:" . implode(",", $ids),
+                "item_id" => implode(",", $ids), "piece_ids" => $ids,
+                "category" => $completeSet ? "looted_set_bundle" : "looted_weapon",
+                "original_owner" => $victimName, "original_faction" => $victimId,
+                "reason" => (string)$disp["reason"],
                 "price" => $price, "status" => "open", "at" => $now - $t0,
                 "listed_at" => $now, "buyer" => null, "sold_price" => null,
                 "sold_at" => null, "fee" => null];
             $F[$winnerId]["totals"]["ah_listed"]++;
             $episodes[] = ["at" => $now - $t0, "kind" => "loot_ah",
                 "text" => $F[$winnerId]["name"] . " listed the looted " . $label
-                    . " on /ah for $" . number_format($price) . "."];
+                    . " (was " . $victimName . "'s) on /ah for $"
+                    . number_format($price) . "."];
             return "ah";
         }
         if($decision === "keep"){
-            $lifecycle->transferPiece((string)$piece["id"], $winnerId, "stored", null, $now,
-                "looted_kept_for_faction");
-            $choice = AiLifecycleService::distributionChoice($F[$winnerId]["members"],
-                $lifecycle->pieces()[(string)$piece["id"]], $lifecycle->pieces(), "war", $now);
-            if($choice !== null){
-                foreach($F[$winnerId]["members"] as &$m){
-                    if((string)$m["id"] !== $choice["member_id"]){ continue; }
-                    $slot = (string)$piece["slot"];
-                    $prev = $m["equipment"][$slot] ?? null;
-                    if($prev !== null){
-                        $m["previous_equipment"][$slot] = $prev;
-                        $lifecycle->transitionPiece((string)$prev, "stored", null, $now,
-                            "replaced_by_looted_piece");
-                    }
-                    $m["equipment"][$slot] = $piece["id"];
-                    $lifecycle->transitionPiece((string)$piece["id"], "equipped",
-                        (string)$m["id"], $now, "looted_issue: " . $choice["reason"]);
-                }
-                unset($m);
-            }
+            foreach($pieces as $pc){ $issueLootPiece($winnerId, $pc, $now); }
             return "keep";
         }
-        $lifecycle->transferPiece((string)$piece["id"], $winnerId, "stored", null, $now,
-            "looted_stored_in_base_vault");
-        return "store";
+        foreach($pieces as $pc){
+            $lifecycle->transferPiece((string)$pc["id"], $winnerId, "faction_chest", null,
+                $now, "looted_to_faction_chest");
+        }
+        $episodes[] = ["at" => $now - $t0, "kind" => "loot_chest",
+            "text" => $F[$winnerId]["name"] . " put the looted " . $label
+                . " in the faction chest."];
+        return "faction_chest";
     };
 
     $duration = $days * 86400;
@@ -386,8 +483,19 @@ function lifecycleSimScenario(array $opts = []) : array{
         throw new RuntimeException("simulation step does not divide duration exactly");
     }
     // Immutable historical snapshot of actual state at a boundary.
-    $captureSnapshot = static function(int $age) use (&$F, $lifecycle, &$listings) : array{
+    $captureSnapshot = static function(int $age) use (&$F, $lifecycle, &$listings, $factionPiecesById) : array{
         $snap = ["timestamp" => $age, "factions" => []];
+        $ownedByMember = AiLifecycleService::ownedSetsByMember($lifecycle->pieces());
+        $heroicByFaction = [];
+        foreach($lifecycle->pieces() as $pc){
+            if(in_array($pc["status"] ?? "", ["lost", "retired", "sold"], true)){ continue; }
+            foreach(array_keys($pc["enchants"] ?? []) as $eid){
+                if(isset(\Network\Core\Enchantments\CosmicEnchantItemCodec::HEROIC_BASE[$eid])){
+                    $heroicByFaction[(string)($pc["faction"] ?? "")] =
+                        (int)($heroicByFaction[(string)($pc["faction"] ?? "")] ?? 0) + 1;
+                }
+            }
+        }
         foreach($F as $fid => $f){
             $tiers = []; $memberRows = [];
             foreach($f["members"] as $m){
@@ -417,12 +525,21 @@ function lifecycleSimScenario(array $opts = []) : array{
                     "mob_kills" => (int)($m["mob_kills"] ?? 0),
                     "equipment_lost" => (int)($m["equipment_lost"] ?? 0),
                     "task" => $m["task"] ?? "idle",
-                    "readiness" => round((float)($m["skill"] ?? 0.5) + $tier * 0.3, 2)];
+                    "readiness" => round((float)($m["skill"] ?? 0.5) + $tier * 0.3, 2),
+                    "owned_sets" => $ownedByMember[(string)$m["id"]]
+                        ?? ["cosmic" => 0, "gset" => 0, "god" => 0, "maxed" => 0, "sets" => []],
+                    "objective" => (($ownedByMember[(string)$m["id"]]["maxed"] ?? 0) >= 1
+                        ? "max_more_sets"
+                        : (($ownedByMember[(string)$m["id"]]["gset"] ?? 0) >= 3
+                        ? "fully_maxed_set"
+                        : (($ownedByMember[(string)$m["id"]]["gset"] ?? 0) >= 1
+                        ? "few_gsets"
+                        : (($ownedByMember[(string)$m["id"]]["cosmic"] ?? 0) >= 1
+                        ? "complete_gset" : "first_cosmic_set"))))];
             }
             $pieceValue = 0; $eq = ["total" => 0, "equipped" => 0, "stored" => 0,
                 "listed" => 0, "gset" => 0, "god" => 0, "cosmic" => 0, "enchanted" => 0];
-            foreach($lifecycle->pieces() as $piece){
-                if(($piece["faction"] ?? "") !== $fid){ continue; }
+            foreach($lifecycle->piecesForFaction($fid) as $piece){
                 if(in_array($piece["status"] ?? "", ["lost", "retired", "sold"], true)){ continue; }
                 $eq["total"]++;
                 if(isset($eq[$piece["status"] ?? ""])){ $eq[$piece["status"]]++; }
@@ -438,7 +555,7 @@ function lifecycleSimScenario(array $opts = []) : array{
                 elseif($l["status"] === "sold"){ $ahSold++; }
                 elseif($l["status"] === "expired"){ $ahExpired++; }
             }
-            $progress = AiLifecycleService::setProgress($f["members"], $lifecycle->pieces(), $fid);
+            $progress = AiLifecycleService::setProgress($f["members"], $factionPiecesById($fid), $fid);
             $snap["factions"][$fid] = [
                 "name" => $f["name"], "vault" => $f["vault"],
                 "net_worth" => $f["vault"] + $pieceValue,
@@ -455,6 +572,7 @@ function lifecycleSimScenario(array $opts = []) : array{
                 "god_sets" => count($progress["complete_god"]),
                 "set_progress" => $progress,
                 "daily_activity" => $f["daily"][intdiv($age, 86400)] ?? [],
+                "heroic_enchants" => (int)($heroicByFaction[$fid] ?? 0),
             ];
         }
         // Deep copy: later mutation can never rewrite history.
@@ -518,7 +636,6 @@ function lifecycleSimScenario(array $opts = []) : array{
                     0, max(3, count($F[$sid]["members"]) - (int)$shock[3]));
             }
         }
-
         foreach(array_keys($F) as $fid){
             $traits = $F[$fid]["traits"];
             // Scheduler governs all important activities: one claim
@@ -616,7 +733,7 @@ function lifecycleSimScenario(array $opts = []) : array{
             // members holding the most-developed pieces. Books/XP are
             // not scattered evenly across the roster.
             $candProgress = AiLifecycleService::setProgress(
-                $F[$fid]["members"], $lifecycle->pieces(), $fid);
+                $F[$fid]["members"], $factionPiecesById($fid), $fid);
             $memberOrder = array_keys($F[$fid]["members"]);
             usort($memberOrder, static function($a, $b) use ($F, $fid, $candProgress){
                 $ma = $F[$fid]["members"][$a]; $mb = $F[$fid]["members"][$b];
@@ -626,18 +743,30 @@ function lifecycleSimScenario(array $opts = []) : array{
                     + (float)$mb["skill"] * 10 + (int)($mb["xp"] ?? 0) / 100000.0;
                 return $sb <=> $sa;
             });
+            $equippedAlts = [];
+            foreach($F[$fid]["members"] as $altMember){
+                foreach($altMember["equipment"] ?? [] as $altPid){
+                    $altPiece = $lifecycle->piece((string)$altPid);
+                    if($altPiece !== null){ $equippedAlts[] = $altPiece; }
+                }
+            }
+            usort($equippedAlts, static fn($a, $b) =>
+                count($b["enchants"] ?? []) <=> count($a["enchants"] ?? []));
+            $equippedAlts = array_slice($equippedAlts, 0, 24);
+            // A member applies several books per Enchanter visit.
+            for($enchantPass = 0; $enchantPass < 3; $enchantPass++){
             foreach($memberOrder as $memberIdx){
                 $m = &$F[$fid]["members"][$memberIdx];
-                if(!$claims["enchanting"] || $attempts >= 6){ unset($m); break; }
-                $pieces = $lifecycle->pieces();
+                if(!$claims["enchanting"] || $attempts >= max(12, count($F[$fid]["members"])) * 3){ unset($m); break; }
                 // Build on the member's most-developed piece first —
                 // that is how a cosmic piece becomes G/God.
                 $target = null;
                 foreach(["chestplate", "helmet", "leggings", "boots", "weapon"] as $slot){
                     $pid = $m["equipment"][$slot] ?? null;
-                    $piece = $pid !== null ? ($pieces[$pid] ?? null) : null;
+                    $piece = $pid !== null ? $lifecycle->piece((string)$pid) : null;
                     if($piece === null || ($piece["tier"] ?? "") === "god"
-                        || count($piece["enchants"] ?? []) >= 10){ continue; }
+                        || count($piece["enchants"] ?? []) >= 12
+                        || ($phase < 3 && count($piece["enchants"] ?? []) >= 4)){ continue; }
                     $candSet = $candProgress["candidate"]["set"] ?? null;
                     $isCandPiece = $candSet !== null && ($piece["set"] ?? null) === $candSet
                         && (string)$m["id"] === (string)$candProgress["candidate"]["member_id"];
@@ -646,7 +775,7 @@ function lifecycleSimScenario(array $opts = []) : array{
                         && (string)$m["id"] === (string)$candProgress["candidate"]["member_id"];
                     if($target === null || ($isCandPiece && !$targetIsCand)
                         || ($isCandPiece === $targetIsCand
-                            && count($piece["enchants"] ?? []) > count($target["enchants"] ?? []))){
+                            && count($piece["enchants"] ?? []) < count($target["enchants"] ?? []))){
                         $target = $piece;
                     }
                 }
@@ -657,7 +786,7 @@ function lifecycleSimScenario(array $opts = []) : array{
                 $candId = (string)($candProgress["candidate"]["member_id"] ?? "");
                 $candSetId = $candProgress["candidate"]["set"] ?? null;
                 if($candId !== "" && $candSetId !== null
-                    && (int)($candProgress["candidate"]["have"] ?? 0) >= 2){
+                    && (int)($candProgress["candidate"]["have"] ?? 0) >= 99){
                     foreach($F[$fid]["members"] as $candMember){
                         if((string)$candMember["id"] !== $candId){ continue; }
                         $candTarget = null;
@@ -674,38 +803,33 @@ function lifecycleSimScenario(array $opts = []) : array{
                         if($candTarget !== null){ $target = $candTarget; }
                     }
                 }
+                if($target !== null && count($target["enchants"] ?? []) >= 6){
+                    foreach($lifecycle->piecesForFaction($fid) as $spare){
+                        if(($spare["owner"] ?? null) !== (string)$m["id"]
+                            || ($spare["status"] ?? "") !== "stored"){ continue; }
+                        if(count($spare["enchants"] ?? []) < count($target["enchants"] ?? [])){
+                            $target = $spare;
+                        }
+                    }
+                }
                 if($target === null){ continue; }
                 $book = null; $tier = null;
                 // Reuse a stored book only if it can actually apply
                 // to a faction piece (slot + level + heroic base);
                 // otherwise keep it stored/traded and buy fresh.
-                if(($F[$fid]["stored_books"] ?? []) !== []){
-                    $factionPieces = [];
-                    foreach($lifecycle->piecesForFaction($fid) as $pc){
-                        if(in_array($pc["status"] ?? "", ["equipped", "stored"], true)){
-                            $factionPieces[] = $pc;
-                        }
+                if(($F[$fid]["stored_books"] ?? []) !== [] && $target !== null){
+                    // Best stored book FOR THIS TARGET (bounded scan;
+                    // full book x piece cross-product is quadratic at
+                    // tuned volumes and changes nothing strategically).
+                    $bestIdx = null; $bestScore = 0;
+                    foreach(array_slice($F[$fid]["stored_books"], 0, 6, true) as $sbIdx => $sb){
+                        $score = CosmicProgressionService::bookFitScore($sb, $target);
+                        if($score > $bestScore){ $bestScore = $score; $bestIdx = $sbIdx; }
                     }
-                    // Candidate pieces first, best canonical fit —
-                    // stored books are managed, not first-fit scattered.
-                    $priorityPieces = [];
-                    foreach($factionPieces as $pc){
-                        if(($candProgress["candidate"]["set"] ?? null) !== null
-                            && ($pc["set"] ?? null) === $candProgress["candidate"]["set"]
-                            && ($pc["owner"] ?? null) === $candProgress["candidate"]["member_id"]){
-                            $priorityPieces[] = $pc;
-                        }
-                    }
-                    foreach($factionPieces as $pc){
-                        if(!in_array($pc, $priorityPieces, true)){ $priorityPieces[] = $pc; }
-                    }
-                    $bestBook = CosmicProgressionService::bestStoredBook(
-                        $F[$fid]["stored_books"], $priorityPieces);
-                    if($bestBook !== null){
-                        $book = $bestBook["book"];
-                        array_splice($F[$fid]["stored_books"], $bestBook["index"], 1);
+                    if($bestIdx !== null){
+                        $book = $F[$fid]["stored_books"][$bestIdx];
+                        array_splice($F[$fid]["stored_books"], $bestIdx, 1);
                         $tier = (string)$book["tier"];
-                        $target = $bestBook["piece"];
                         $attempts++;
                     }
                 }
@@ -760,25 +884,11 @@ function lifecycleSimScenario(array $opts = []) : array{
                     // every piece it owns (candidate set first), not
                     // just the buyer's equipment. Incompatible books
                     // are stored for later, never trapped/vanished.
-                    $alts = [];
-                    $focusCandidate = (int)($candProgress["candidate"]["have"] ?? 0) >= 2;
-                    foreach($lifecycle->pieces() as $alt){
-                        if(($alt["faction"] ?? "") !== $fid){ continue; }
-                        if($focusCandidate
-                            && (($alt["set"] ?? null) !== ($candProgress["candidate"]["set"] ?? null)
-                                || ($alt["owner"] ?? null) !== $candProgress["candidate"]["member_id"])){
-                            continue; // store/trade it; do not scatter
-                        }
-                        if(!in_array($alt["status"] ?? "", ["equipped", "stored"], true)){ continue; }
+                    foreach($equippedAlts as $alt){
                         if($alt["id"] === $target["id"]){ continue; }
-                        $isCand = ($candProgress["candidate"]["set"] ?? null) !== null
-                            && ($alt["set"] ?? null) === $candProgress["candidate"]["set"]
-                            && ($alt["owner"] ?? null) === $candProgress["candidate"]["member_id"];
-                        $alts[] = [($isCand ? 1000 : 0) + count($alt["enchants"] ?? []) * 10
-                            + (($alt["status"] ?? "") === "equipped" ? 5 : 0), $alt];
-                    }
-                    usort($alts, static fn($a, $b) => $b[0] <=> $a[0]);
-                    foreach($alts as [, $alt]){
+                        if($phase < 3 && count($alt["enchants"] ?? []) >= 4){ continue; }
+                        if(count($alt["enchants"] ?? []) >= 12){ continue; }
+                        $alt = $lifecycle->piece((string)$alt["id"]) ?? $alt;
                         $altOutcome = CosmicProgressionService::applyBook(
                             $alt["enchants"] ?? [], $book, (string)$alt["slot"],
                             (string)($alt["weapon_kind"] ?? "sword"),
@@ -846,6 +956,7 @@ function lifecycleSimScenario(array $opts = []) : array{
                 }
             }
             unset($m);
+            }
             // Set completion firsts.
             foreach($F[$fid]["members"] as $m){
                 $status = AiLifecycleService::memberSetStatus($m, $lifecycle->pieces());
@@ -862,15 +973,15 @@ function lifecycleSimScenario(array $opts = []) : array{
             // own piece but fits another faction's candidate is swapped
             // for one of theirs that fits ours, or sold at book value
             // (vault-to-vault, money conserved). No forced drops.
-            if($claims["trading"] && ($F[$fid]["stored_books"] ?? []) !== []){
-                $ownPieces = array_values(array_filter($lifecycle->piecesForFaction($fid),
-                    static fn($pc) => in_array($pc["status"] ?? "", ["equipped", "stored"], true)));
-                foreach($F[$fid]["stored_books"] as $sbIdx => $sb){
+            if($claims["trading"] && $age % 3600 === 0 && ($F[$fid]["stored_books"] ?? []) !== []){
+                $ownPieces = array_slice(array_values(array_filter($lifecycle->piecesForFaction($fid),
+                    static fn($pc) => in_array($pc["status"] ?? "", ["equipped", "stored"], true))), 0, 24);
+                foreach(array_slice($F[$fid]["stored_books"], 0, 4, true) as $sbIdx => $sb){
                     if(CosmicProgressionService::bestStoredBook([$sb], $ownPieces) !== null){ continue; }
                     foreach($F as $otherId => $other){
                         if($otherId === $fid){ continue; }
-                        $otherPieces = array_values(array_filter($lifecycle->piecesForFaction($otherId),
-                            static fn($pc) => in_array($pc["status"] ?? "", ["equipped", "stored"], true)));
+                        $otherPieces = array_slice(array_values(array_filter($lifecycle->piecesForFaction($otherId),
+                            static fn($pc) => in_array($pc["status"] ?? "", ["equipped", "stored"], true))), 0, 24);
                         if(CosmicProgressionService::bestStoredBook([$sb], $otherPieces) === null){ continue; }
                         $swap = null;
                         foreach($other["stored_books"] ?? [] as $obIdx => $ob){
@@ -920,8 +1031,9 @@ function lifecycleSimScenario(array $opts = []) : array{
                 }
             }
             // Consolidation sweep: compatible pieces onto candidate.
-            if($claims["distribution"]){
+            if($claims["distribution"] && $age % 3600 === 0){
                 $moves = $lifecycle->consolidateSets($F[$fid]["members"], $fid, $now);
+                $lifecycle->assembleOwnedSets($F[$fid]["members"], $fid, $now);
                 foreach($moves as $move){
                     $consolidations[] = ["at" => $age, "faction" => $F[$fid]["name"]] + $move;
                     $eventLog[] = ["at" => $age, "kind" => "consolidate",
@@ -1034,10 +1146,9 @@ function lifecycleSimScenario(array $opts = []) : array{
                 }
             }
         }
-
         // ---- Envoy wave: contested chests, gear decides who loots ----
-        if($age > 0 && $age % 10800 === 0){
-            $chests = 10;
+        if($age > 0 && $age % CosmicProgressionService::TUNING["envoy_wave_seconds"] === 0){
+            $chests = CosmicProgressionService::TUNING["envoy_chests"];
             $contenders = [];
             foreach(array_keys($F) as $fid){
                 $want = AiSocialInitiativeService::propose($F[$fid]["members"][0],
@@ -1068,7 +1179,7 @@ function lifecycleSimScenario(array $opts = []) : array{
             $claimed = 0;
             foreach($contenders as $fid => $c){
                 if($claimed >= $chests){ break; }
-                $take = min($chests - $claimed, 1 + (int)floor($rand() * 2));
+                $take = min($chests - $claimed, 2 + (int)floor($rand() * 3));
                 for($i = 0; $i < $take; $i++){
                     $tier = $tiers[min(count($tiers) - 1,
                         (int)floor($rand() * (2 + $phase)))];
@@ -1105,7 +1216,7 @@ function lifecycleSimScenario(array $opts = []) : array{
             }
         }
         // ---- Boss / KOTH ----
-        if($age > 0 && $age % 21600 === 0){
+        if($age > 0 && $age % CosmicProgressionService::TUNING["boss_seconds"] === 0){
             $bossNames = ["Brood Mother", "King Slime", "Undead Assassin",
                 "Plague Bloater", "Yijki World Destroyer", "Leviathan"];
             $boss = $bossNames[(int)floor($rand() * count($bossNames)) % count($bossNames)];
@@ -1130,7 +1241,7 @@ function lifecycleSimScenario(array $opts = []) : array{
                     "text" => $F[$best]["name"] . " slew " . $boss . " in the Warzone and took the cosmic loot."];
             }
         }
-        if($age > 0 && $age % 21600 === 10800){
+        if($age > 0 && $age % CosmicProgressionService::TUNING["koth_seconds"] === 1800){
             $best = null; $bestScore = -1.0;
             foreach(array_keys($F) as $fid){
                 if($schedule->claim($fid, "koth", $now)
@@ -1264,6 +1375,7 @@ function lifecycleSimScenario(array $opts = []) : array{
                         if($vm["name"] === $kill["victim_name"]){ $victim = &$vm; break; }
                     }
                     if($victim !== null){
+                        $looted = [];
                         foreach(["chestplate", "helmet", "leggings", "boots", "weapon"] as $slot){
                             $pid = $victim["equipment"][$slot] ?? null;
                             if($pid === null){ continue; }
@@ -1273,16 +1385,19 @@ function lifecycleSimScenario(array $opts = []) : array{
                                 $lifecycle->setPieceProtected((string)$pid, false, $now);
                                 $lootTexts[] = $kill["victim_name"] . "'s white scroll saved their "
                                     . $piece["name"];
-                                break;
+                                continue;
                             }
                             unset($victim["equipment"][$slot]);
                             $victim["previous_equipment"][$slot] = $pid;
                             $victim["equipment_lost"] = (int)($victim["equipment_lost"] ?? 0) + 1;
-                            $how = $disposeLoot($kill["killer_faction"],
-                                $kill["victim_faction"], $piece, $now);
-                            $lootTexts[] = $kill["victim_name"] . " dropped " . $piece["name"]
-                                . " (" . $piece["tier"] . ") — " . $how;
-                            break;
+                            $looted[] = $piece;
+                        }
+                        if($looted !== []){
+                            $how = $disposeLootGroup($kill["killer_faction"],
+                                $kill["victim_faction"], $looted,
+                                (string)$kill["victim_name"], $now);
+                            $lootTexts[] = $kill["victim_name"] . " dropped "
+                                . count($looted) . " piece(s) — " . $how;
                         }
                     }
                     unset($vm);
@@ -1321,14 +1436,16 @@ function lifecycleSimScenario(array $opts = []) : array{
                 break; // one emergent war per step keeps pacing smooth
             }
         }
-
         // ---- AH: surplus cosmic listing, need-based AI + player demand ----
         if($phase >= 1){
-            foreach(array_keys($F) as $fid){
-                $unsold = 0;
-                foreach($listings as $l){
-                    if($l["seller"] === $fid && $l["status"] === "open"){ $unsold++; }
+            $unsoldByFaction = [];
+            foreach($listings as $l){
+                if($l["status"] === "open"){
+                    $unsoldByFaction[$l["seller"]] = (int)($unsoldByFaction[$l["seller"]] ?? 0) + 1;
                 }
+            }
+            foreach(array_keys($F) as $fid){
+                $unsold = (int)($unsoldByFaction[$fid] ?? 0);
                 if($unsold >= AiLifecycleService::maxUnsoldListings($age)){ continue; }
                 if(!$schedule->listingEligible($fid, $now)){ continue; }
                 if($rand() > 0.04 * $step / 3600){ continue; }
@@ -1344,10 +1461,13 @@ function lifecycleSimScenario(array $opts = []) : array{
                     $candidate = (string)$itemKey;
                     break;
                 }
-                if($candidate === null){
-                    $candP = AiLifecycleService::setProgress($F[$fid]["members"], $lifecycle->pieces(), $fid)["candidate"];
-                    foreach($lifecycle->pieces() as $piece){
-                        if(($piece["faction_id"] ?? "") !== $fid){ continue; }
+                $storedSpares = 0;
+                foreach($lifecycle->piecesForFaction($fid) as $sp){
+                    if(($sp["status"] ?? "") === "stored"){ $storedSpares++; }
+                }
+                if($candidate === null || $storedSpares > count($F[$fid]["members"]) * 2){
+                    $candP = AiLifecycleService::setProgress($F[$fid]["members"], $factionPiecesById($fid), $fid)["candidate"];
+                    foreach($lifecycle->piecesForFaction($fid) as $piece){
                         if(($piece["status"] ?? "") !== "stored"){ continue; }
                         // Never sell a reserved set-completion piece.
                         if(($candP["set"] ?? null) !== null
@@ -1414,6 +1534,11 @@ function lifecycleSimScenario(array $opts = []) : array{
                     if(str_starts_with((string)$listing["item_key"], "piece:")){
                         $lifecycle->transitionPiece(substr((string)$listing["item_key"], 6),
                             "stored", null, $now, "ah_expired_return");
+                    }elseif(str_starts_with((string)$listing["item_key"], "bundle:")){
+                        foreach($listing["piece_ids"] ?? [] as $bpid){
+                            $lifecycle->transitionPiece((string)$bpid,
+                                "faction_chest", null, $now, "ah_bundle_expired_return");
+                        }
                     }else{
                         $k = (string)$listing["item_key"];
                         $F[$listing["seller"]]["inventory"][$k] =
@@ -1430,8 +1555,10 @@ function lifecycleSimScenario(array $opts = []) : array{
                         "enchantment_orb" => 1, "soul_gem" => 1, "lootbox" => 1] as $k => $want){
                         $shortage[$k] = max(0, $want - (int)($F[$fid]["inventory"][$k] ?? 0));
                     }
-                    if(!AiLifecycleService::buyNeed((string)$listing["item"],
-                        $F[$fid]["members"], $lifecycle->pieces(), $shortage, 99)["need"]){
+                    $listingNeed = str_starts_with((string)$listing["item_key"], "bundle:")
+                        || AiLifecycleService::buyNeed((string)$listing["item"],
+                        $F[$fid]["members"], $lifecycle->pieces(), $shortage, 99)["need"];
+                    if(!$listingNeed){
                         continue;
                     }
                     if($schedule->claim($fid, "buy", $now) && $rand() < 0.20){ $buyer = $fid; break; }
@@ -1450,7 +1577,31 @@ function lifecycleSimScenario(array $opts = []) : array{
                     $F[$buyer]["vault"] -= $price;
                     $listing["buyer"] = $buyer;
                     $F[$buyer]["totals"]["ah_bought"]++;
-                    if(str_starts_with((string)$listing["item_key"], "piece:")){
+                    if(str_starts_with((string)$listing["item_key"], "bundle:")){
+                        foreach($listing["piece_ids"] ?? [] as $bpid){
+                            $lifecycle->transferPiece((string)$bpid, $buyer, "stored", null,
+                                $now, "ah_bundle_purchase");
+                            $bpiece = $lifecycle->pieces()[(string)$bpid] ?? null;
+                            if($bpiece === null){ continue; }
+                            $bchoice = AiLifecycleService::distributionChoice(
+                                $F[$buyer]["members"], $bpiece, $lifecycle->pieces(), "peace", $now);
+                            if($bchoice === null){ continue; }
+                            foreach($F[$buyer]["members"] as &$bm){
+                                if((string)$bm["id"] !== $bchoice["member_id"]){ continue; }
+                                $bslot = (string)$bpiece["slot"];
+                                $bprev = $bm["equipment"][$bslot] ?? null;
+                                if($bprev !== null){
+                                    $bm["previous_equipment"][$bslot] = $bprev;
+                                    $lifecycle->transitionPiece((string)$bprev, "stored",
+                                        (string)$bm["id"], $now, "spare_set_piece");
+                                }
+                                $bm["equipment"][$bslot] = (string)$bpid;
+                                $lifecycle->transitionPiece((string)$bpid, "equipped",
+                                    (string)$bm["id"], $now, "ah_bundle_issue");
+                            }
+                            unset($bm);
+                        }
+                    }elseif(str_starts_with((string)$listing["item_key"], "piece:")){
                         $pid = substr((string)$listing["item_key"], 6);
                         $piece = $lifecycle->pieces()[$pid] ?? null;
                         if($piece !== null){
@@ -1490,6 +1641,12 @@ function lifecycleSimScenario(array $opts = []) : array{
                 if($isPlayer && str_starts_with((string)$listing["item_key"], "piece:")){
                     $lifecycle->transferPiece(substr((string)$listing["item_key"], 6),
                         "player", "stored", null, $now, "ah_player_purchase");
+                }
+                if($isPlayer && str_starts_with((string)$listing["item_key"], "bundle:")){
+                    foreach($listing["piece_ids"] ?? [] as $bpid){
+                        $lifecycle->transferPiece((string)$bpid,
+                            "player", "stored", null, $now, "ah_bundle_player_purchase");
+                    }
                 }
                 $F[$listing["seller"]]["vault"] += $price - $fee;
                 $sinks += $fee;
@@ -1724,6 +1881,67 @@ function lifecycleSimReport(array $sim) : string{
         }
         $out[] = "";
     };
+    // G-Set frequency tuning evidence (Shaakir 11:30 GMT): per-member
+    // owned complete sets (equipped + spares) distribution by day.
+    $out[] = "## G-Sets per member (few by day 5-6, striving fully maxed)";
+    $out[] = "";
+    foreach([1, 3, 5, 6, 7] as $d){
+        $snap = $sim["daily_snap"][$d]["factions"] ?? null;
+        if($snap === null){ continue; }
+        $gs = []; $mx = 0; $heroic = 0;
+        foreach($snap as $f){
+            $heroic += (int)($f["heroic_enchants"] ?? 0);
+            foreach($f["member_rows"] ?? [] as $m){
+                $gs[] = (int)($m["owned_sets"]["gset"] ?? 0);
+                $mx += (int)($m["owned_sets"]["maxed"] ?? 0);
+            }
+        }
+        sort($gs);
+        $q = static fn(float $p) => $gs[min(count($gs) - 1, (int)floor($p * count($gs)))] ?? 0;
+        $out[] = "- Day $d: members " . count($gs) . ", G-Sets/member median "
+            . $q(0.5) . " (Q1 " . $q(0.25) . ", Q3 " . $q(0.75) . ", mean "
+            . round(array_sum($gs) / max(1, count($gs)), 2) . ", total "
+            . array_sum($gs) . "), fully maxed sets $mx, heroic (purple) enchants "
+            . "on pieces $heroic.";
+    }
+    $out[] = "";
+    $out[] = "Heroic purple only atop orange bases (enforced in applyBook/canApply/"
+        . "live apply); SOTW purple count stays low and grows over days (above).";
+    $out[] = "";
+    // Fully maxed progress: strongest owned sets at final snapshot.
+    $maxedRows = [];
+    foreach($finalSnap as $fid => $f){
+        foreach($f["member_rows"] ?? [] as $m){
+            foreach($m["owned_sets"]["sets"] ?? [] as $set){
+                $maxedRows[] = [$m["name"] . " (" . $f["name"] . ")", $set];
+            }
+        }
+    }
+    usort($maxedRows, static fn($a, $b) => $b[1]["enchants"] <=> $a[1]["enchants"]);
+    $out[] = "### Closest to fully maxed (12+ enchants/piece + God weapon)";
+    $out[] = "";
+    foreach(array_slice($maxedRows, 0, 8) as $row){
+        $out[] = "- " . $row[0] . ": " . $row[1]["set"] . " (" . $row[1]["tier"]
+            . "), " . $row[1]["enchants"] . " enchants, per piece "
+            . implode("/", array_values($row[1]["slots"])) . ".";
+    }
+    $out[] = "";
+    // Looted set/weapon AH bundle sales.
+    $bundleSales = array_filter($sim["listings"] ?? [], static fn($l) =>
+        in_array($l["category"] ?? "", ["looted_set_bundle", "looted_weapon"], true));
+    $out[] = "### Looted set/weapon AH bundles";
+    $out[] = "";
+    $out[] = "- Listed " . count($bundleSales) . ", sold "
+        . count(array_filter($bundleSales, static fn($l) => $l["status"] === "sold")) . ".";
+    foreach(array_slice(array_values(array_filter($bundleSales,
+        static fn($l) => $l["status"] === "sold")), 0, 8) as $l){
+        $out[] = "- " . $l["item"] . " sold $" . number_format((int)$l["sold_price"])
+            . " by " . ($F[$l["seller"]]["name"] ?? $l["seller"]) . " to "
+            . ($l["buyer"] === "player" ? "a player" : ($F[$l["buyer"]]["name"] ?? $l["buyer"]))
+            . " (originally " . ($l["original_owner"] ?? "?") . "'s).";
+    }
+    $out[] = "";
+
     $out[] = "## Leaderboards";
     $out[] = "";
     $leaderboard("Spawner XP grinding (base)",

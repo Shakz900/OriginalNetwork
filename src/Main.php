@@ -161,6 +161,7 @@ use Network\Core\Player\FilterService;
 use Network\Core\Player\FixService;
 use Network\Core\Player\PlayerDataService;
 use Network\Core\Player\PlayerSettingsService;
+use Network\Core\Player\OwnerGrantService;
 use Network\Core\Player\PlayerVaultService;
 use Network\Core\Player\EmoteService;
 use Network\Core\Player\HomeService;
@@ -279,6 +280,7 @@ final class Main extends PluginBase{
     private AuctionHouseService $auctionHouse;
     private EscrowService $escrow;
     private PlayerVaultService $playerVaults;
+    private ?OwnerGrantService $ownerGrant = null;
     private DuelService $duels;
     private WarpService $warps;
     private FilterService $filterService;
@@ -599,6 +601,7 @@ final class Main extends PluginBase{
                 $this->deception
             );
             $this->playerVaults = new PlayerVaultService($this);
+            $this->ownerGrant = new OwnerGrantService($this);
             $this->duels = new DuelService($this);
             $this->warps = new WarpService($this);
             $this->filterService = new FilterService($this->getDataFolder());
@@ -1351,6 +1354,7 @@ final class Main extends PluginBase{
     public function getAuctionHouse() : AuctionHouseService{ return $this->auctionHouse; }
     public function getEscrow() : EscrowService{ return $this->escrow; }
     public function getPlayerVaults() : PlayerVaultService{ return $this->playerVaults; }
+    public function getOwnerGrant() : ?OwnerGrantService{ return $this->ownerGrant; }
     public function getDuels() : DuelService{ return $this->duels; }
     public function getWarps() : WarpService{ return $this->warps; }
     public function getFilterService() : FilterService{ return $this->filterService; }

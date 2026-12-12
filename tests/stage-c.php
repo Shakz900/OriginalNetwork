@@ -53,8 +53,8 @@ check(VisibleAiDirector::tierFor(["distance"=>null,"tps"=>20,"fullEntitiesNow"=>
     "stageC tiers: no player online = simulated, no entity held for nobody");
 check(VisibleAiDirector::tierFor(["distance"=>30,"tps"=>20,"fullEntitiesNow"=>0])==="full",
     "stageC tiers: player approaching mid-task promotes to full");
-check(VisibleAiDirector::tierFor(["distance"=>30,"tps"=>20,"fullEntitiesNow"=>32])!=="full",
-    "stageC tiers: 32-entity cap demotes instead of exceeding budget");
+check(VisibleAiDirector::tierFor(["distance"=>30,"tps"=>20,"fullEntitiesNow"=>40])!=="full",
+    "stageC tiers: 40-entity cap demotes instead of exceeding budget");
 check(VisibleAiDirector::tierFor(["distance"=>100,"tps"=>20,"fullEntitiesNow"=>0])==="client_only",
     "stageC tiers: visible-but-far is client-only visual, not a ticking entity");
 

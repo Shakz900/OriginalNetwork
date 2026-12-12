@@ -289,11 +289,11 @@ check(VisibleAiDirector::tierFor(["distance" => 10, "inFight" => true, "fullEnti
 check(VisibleAiDirector::tierFor(["distance" => 10, "inFight" => true, "inVisibleDerp" => true, "tps" => 10.0, "fullEntitiesNow" => 32]) === "full", "visible AI: derp PvP in front of a player is never degraded");
 check(VisibleAiDirector::tierFor(["distance" => 200, "tps" => 20.0]) === "simulated", "visible AI: far-away AI stays simulated data");
 check(VisibleAiDirector::tierFor(["distance" => 100, "isStaticNpc" => true]) === "client_only", "visible AI: an idle NPC in view is a packet-only visual");
-check(VisibleAiDirector::tierFor(["distance" => 10, "tps" => 10.0, "fullEntitiesNow" => 32]) === "client_only", "visible AI: at critical TPS a nearby non-fighter drops to client-only");
+check(VisibleAiDirector::tierFor(["distance" => 10, "tps" => 10.0, "fullEntitiesNow" => 40]) === "client_only", "visible AI: at critical TPS a nearby non-fighter drops to client-only");
 check(VisibleAiDirector::tierFor(["distance" => 200, "tps" => 10.0]) === "simulated", "visible AI: at critical TPS far AI is shed first");
 check(VisibleAiDirector::thinkSlot(21) === 1 && VisibleAiDirector::shouldThink(21, 41) && !VisibleAiDirector::shouldThink(21, 42), "visible AI: thinking is staggered one tick in twenty per AI");
 check(VisibleAiDirector::tpsGuardState(20.0) === "normal" && VisibleAiDirector::tpsGuardState(17.0) === "medium" && VisibleAiDirector::tpsGuardState(14.0) === "critical", "visible AI: TPS guard states at 18 and 15");
-check(VisibleAiDirector::fullEntityBudget(20.0) === 32 && VisibleAiDirector::fullEntityBudget(17.0) === 16 && VisibleAiDirector::fullEntityBudget(14.0) === 8, "visible AI: FULL entity budget halves at medium TPS, 8 at critical");
+check(VisibleAiDirector::fullEntityBudget(20.0) === 40 && VisibleAiDirector::fullEntityBudget(17.0) === 20 && VisibleAiDirector::fullEntityBudget(14.0) === 8, "visible AI: FULL entity budget halves at medium TPS, 8 at critical");
 
 // ---- Tick budget ----
 $budget = new TickBudget(1000.0);
