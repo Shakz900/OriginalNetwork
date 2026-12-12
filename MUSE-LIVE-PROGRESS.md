@@ -338,3 +338,23 @@ Fix-all implementations:
    acceptance). Builder PHAR 4,246,437 bytes, SHA-256
    28329a7d7cf3f2e2a024c870b74b7aaaaae3fb26afde122d2928398ebcfc9b6d
    (parent rebuilds for cross-check). Live Bedrock NOT verified.
+
+## 2026-12-12 ~11:30-13:40 GMT — G-Set tuning / max spec / loot / owner grant
+
+- Shaakir: few G-Sets per member by day 5-6, strive fully maxed,
+  looted sets/weapons AH premium / faction chest / leader offer
+  (choice, not automatic), heroic purple only atop orange with few
+  purples in SOTW, max spec 14-16 slots from screenshots, widen
+  tiered sim, Void2Steps every cosmic set maxed on next join.
+- Implemented: TUNING cadence sim=live (envoy 1800s/24 chests, boss
+  + KOTH hourly), multi-piece enchanted loot (phase-capped, heroic
+  drops day 2+ minority), spawner throughput, elite/ultimate book
+  preference, roster-wide enchanting 3/member/visit + spares,
+  spare-set assembly, objective ladder to fully maxed, group loot
+  disposition + AH bundles, MAX_SPEC/finalEnchants, VisibleAiDirector
+  FULL 96 / ghost 192 blocks caps 40/160, OwnerGrantService 47 items
+  idempotent PV-first. Detail: docs/GSET-TUNING-2026-12-12.md.
+- Sim (main seed): day 5 G/member median 1 mean 1.15, day 6 median 1
+  mean 1.80, day 7 median 2 mean 2.56; fully maxed 0 by day 7
+  (continuing grind); money conserved, betrayals 0 genuine.
+  Live Bedrock NOT done.

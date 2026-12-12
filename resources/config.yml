@@ -369,3 +369,10 @@ escrow:
 
 storage:
   database: "network.sqlite"
+
+standing-factions:
+  # Player who owns Hoxton (standing diplomacy binds to this name).
+  owner-name: "Void2Steps"
+  # One-time next-join grant: fully maxed G-Set of every cosmic set
+  # plus max sword/axe/god bow into PVs/inventory (idempotent).
+  owner-grant: true

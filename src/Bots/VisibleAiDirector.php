@@ -26,7 +26,7 @@ namespace Network\Core\Bots;
  *
  * Caps (measured targets — see docs/PERFORMANCE-2026-12-11.md; the live
  * layer measures real tick time and lowers the FULL cap if the server
- * cannot hold 20 TPS): at most 32 FULL entities, at most 120
+ * cannot hold 20 TPS): at most 40 FULL entities, at most 160
  * client-only visuals, the remaining ~150+ AI simulated.
  *
  * Derp PvP priority (2026-12-11 13:06 GMT): a derp fight in front of a
@@ -39,15 +39,15 @@ namespace Network\Core\Bots;
  * Pure logic, covered by tests/chunk2.php.
  */
 final class VisibleAiDirector{
-    public const MAX_FULL_ENTITIES = 32;
-    public const MAX_CLIENT_ONLY = 120;
+    public const MAX_FULL_ENTITIES = 40;
+    public const MAX_CLIENT_ONLY = 160;
     /** Below 18 TPS the guard starts shedding; below 15 it sheds hard. */
     public const TPS_MEDIUM = 18.0;
     public const TPS_CRITICAL = 15.0;
     /** An AI within this distance of a real player gets a FULL entity. */
-    public const FULL_ENTITY_DISTANCE = 64.0;
+    public const FULL_ENTITY_DISTANCE = 96.0;  // 6 chunks (widened 2026-12-12: bases sit 90-140 blocks out, 64 meant spawn saw almost nobody FULL)
     /** An AI within this distance is visible enough for a client-only NPC. */
-    public const CLIENT_ONLY_DISTANCE = 128.0;
+    public const CLIENT_ONLY_DISTANCE = 192.0; // 12 chunks
     /** Think slots: one tick in twenty per AI. */
     public const THINK_SLOTS = 20;
 

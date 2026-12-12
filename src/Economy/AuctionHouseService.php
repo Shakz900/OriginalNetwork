@@ -262,11 +262,45 @@ final class AuctionHouseService{
 
     /** Registry piece back to stored on cancel/expiry (no physical duplicate). */
     private function registryReturn(array $listing, string $event) : bool{
-        $pieceId = $listing["piece_id"] ?? null;
-        if(!is_string($pieceId) || $pieceId === ""){ return false; }
         $lifecycle = $this->plugin->getAiLifecycle();
-        if($lifecycle === null || $lifecycle->piece($pieceId) === null){ return false; }
-        return $lifecycle->transitionPiece($pieceId, "stored", null, time(), $event);
+        if($lifecycle === null){ return false; }
+        $ids = $listing["piece_ids"] ?? null;
+        if(!is_array($ids) || $ids === []){
+            $pieceId = $listing["piece_id"] ?? null;
+            $ids = is_string($pieceId) && $pieceId !== "" ? [$pieceId] : [];
+        }
+        $any = false;
+        foreach($ids as $pieceId){
+            if(is_string($pieceId) && $lifecycle->piece($pieceId) !== null){
+                $any = $lifecycle->transitionPiece($pieceId, "stored", null, time(), $event) || $any;
+            }
+        }
+        return $any;
+    }
+
+    /**
+     * List a looted complete set / weapon bundle as ONE premium AH
+     * listing (Shaakir 2026-12-12): every registry piece travels
+     * with the listing and transfers together on sale; cancel/expiry
+     * returns every piece. No duplication: pieces are "listed" in
+     * the registry for the whole listing lifetime.
+     *
+     * @param Item[] $items @param string[] $pieceIds
+     */
+    public function listBundleForFaction(string $factionId, string $factionName,
+        array $items, int $price, array $pieceIds, string $label,
+        ?string $originalOwner = null) : ?int{
+        if($items === [] || $price < 1){ return null; }
+        $first = $this->listForFaction($factionId, $factionName, $items[0], $price,
+            $pieceIds[0] ?? null);
+        if($first === null){ return null; }
+        $this->state["listings"][$first]["item_name"] = $label;
+        $this->state["listings"][$first]["bundle_items"] = array_map(
+            static fn($it) => ItemCodec::encode($it), $items);
+        $this->state["listings"][$first]["piece_ids"] = array_values($pieceIds);
+        $this->state["listings"][$first]["original_owner"] = $originalOwner;
+        $this->save();
+        return $first;
     }
 
     /** AI faction cancels its own listing; registry piece returns to stored, other items to gear chest. */
@@ -360,13 +394,26 @@ final class AuctionHouseService{
             $buyer->sendMessage("§cSale failed; you were refunded.");
             return;
         }
-        $pieceId = $listing["piece_id"] ?? null;
-        if(is_string($pieceId) && $pieceId !== ""){
-            $this->plugin->getAiLifecycle()?->transferPiece($pieceId,
+        $bundleIds = $listing["piece_ids"] ?? null;
+        if(!is_array($bundleIds) || $bundleIds === []){
+            $pieceId = $listing["piece_id"] ?? null;
+            $bundleIds = is_string($pieceId) && $pieceId !== "" ? [$pieceId] : [];
+        }
+        foreach($bundleIds as $pieceId){
+            $this->plugin->getAiLifecycle()?->transferPiece((string)$pieceId,
                 "player:" . $buyer->getUniqueId()->toString(), "sold",
                 $buyer->getUniqueId()->toString(), time(), "ah_sale_to_player");
         }
-        $leftovers = $buyer->getInventory()->addItem($item);
+        $giveItems = [$item];
+        if(is_array($listing["bundle_items"] ?? null)){
+            $giveItems = [];
+            foreach($listing["bundle_items"] as $encoded){
+                $decoded = ItemCodec::decode($encoded);
+                if($decoded !== null){ $giveItems[] = $decoded; }
+            }
+            if($giveItems === []){ $giveItems = [$item]; }
+        }
+        $leftovers = $buyer->getInventory()->addItem(...$giveItems);
         foreach($leftovers as $leftover){
             $buyer->getWorld()->dropItem($buyer->getPosition(), $leftover);
         }
@@ -421,16 +468,21 @@ final class AuctionHouseService{
         $chest = $this->plugin->getFactionGearChest();
         $delivered = false;
         if($paid){
-            $pieceId = $listing["piece_id"] ?? null;
+            $bundleIds = $listing["piece_ids"] ?? null;
+            if(!is_array($bundleIds) || $bundleIds === []){
+                $pieceId = $listing["piece_id"] ?? null;
+                $bundleIds = is_string($pieceId) && $pieceId !== "" ? [$pieceId] : [];
+            }
             $lifecycle = $this->plugin->getAiLifecycle();
-            if(is_string($pieceId) && $pieceId !== "" && $lifecycle !== null
-                && $lifecycle->piece($pieceId) !== null){
-                // Exact registry piece transfers + strategic distribution;
-                // no physical duplicate enters the gear chest.
-                $delivered = $lifecycle->transferPiece($pieceId, $factionId, "stored", null,
-                    time(), "ah_sale_to_faction");
-                if($delivered){
-                    $campaign->distributeRegistryPiece($factionId, $pieceId, time());
+            if($bundleIds !== [] && $lifecycle !== null
+                && $lifecycle->piece((string)$bundleIds[0]) !== null){
+                // Exact registry pieces transfer together (bundle) +
+                // strategic distribution; no physical duplicate.
+                $delivered = true;
+                foreach($bundleIds as $pieceId){
+                    $delivered = $lifecycle->transferPiece((string)$pieceId, $factionId,
+                        "stored", null, time(), "ah_sale_to_faction") && $delivered;
+                    $campaign->distributeRegistryPiece($factionId, (string)$pieceId, time());
                 }
             }else{
                 $key = \Network\Core\Gear\CosmicItemFactory::keyOf($item);

@@ -57,52 +57,100 @@ final class EnchantmentKnowledge{
             ["id" => "cringe", "level" => 1],
         ],
         "helmet" => [
+            ["id" => "valor", "level" => 5],
+            ["id" => "martyr_valor", "level" => 4],
+            ["id" => "armored", "level" => 4],
+            ["id" => "paladin_armored", "level" => 4],
+            ["id" => "tank", "level" => 4],
+            ["id" => "reinforced_tank", "level" => 4],
             ["id" => "implants", "level" => 3],
             ["id" => "alien_implants", "level" => 3],
-            ["id" => "drunk", "level" => 4],
+            ["id" => "deathbringer", "level" => 3],
+            ["id" => "planetary_deathbringer", "level" => 3],
             ["id" => "destruction", "level" => 5],
+            ["id" => "drunk", "level" => 4],
+            ["id" => "clarity", "level" => 3],
             ["id" => "death_god", "level" => 3],
             ["id" => "resilience", "level" => 4],
-            ["id" => "smoke_bomb", "level" => 8],
             ["id" => "ender_shift", "level" => 3],
-            ["id" => "chain_lifesteal", "level" => 5],
-            ["id" => "soul_siphon", "level" => 4],
+            ["id" => "angelic", "level" => 5],
+            ["id" => "leadership", "level" => 5],
+            ["id" => "horrify", "level" => 4],
         ],
         "chestplate" => [
+            ["id" => "guardians", "level" => 10],
+            ["id" => "obsidian_guardians", "level" => 10],
+            ["id" => "enchant_reflect", "level" => 10],
+            ["id" => "heroic_enchant_reflect", "level" => 10],
+            ["id" => "aegis", "level" => 6],
+            ["id" => "holy_aegis", "level" => 6],
+            ["id" => "valor", "level" => 5],
+            ["id" => "martyr_valor", "level" => 5],
+            ["id" => "armored", "level" => 4],
+            ["id" => "paladin_armored", "level" => 4],
+            ["id" => "tank", "level" => 4],
+            ["id" => "reinforced_tank", "level" => 4],
+            ["id" => "overload", "level" => 3],
+            ["id" => "godly_overload", "level" => 3],
             ["id" => "diminish", "level" => 6],
             ["id" => "vengeful_diminish", "level" => 3],
             ["id" => "blood_lust", "level" => 6],
-            ["id" => "overload", "level" => 3],
-            ["id" => "godly_overload", "level" => 3],
-            ["id" => "aegis", "level" => 6],
-            ["id" => "tank", "level" => 4],
-            ["id" => "armored", "level" => 4],
-            ["id" => "enchant_reflect", "level" => 10],
-            ["id" => "ghost", "level" => 3],
-            ["id" => "deathbringer", "level" => 3],
-            ["id" => "creeper_armor", "level" => 3],
+            ["id" => "blood_link", "level" => 5],
+            ["id" => "angelic", "level" => 5],
+            ["id" => "shockwave", "level" => 5],
+            ["id" => "curse", "level" => 5],
+            ["id" => "mark_of_the_beast", "level" => 6],
+            ["id" => "demonic_gateway", "level" => 6],
+            ["id" => "discombobulate", "level" => 1],
         ],
         "leggings" => [
-            ["id" => "exterminator", "level" => 3],
-            ["id" => "lifebloom", "level" => 5],
-            ["id" => "nutrition", "level" => 3],
-            ["id" => "plague_carrier", "level" => 8],
+            ["id" => "lucky", "level" => 10],
+            ["id" => "infinite_luck", "level" => 5],
+            ["id" => "valor", "level" => 5],
+            ["id" => "martyr_valor", "level" => 5],
+            ["id" => "armored", "level" => 4],
+            ["id" => "paladin_armored", "level" => 4],
+            ["id" => "tank", "level" => 4],
+            ["id" => "reinforced_tank", "level" => 4],
+            ["id" => "creeper_armor", "level" => 3],
+            ["id" => "custom_creeper_armor", "level" => 3],
+            ["id" => "ghost", "level" => 3],
+            ["id" => "ghostly_ghost", "level" => 3],
+            ["id" => "cactus", "level" => 2],
+            ["id" => "mighty_cactus", "level" => 2],
+            ["id" => "hardened", "level" => 3],
+            ["id" => "soul_hardened", "level" => 3],
+            ["id" => "leadership", "level" => 5],
+            ["id" => "sticky", "level" => 8],
+            ["id" => "angelic", "level" => 5],
+            ["id" => "obsidianshield", "level" => 1],
+            ["id" => "rot_and_decay", "level" => 10],
             ["id" => "tombstone", "level" => 10],
-            ["id" => "epidemic_carrier", "level" => 8],
+            ["id" => "poltergeist", "level" => 3],
         ],
         "boots" => [
+            ["id" => "undead_ruse", "level" => 10],
+            ["id" => "robotic_ruse", "level" => 10],
+            ["id" => "valor", "level" => 5],
+            ["id" => "martyr_valor", "level" => 5],
+            ["id" => "armored", "level" => 4],
+            ["id" => "paladin_armored", "level" => 4],
             ["id" => "metaphysical", "level" => 4],
             ["id" => "polymorphic_metaphysical", "level" => 4],
+            ["id" => "tank", "level" => 4],
+            ["id" => "reinforced_tank", "level" => 4],
             ["id" => "rocket_escape", "level" => 3],
             ["id" => "guided_rocket_escape", "level" => 3],
-            ["id" => "ender_walker", "level" => 5],
-            ["id" => "gears", "level" => 3],
-            ["id" => "anti_gravity", "level" => 3],
-            ["id" => "springs", "level" => 3],
-            ["id" => "valor", "level" => 5],
             ["id" => "enlighted", "level" => 3],
-            ["id" => "clarity", "level" => 3],
+            ["id" => "divine_enlighted", "level" => 3],
+            ["id" => "dodge", "level" => 5],
             ["id" => "ethereal_dodge", "level" => 1],
+            ["id" => "lucky", "level" => 10],
+            ["id" => "angelic", "level" => 5],
+            ["id" => "ender_walker", "level" => 5],
+            ["id" => "anti_gravity", "level" => 3],
+            ["id" => "permafrost", "level" => 6],
+            ["id" => "horrify", "level" => 4],
         ],
         "sword" => [
             ["id" => "assassin", "level" => 5],
@@ -134,6 +182,32 @@ final class EnchantmentKnowledge{
         ],
     ];
 
+    /**
+     * Fully-maxed spec (Shaakir screenshots 2026-12-12 11:34 GMT,
+     * docs/reference/gset-*-2026-12-12.jpg): 14-16 enchant slots per
+     * piece (Enchantment Orb [+5]/[+6]/[+7] on a 9-slot base),
+     * ~12-15 custom enchants per piece at screenshot levels, plus
+     * Armor/Anti M-Kit crystals, masks (helmet), belt (leggings),
+     * amulet+backpack (chestplate), item mods, HOLY / SEMI CORRUPTED
+     * states. Armour GOD_SETS above are those builds in build order:
+     * orange (legendary) base first, heroic (purple) only after its
+     * base is on the piece (11:35 GMT) — SOTW sets are mostly orange,
+     * purple count grows over days. Every named screenshot enchant
+     * exists in the 230 catalogue (verified 2026-12-12; "Paladin" =
+     * paladin_armored, "Obsidianshield" one word, "Mark of Beast" =
+     * mark_of_the_beast).
+     */
+    public const MAX_SPEC = [
+        "helmet" => ["slots" => 14, "orb_bonus" => 5, "enchants" => 12,
+            "extras" => ["mask", "item_mod", "armor_crystal", "anti_mkit_crystal"]],
+        "chestplate" => ["slots" => 16, "orb_bonus" => 7, "enchants" => 16,
+            "extras" => ["amulet", "backpack", "armor_crystal"]],
+        "leggings" => ["slots" => 15, "orb_bonus" => 6, "enchants" => 14,
+            "extras" => ["belt", "armor_crystal"]],
+        "boots" => ["slots" => 14, "orb_bonus" => 5, "enchants" => 14,
+            "extras" => ["item_mod", "armor_crystal", "anti_mkit_crystal"]],
+    ];
+
     /** Enchants the wiki calls "stackable" (the effect stacks with itself/levels). */
     public const STACKABLE = ["angelic", "armored", "heavy", "marksman", "martyr_valor"];
 
@@ -145,6 +219,29 @@ final class EnchantmentKnowledge{
         "deep_wounds" => ["bleed", "bloody_deep_wounds"],
         "bloody_deep_wounds" => ["bleed", "deep_wounds"],
     ];
+
+    /**
+     * Enchants actually ON a finished piece: heroic (purple) replaces
+     * its orange base, so bases with a heroic successor in the build
+     * are omitted. Counts match MAX_SPEC slots (helmet 14, chestplate
+     * 16, leggings 15, boots 14).
+     *
+     * @return array<string,int> id => level
+     */
+    public static function finalEnchants(string $kind) : array{
+        $target = self::targetFor($kind);
+        $heroicBases = [];
+        foreach($target as $want){
+            $base = CosmicEnchantItemCodec::HEROIC_BASE[(string)$want["id"]] ?? null;
+            if($base !== null){ $heroicBases[$base[0]] = true; }
+        }
+        $out = [];
+        foreach($target as $want){
+            if(isset($heroicBases[(string)$want["id"]])){ continue; }
+            $out[(string)$want["id"]] = (int)$want["level"];
+        }
+        return $out;
+    }
 
     /** Canonical god set for an item kind (helmet/chestplate/leggings/boots/sword/axe/bow), or [] for other kinds. */
     public static function targetFor(string $kind) : array{

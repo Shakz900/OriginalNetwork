@@ -290,3 +290,16 @@ Fix-all implementations:
    acceptance). Builder PHAR 4,246,437 bytes, SHA-256
    28329a7d7cf3f2e2a024c870b74b7aaaaae3fb26afde122d2928398ebcfc9b6d
    (parent rebuilds for cross-check). Live Bedrock NOT verified.
+
+## G-Set tuning pass (2026-12-12 11:30-13:40 GMT)
+
+IMPLEMENTED + AUTOMATED-TESTED (stage-d/full suite, see
+docs/GSET-TUNING-2026-12-12.md and regenerated
+docs/SIM-7DAY-REPORT-2026-12-12.md): few G-Sets/member by day 5-6
+(day 6 median 1, mean 1.80; day 7 median 2, mean 2.56), fully-maxed objective ladder (0 maxed
+by day 7, honest), heroic-on-orange enforced + purple scarcity,
+looted bundle AH/chest/leader disposition, tiered sim FULL 96 /
+ghost 192 blocks, owner grant 47 maxed items one-time idempotent.
+AXOLOTL-LOAD-TESTED: pending parent phar/load rerun.
+LIVE-BEDROCK-VERIFIED: NOT DONE (owner grant, tiered visibility and
+all tuning need Shaakir's server + client).
