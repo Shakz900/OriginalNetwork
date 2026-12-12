@@ -263,6 +263,15 @@ final class JackpotService{
         if($d === null || ($d["paid"] ?? false)){ return; }
         $winnerKey = (string)$d["winner"];
         $prize = (int)$d["prize"];
+        // EXPLOIT FIX (2.4): record paid + persist BEFORE crediting.
+        // A crash between credit and save previously replayed the prize
+        // on resume (double-pay). At-most-once: a crash in the tiny
+        // window after this save loses the prize rather than duping it.
+        $d["paid"] = true;
+        $d["paidAt"] = time();
+        $this->state["draws"][] = $d;
+        $this->state["drawing"] = null;
+        $this->save();
         if($prize > 0){
             if(str_starts_with($winnerKey, "faction:")){
                 ($this->creditFaction)(substr($winnerKey, 8), $prize);
@@ -270,11 +279,6 @@ final class JackpotService{
                 ($this->creditPlayer)(substr($winnerKey, 7), $prize);
             }
         }
-        $d["paid"] = true;
-        $d["paidAt"] = time();
-        $this->state["draws"][] = $d;
-        $this->state["drawing"] = null;
-        $this->save();
     }
 
     /**

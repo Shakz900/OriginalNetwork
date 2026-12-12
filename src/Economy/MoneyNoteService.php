@@ -64,13 +64,25 @@ final class MoneyNoteService{
         return $item;
     }
 
-    /** Value of a money note, or null when the item is not a note. */
+    /**
+     * Value of a money note, or null when the item is not a note.
+     * EXPLOIT FIX (2.4): the issued ledger is authoritative — a cloned
+     * note with tampered NBT amount redeems only the issued amount.
+     */
     public function value(Item $item) : ?int{
         if($item->isNull()){ return null; }
         $serial = $item->getNamedTag()->getString("moneyNoteSerial", "");
         $amount = $item->getNamedTag()->getInt("moneyNoteAmount", 0);
         if($serial === "" || $amount < 1){ return null; }
+        $issued = $this->state["issued"][$serial] ?? null;
+        if(is_array($issued)){ return (int)($issued["amount"] ?? 0) >= 1 ? (int)$issued["amount"] : null; }
         return $amount;
+    }
+    /** True when item NBT amount disagrees with the issued ledger. */
+    public function isTampered(Item $item) : bool{
+        $serial = $this->serialOf($item);
+        if($serial === null || !isset($this->state["issued"][$serial])){ return false; }
+        return $item->getNamedTag()->getInt("moneyNoteAmount", 0) !== (int)$this->state["issued"][$serial]["amount"];
     }
 
     public function serialOf(Item $item) : ?string{

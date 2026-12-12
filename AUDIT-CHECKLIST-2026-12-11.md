@@ -137,3 +137,13 @@ reputation, visible-AI polish, performance pass. Full detail in
 - [x] FIXED: API regressions found by the re-run server load test (F39 ClosureTask missing import; F40 PlayerTeleportEvent removed in 5.51.3 — EntityTeleportEvent + pearl-hit matching in StrongholdService + ArcadeListener; F41 PlayerCommandPreprocessEvent removed — CommandEvent in EndRulesListener; F42 BlockPlaceEvent::getBlock() removed — transaction blocks in SpawnerStackListener). PHPStan level 5 vs real phar: 277 errors, 0 unknown-class / 0 undefined-method (gate: 272). Two dead properties removed (Main::$aiJackpotRules, EndRulesListener::$plugin).
 - [x] Tests: `php tests/run.php` 1158 PASS, 0 fail (989 base + 169 chunk-2); PHPUnit 29 tests / 113 assertions OK on PHP 8.4.28. Server load test re-run: see docs/PERFORMANCE-2026-12-11.md §3.
 - [ ] Live Bedrock verification: NOT DONE — everything in this section needs Shaakir's Windows server + Bedrock client. Recorded as unverified, never claimed.
+
+## Checkpoint 2.3/2.4 addendum — 2026-12-12
+- [x] Warfare roles/prep/failed-raid/losing/retaliation/peaceTerms/task reports — CODE COMPLETE / TESTS PASSING (checkpoint23, scenario B).
+- [x] AI cannon operation — CODE COMPLETE / TESTS PASSING (fireAiCannon, Raid Status, stockpile cost; Axolotl-verified blocks).
+- [x] Engineering + espionage/counterintel — CODE COMPLETE / TESTS PASSING (checkpoint23).
+- [x] Practice adaptation + 10v10 + global 44 HP + practice->faction XP — CODE COMPLETE / TESTS PASSING (scenario G).
+- [x] Events SOTW-EOTW evaluation — CODE COMPLETE / TESTS PASSING; scenarios C/F market competition.
+- [x] Exploit fixes — money-note NBT tamper, jackpot crash double-pay, AH AI-supply cap; leader succession; persistence .bak recovery/schema/idempotency (checkpoint24).
+- [x] Ledger reconciled — WISHLIST-CHECKLIST.md §11, stale 44HP/10v10/progression lines corrected.
+- [ ] Live Bedrock verification: NOT DONE — needs Shaakir's Windows server + Bedrock client.

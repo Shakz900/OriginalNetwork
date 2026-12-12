@@ -11,8 +11,8 @@ use InvalidArgumentException;
  * larger team modes). Pure rules so the sizes, rosters and spawn
  * geometry are unit-testable without a server.
  *
- * PLUGIN DECISION: bot team battles ship at 5v5 and 6v6 only.
- * 10v10 is NOT shipped for the bot arena:
+ * UPDATE 2.3 (Shaakir): 10v10 ships in the bot arena with compressed
+ * spawn spacing (1.6) and full role rosters. Earlier decision was:
  * - The bot arena (PracticeArenaBuilder::buildPractice) is a single
  *   25x25 floor. Ten fighters a side at the 2-block spawn spacing
  *   need spawn rows at z -9..+9, which sit on top of the gold spawn
@@ -30,7 +30,7 @@ use InvalidArgumentException;
 final class TeamSizeRules{
 
     /** Team sizes the bot arena supports (players per side). */
-    public const ALLOWED_TEAM_SIZES = [5, 6];
+    public const ALLOWED_TEAM_SIZES = [5, 6, 10];
 
     public const DEFAULT_TEAM_SIZE = 5;
 
@@ -47,14 +47,8 @@ final class TeamSizeRules{
         if(self::isSupported($teamSize)){
             return $teamSize;
         }
-        if($teamSize === 10){
-            throw new InvalidArgumentException(
-                "10v10 is not available in the bot arena: the 25x25 arena cannot fit 20 fighters " .
-                "(spawn rows would sit on the spawn pads). Run a 10v10 as a temporary faction war instead (/f testwar)."
-            );
-        }
         throw new InvalidArgumentException(
-            "Unsupported team size " . $teamSize . ". Bot team battles support 5v5 and 6v6."
+            "Unsupported team size " . $teamSize . ". Bot team battles support 5v5, 6v6 and 10v10."
         );
     }
 
@@ -67,9 +61,11 @@ final class TeamSizeRules{
      */
     public static function allyRoles(int $teamSize) : array{
         self::requireSupported($teamSize);
-        return $teamSize === 6
-            ? [BotRole::ATTACKER, BotRole::ARCHER, BotRole::DEFENDER, BotRole::SUPPORT, BotRole::TANK]
-            : [BotRole::ATTACKER, BotRole::DEFENDER, BotRole::SUPPORT, BotRole::TANK];
+        return match($teamSize){
+            10 => [BotRole::ATTACKER, BotRole::ATTACKER, BotRole::ARCHER, BotRole::ARCHER, BotRole::DEFENDER, BotRole::DEFENDER, BotRole::SUPPORT, BotRole::SUPPORT, BotRole::TANK],
+            6 => [BotRole::ATTACKER, BotRole::ARCHER, BotRole::DEFENDER, BotRole::SUPPORT, BotRole::TANK],
+            default => [BotRole::ATTACKER, BotRole::DEFENDER, BotRole::SUPPORT, BotRole::TANK],
+        };
     }
 
     /**
@@ -80,9 +76,11 @@ final class TeamSizeRules{
      */
     public static function enemyRoles(int $teamSize) : array{
         self::requireSupported($teamSize);
-        return $teamSize === 6
-            ? [BotRole::ATTACKER, BotRole::ARCHER, BotRole::ATTACKER, BotRole::DEFENDER, BotRole::SUPPORT, BotRole::TANK]
-            : [BotRole::ATTACKER, BotRole::ARCHER, BotRole::DEFENDER, BotRole::SUPPORT, BotRole::TANK];
+        return match($teamSize){
+            10 => [BotRole::ATTACKER, BotRole::ATTACKER, BotRole::ATTACKER, BotRole::ARCHER, BotRole::ARCHER, BotRole::DEFENDER, BotRole::DEFENDER, BotRole::SUPPORT, BotRole::SUPPORT, BotRole::TANK],
+            6 => [BotRole::ATTACKER, BotRole::ARCHER, BotRole::ATTACKER, BotRole::DEFENDER, BotRole::SUPPORT, BotRole::TANK],
+            default => [BotRole::ATTACKER, BotRole::ARCHER, BotRole::DEFENDER, BotRole::SUPPORT, BotRole::TANK],
+        };
     }
 
     /**
@@ -92,6 +90,9 @@ final class TeamSizeRules{
      * clear of the gold spawn pads at z +/-9.
      */
     public static function spawnOffset(int $index, int $count) : float{
-        return ($index - ($count - 1) / 2.0) * 2.0;
+        // 10v10 compresses spacing so spawn rows stay inside the arena
+        // and clear of the gold pads at z +/-9 (max offset 7.2).
+        $spacing = $count >= 9 ? 1.6 : 2.0;
+        return ($index - ($count - 1) / 2.0) * $spacing;
     }
 }

@@ -1104,6 +1104,18 @@ final class BotTeamMatchService{
         $player=$match["player"];
         if($player->isConnected()){
             if($message!==""){$player->sendMessage($message);}
+            // Practice -> Factions progression (2.3): team-battle result
+            // feeds the player's faction XP (win more than loss), so the
+            // two halves of the network progress together.
+            if(!($match["temporaryFactionWar"]??false)){
+                $faction=$this->plugin->getDatabase()->getFactionForPlayer($player->getUniqueId()->toString());
+                $factionId=is_array($faction)?(string)($faction["faction_id"]??""):"";
+                if($factionId!==""){
+                    $xp=$won?25*(int)($match["teamSize"]??5):5*(int)($match["teamSize"]??5);
+                    $this->plugin->getFactionProgression()->addXp($factionId,$xp,($won?"won":"played")." ".($match["teamSize"]??5)."v".($match["teamSize"]??5)." practice");
+                    $player->sendMessage("§7Your faction gained §f".$xp." XP §7from practice.");
+                }
+            }
             if($won && !($match["temporaryFactionWar"]??false)){
                 $player->sendMessage("§7Difficulty: §f".strtoupper($match["difficulty"]->value)." §8| §7Run it back with §f/practice team ".$match["difficulty"]->value);
             }

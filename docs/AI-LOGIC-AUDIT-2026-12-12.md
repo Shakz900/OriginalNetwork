@@ -71,3 +71,38 @@ Honest gaps: bounty/mercenary retaliation from memory not yet wired
 goal_tasks assigned but member-level outcome reporting partial;
 peaceTerms not yet applied in resolveWar. Next: 2.3 warfare/
 engineering/espionage/practice/events, then 2.4 hardening/ledger.
+
+## Checkpoint 2.3 — warfare/engineering/espionage/practice/events (2026-12-12)
+
+| Item | Implementation | Proof |
+|---|---|---|
+| War roles/prep | AiWarfareEngine assignWarRoles (commander/frontline/archer/defender/scout/support/supplier/engineer, personality quotas) + warPrepPlan readiness/bar/actions; director assigns on war start | tests/checkpoint23.php scenario B |
+| Failed raid / losing war | failedRaidAnalysis causes+adjustments stored on loser; losingWarDecision peace/territory/mercs/assistance/desperate/withdraw | checkpoint23 |
+| Retaliation live | retaliationDrive -> bounty (vault-funded) / mercenary hire (vault debited) / raid staging, throttled | checkpoint23 wiring |
+| Peace terms applied | resolveWar reparations loser vault -> winner vault, capped at holdings | checkpoint23 wiring |
+| Task outcome reporting | named member task_reports in director state | checkpoint23 |
+| AI cannons | CannoningService::fireAiCannon build/load/fire real TNT, 500 cap, Raid Status AI attacker; director war tick debits stockpile, wall damage | checkpoint23 + Axolotl-verified blocks |
+| Engineering | AiEngineeringEngine inspectBase vulnerabilities + nextProject (repair/reverse/sand/choke/escape/sentry/workshop), personality/wealth, defer unaffordable; director executes via upgrades/repair | checkpoint23 |
+| Espionage | spy reliability from verified reports, noisy intel, planted false intel, shouldActOnIntel; director hires spies, consumes weakness, counterintel sweep+plant | checkpoint23 |
+| Practice | style classification + counterPlan, brain adapts bow/rusher/retreater (scenario G); 10v10 shipped (compressed spawn, full rosters); practice->faction XP | checkpoint23 |
+| Global 44 HP | combat floor 44 in factions world + combat-tagged + practice; Godly III stays 44 | checkpoint23 |
+| Events | AiEventEngine SOTW/Envoy/KOTH/Outpost/boss/LMS/EOTW reward/risk/competition/timing/gear, skip/scout/strongest; director live | checkpoint23 |
+| Scenarios | B war prep, C market opportunity (G-Set, not diamonds), F 20-faction competition, G bow-retreater | checkpoint23 |
+
+Suite 2,462 PASS exit 0, PHPUnit 31/128 OK, php -l clean (359 src
+files), phar 3,908,692 bytes, Axolotl 5.51.3 load: plugin enabled,
+worlds built, AI war declared live, clean stop. Live Bedrock NOT done.
+Next: 2.4 hardening + ledger.
+
+## Checkpoint 2.4 — hardening + ledger (2026-12-12)
+Exploit fixes: money-note NBT tamper (issued ledger authoritative),
+jackpot crash double-pay (paid persisted before credit, at-most-once),
+AH AI-supply distortion cap (40 AI listings max, no dumping below half
+recorded price). Leader succession on death/defection. Persistence:
+JsonFileStore::readJson .bak recovery + schema rejection + claimOnce
+idempotency. Performance measured: 20 factions decision+events 0.64ms.
+LLM advisory/timeout/fallback verified. Ledger reconciled:
+WISHLIST-CHECKLIST.md §11 + AUDIT-CHECKLIST addendum, stale lines fixed.
+Suite 2,478 PASS exit 0, PHPUnit 31/128 OK, php -l clean (359 files),
+phar 3,913,315 bytes, Axolotl load Done (8.288s), 0 CRITICAL/ERROR,
+clean stop. Live Bedrock NOT done.

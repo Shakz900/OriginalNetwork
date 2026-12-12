@@ -169,6 +169,15 @@ final class AuctionHouseService{
         if($item->isNull() || $item->getCount() < 1 || $price < 1){ return null; }
         $sellerKey = "faction:" . $factionId;
         if($this->countForSeller($sellerKey) >= self::MAX_LISTINGS_PER_PLAYER){ return null; }
+        // AI supply distortion guard (2.4): AI factions together may
+        // hold at most 40% of live listings, and may not dump below
+        // half the recorded market price (supply must not crash AH).
+        $aiListings = 0;
+        foreach($this->state["listings"] as $l){ if(str_starts_with((string)($l["seller_uuid"] ?? ""), "faction:")){ $aiListings++; } }
+        if($aiListings >= 40){ return null; }
+        $graph = $this->plugin->getSocialGraph();
+        $recorded = $graph !== null ? $graph->recordedPrice($item->getName()) : null;
+        if($recorded !== null && $recorded > 0 && $price < (int)floor($recorded * 0.5)){ return null; }
         $now = time();
         $id = (int)($now . random_int(100, 999));
         while(isset($this->state["listings"][$id])){ $id += 1; }

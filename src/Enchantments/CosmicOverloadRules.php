@@ -40,6 +40,8 @@ final class CosmicOverloadRules{
     public const OVERLOAD_HP_PER_LEVEL = 4.0;
     public const GODLY_OVERLOAD_HP_PER_LEVEL = 8.0;
     public const FIVE_VS_FIVE_MAX_HEALTH = 44.0;
+    /** Global combat floor (2.3): 44 HP in every combat context. */
+    public const GLOBAL_COMBAT_MAX_HEALTH = 44.0;
 
     /** @param array<string, int> $armorEnchants id => level, highest per id. */
     public static function overloadBonus(array $armorEnchants) : float{
@@ -54,10 +56,10 @@ final class CosmicOverloadRules{
      * heart) + Overload bonus (0 while Mortal Coil-suppressed), with the
      * 5v5 floor applied when in a match.
      */
-    public static function maxHealth(array $armorEnchants, int $modMaskHearts, bool $inFiveVsFive, bool $overloadSuppressed) : float{
+    public static function maxHealth(array $armorEnchants, int $modMaskHearts, bool $inCombat, bool $overloadSuppressed) : float{
         $max = self::BASE_MAX_HEALTH + 2.0 * $modMaskHearts;
         if(!$overloadSuppressed){ $max += self::overloadBonus($armorEnchants); }
-        if($inFiveVsFive){ $max = max(self::FIVE_VS_FIVE_MAX_HEALTH, $max); }
+        if($inCombat){ $max = max(self::GLOBAL_COMBAT_MAX_HEALTH, $max); }
         return $max;
     }
 

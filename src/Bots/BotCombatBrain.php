@@ -113,6 +113,18 @@ final class BotCombatBrain{
         if(!$state->lineOfSight){
             return BotAction::REPOSITION;
         }
+        // Style adaptation (2.3, scenario G): bow-and-retreat opponent ->
+        // close distance instead of trading at range; rusher -> hold
+        // spacing; retreater -> pressure but never blind-chase far.
+        if($opponent->isBowUser() && $role !== BotRole::ARCHER && $state->distance > 5.0 && $state->healthRatio > 0.40){
+            return BotAction::APPROACH;
+        }
+        if($opponent->isRusher() && $state->distance < 3.0 && $state->healthRatio > 0.35){
+            return BotAction::REPOSITION;
+        }
+        if($opponent->isHabitualRetreater() && $state->distance > 12.0){
+            return BotAction::REPOSITION;
+        }
         // Archer kiting: hold bow range and never walk into sword range.
         if($role === BotRole::ARCHER){
             if($state->distance > 16.0){

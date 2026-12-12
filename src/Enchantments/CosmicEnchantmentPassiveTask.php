@@ -108,7 +108,9 @@ final class CosmicEnchantmentPassiveTask extends Task{
             $maxHealth=CosmicOverloadRules::maxHealth(
                 $enchants,
                 \Network\Core\Gear\CosmicGearCombat::maxHeartsBonus($gearMods,$gearMasks),
-                $this->plugin->getBotTeamMatches()->isBusy($player),
+                $this->plugin->getBotTeamMatches()->isBusy($player)
+                    || ($this->plugin->getCombatTags()?->isTagged($playerKey) ?? false)
+                    || $player->getWorld()->getFolderName() === "factions",
                 CosmicEnchantDispatcher::isOverloadSuppressed($player->getUniqueId()->toString())
             );
             if(abs($player->getMaxHealth()-$maxHealth)>0.01){
