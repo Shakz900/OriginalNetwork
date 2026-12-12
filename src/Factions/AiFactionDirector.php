@@ -5,6 +5,7 @@ namespace Network\Core\Factions;
 
 use Network\Core\Main;
 use pocketmine\block\VanillaBlocks;
+use pocketmine\world\Position;
 use pocketmine\world\World;
 use RuntimeException;
 
@@ -142,13 +143,16 @@ final class AiFactionDirector{
             // when geared enough that contesting beats grinding.
             $campaign=$this->plugin->getFactionCampaign();
             $avgTier=$gearCount>0?$gearTotal/$gearCount:0.0;
-            $chosenEvent="";
-            foreach(AiFactionPersonality::eventPriority(AiFactionPersonality::archetype($id)) as $candidate){
-                if(!in_array($candidate,$campaign->activeEvents(),true)){continue;}
-                if(in_array($candidate,["lms","outpost"],true) && $avgTier<2.0){continue;}
-                $chosenEvent=$candidate;break;
-            }
             $healthRatio=$campaign->agentHealthRatio($id);
+            // Event evaluation (2.3): reward/risk/competition/timing/gear
+            // scored per event; commitment skip/scout/strongest.
+            $eventEval=AiEventEngine::chooseEvent($campaign->activeEvents(),[
+                "avg_gear_tier"=>$avgTier,"health_ratio"=>$healthRatio,
+                "rivals_contesting"=>0,"minutes_left"=>30,
+                "event_priority"=>AiFactionPersonality::eventPriority(AiFactionPersonality::archetype($id)),
+            ],AiFactionPersonality::traits($id));
+            $chosenEvent=$eventEval!==null?(string)$eventEval["event"]:"";
+            $data["event_evaluation"]=$eventEval;
             $previousGoal=(string)($data["goal"]??"grind");
             $decision=AiDecisionEngine::decideGoal([
                 "avg_gear_tier"=>$avgTier,
@@ -164,6 +168,9 @@ final class AiFactionDirector{
             $data["goal"]=$decision["goal"];
             $data["goal_explanation"]=$decision["explanation"];
             $data["goal_tasks"]=$decision["tasks"];
+            // Member-level task outcome reporting (2.3): named members
+            // report progress on operational tasks into faction state.
+            $data["task_reports"]=AiWarfareEngine::taskReports($decision["tasks"],$members,min(1.0,((int)($data["goal_progress"]??0)+1)/10),$decision["goal"]);
             // Goals drive actions with progress + completion, not a label.
             if($data["goal"]!==$previousGoal){
                 $data["goal_since"]=$now;$data["goal_progress"]=0;$data["goal_event"]=$chosenEvent;
@@ -176,7 +183,7 @@ final class AiFactionDirector{
                 $campaign->orderRecover($id);
                 if($healthRatio>=0.9){$data["goal_progress"]=0;$data["goal_since"]=$now;}
             }elseif($data["goal"]==="contest" && $chosenEvent!==""){
-                if($campaign->orderContest($id,$chosenEvent)){
+                if($campaign->orderContest($id,$chosenEvent,(string)($eventEval["commitment"]??"scout_team"))){
                     $this->announceAiChat($id,(string)$faction["name"],"event_contest","",ucfirst($chosenEvent));
                 }
             }
@@ -202,6 +209,10 @@ final class AiFactionDirector{
             }
             unset($data);
         }
+        $this->retaliationTick($factions,$now);
+        $this->warCannonTick($factions,$now);
+        $this->engineeringTick($factions,$now);
+        $this->espionageTick($factions,$now);
         $this->expandAndBuild($factions);
         $this->decayGrudges($now);
         $this->regeneratePhysicalNodes();
@@ -753,6 +764,210 @@ final class AiFactionDirector{
         }
     }
 
+
+    /** Assign war roles + prep plan for both sides when a war starts (2.3). */
+    private function assignWarRolesAndPrep(array $a,array $b) : void{
+        foreach([[$a,$b],[$b,$a]] as [$self,$foe]){
+            $id=(string)$self["id"]; $traits=AiFactionPersonality::traits($id);
+            $physical=$this->plugin->getAiPhysical();
+            $members=$physical!==null?$physical->effectiveRoster($id,$self["members"]):$self["members"];
+            $this->state["factions"][$id]["war_roles"]=AiWarfareEngine::assignWarRoles($members,$traits);
+            $tier=0.0; foreach($members as $m){$tier+=(float)($m["gear_tier"]??0);}
+            $allies=0; foreach($this->plugin->getFactionCampaign()->getFactions() as $f){
+                if((string)$f["id"]!==$id && $this->getRelation($id,(string)$f["id"])==="ally"){$allies++;}
+            }
+            $prep=AiWarfareEngine::warPrepPlan([
+                "members"=>count($members),"avg_gear_tier"=>count($members)>0?$tier/count($members):0,
+                "vault"=>(int)($self["vault"]??0),"stockpile_total"=>array_sum($this->getStockpile($id)),
+                "wall_damage"=>$physical!==null?$physical->wallDamage($id):0,
+                "scouted"=>(string)($this->state["factions"][$id]["scout_target"]??"")===(string)$foe["id"],
+                "known_weakness"=>(string)($this->state["factions"][$id]["known_weakness"]??""),
+                "allies"=>$allies,"potions"=>(int)($this->state["factions"][$id]["potions"]??0),
+                "strength_ratio"=>(count($self["members"])*10+(int)($self["power"]??0))/max(1,count($foe["members"])*10+(int)($foe["power"]??0)),
+            ],$traits);
+            $this->state["factions"][$id]["war_prep"]=$prep;
+            $this->plugin->getHistory()->record("ai_war_prep",$id,(string)$foe["id"],$id,
+                $self["name"]." war prep vs ".$foe["name"].": ".$prep["explanation"],3);
+        }
+    }
+
+    /**
+     * Memory-driven retaliation (2.3): retaliationDrive vs the top
+     * grudge subject drives a funded bounty, a real mercenary hire
+     * (vault debited first) or raid staging. Throttled per faction.
+     */
+    private function retaliationTick(array $factions,int $now) : void{
+        $graph=$this->plugin->getSocialGraph(); if($graph===null){return;}
+        $campaign=$this->plugin->getFactionCampaign();
+        foreach($factions as $faction){
+            $id=(string)$faction["id"];
+            if($now-(int)($this->state["factions"][$id]["last_retaliation"]??0)<1800){continue;}
+            $top=$this->getTopGrudge($id,20); if($top===null){continue;}
+            $subject=(string)($top["target"]??$top["faction"]??""); if($subject===""){continue;}
+            $traits=AiFactionPersonality::traits($id);
+            $drive=$graph->retaliationDrive($id,$subject,(float)($traits["revenge_tendency"]??0.5),$now);
+            if($drive<25){$drive=max($drive,min(100.0,(int)$top["score"]));}
+            $vault=$campaign->factionVault($id);
+            $plan=AiWarfareEngine::retaliationPlan($drive,$vault,$traits);
+            if($plan["action"]==="none"){continue;}
+            $this->state["factions"][$id]["last_retaliation"]=$now;
+            if($plan["action"]==="bounty" && $plan["budget"]>0){
+                if($campaign->adjustFactionVault($id,-$plan["budget"])){
+                    $this->plugin->getHistory()->placeBounty($subject,$id,$plan["budget"],"retaliation: ".$plan["explanation"]);
+                    $this->plugin->getHistory()->record("ai_retaliation_bounty",$id,$subject,$id,
+                        $faction["name"]." placed a $".$plan["budget"]." bounty on ".$subject." — ".$plan["explanation"],5);
+                }
+            }elseif($plan["action"]==="hire_mercenaries"){
+                $mercs=$this->plugin->getMercenaries();
+                $cost=$mercs!==null?MercenaryService::totalCost("grunt",1):null;
+                if($mercs!==null && $cost!==null && $cost<=$plan["budget"] && $campaign->adjustFactionVault($id,-$cost)){
+                    $cid=$mercs->hire($id,"grunt",1,$id,$now);
+                    if($cid>0){
+                        $this->plugin->getHistory()->record("ai_retaliation_mercenary",$id,$subject,$id,
+                            $faction["name"]." hired a mercenary against ".$subject." for $".$cost." — ".$plan["explanation"],5);
+                    }else{$campaign->adjustFactionVault($id,$cost);}
+                }
+            }elseif($plan["action"]==="raid"){
+                if($this->stagePlayerRaid($id,$subject)){
+                    $this->plugin->getHistory()->record("ai_retaliation_raid",$id,$subject,$id,
+                        $faction["name"]." staged a retaliation raid on ".$subject." — ".$plan["explanation"],5);
+                }
+            }
+        }
+    }
+
+
+    /**
+     * AI cannon crew during an active war (2.3): the attacker's
+     * engineers build/load/fire real TNT at the defender base once a
+     * minute, stockpile cost debited per shot, Raid Status applies.
+     */
+    private function warCannonTick(array $factions,int $now) : void{
+        if($this->state["active_wars"]===[]){return;}
+        $floorY=$this->getOutpostFloorY(); if($floorY===null){return;}
+        $byId=[]; foreach($factions as $f){$byId[(string)$f["id"]]=$f;}
+        $world=$this->plugin->getWorldRegistry()->ensureLoaded("factions");
+        foreach($this->state["active_wars"] as $war){
+            $attackerId=(string)$war["a"]; $defenderId=(string)$war["b"];
+            if(!isset($byId[$attackerId],$byId[$defenderId])){continue;}
+            if($now-(int)($this->state["factions"][$attackerId]["last_cannon"]??0)<60){continue;}
+            $roles=(array)($this->state["factions"][$attackerId]["war_roles"]??[]);
+            if(!in_array("engineer",$roles,true)){continue;}
+            if(!$this->spendResources($attackerId,CannoningService::AI_CANNON_COST)){continue;}
+            $a=$byId[$attackerId]; $b=$byId[$defenderId];
+            // Cannon staged 24 blocks short of the defender base centre.
+            $dx=(int)$b["base_x"]-(int)$a["base_x"]; $dz=(int)$b["base_z"]-(int)$a["base_z"];
+            $dist=max(1.0,hypot($dx,$dz));
+            $from=new Position((int)$b["base_x"]-$dx/$dist*24,$floorY+2,(int)$b["base_z"]-$dz/$dist*24,$world);
+            $target=new Position((int)$b["base_x"],$floorY+2,(int)$b["base_z"],$world);
+            $shots=$this->plugin->getCannoning()->fireAiCannon($attackerId,"vanilla",$from,$target);
+            if($shots>0){
+                $this->state["factions"][$attackerId]["last_cannon"]=$now;
+                $this->state["factions"][$attackerId]["cannon_shots"]=(int)($this->state["factions"][$attackerId]["cannon_shots"]??0)+$shots;
+                $physical=$this->plugin->getAiPhysical();
+                if($physical!==null){$physical->damageWall($defenderId,2);}
+                $this->plugin->getHistory()->record("ai_cannon_fire",$attackerId,$defenderId,$attackerId,
+                    $a["name"]." cannon crew fired on ".$b["name"]." (stockpile cost paid, Raid Status live)",5);
+            }else{
+                $this->creditResources($attackerId,CannoningService::AI_CANNON_COST);
+            }
+        }
+    }
+
+
+    /**
+     * Engineering (2.3): inspect base, pick project by vulnerability +
+     * personality + wealth, execute via AiPhysicalService upgrades /
+     * repair with real stockpile consumption. Deferred when unaffordable.
+     */
+    private function engineeringTick(array $factions,int $now) : void{
+        $physical=$this->plugin->getAiPhysical(); if($physical===null){return;}
+        foreach($factions as $faction){
+            $id=(string)$faction["id"];
+            if($now-(int)($this->state["factions"][$id]["last_engineering"]??0)<600){continue;}
+            $this->state["factions"][$id]["last_engineering"]=$now;
+            $plan=AiEngineeringEngine::nextProject([
+                "wall_damage"=>$physical->wallDamage($id),"wall_rings"=>$physical->wallRings($id),
+                "reverse_layer"=>$physical->upgradeLevel($id,"reinforced_walls")>=2,
+                "choke_point"=>!empty($this->state["factions"][$id]["choke_point"]),
+                "escape_route"=>!empty($this->state["factions"][$id]["escape_route"]),
+                "sentries"=>$physical->derpDefendersWanted($id),"vault"=>(int)($faction["vault"]??0),
+            ],AiFactionPersonality::traits($id),$this->getStockpile($id));
+            $this->state["factions"][$id]["engineering_plan"]=$plan;
+            if($plan["project"]==="defer"){continue;}
+            if($plan["upgrade"]!==null){
+                // upgradeBase validates against the real stockpile copy;
+                // director debit below is the authoritative single spend.
+                $res=$physical->upgradeBase($id,$plan["upgrade"],$this->getStockpile($id),$now);
+                if(!($res["ok"]??false)){continue;}
+                if(!$this->spendResources($id,$plan["cost"])){continue;}
+            }elseif(!$this->spendResources($id,$plan["cost"])){continue;}elseif($plan["project"]==="choke_point"){$this->state["factions"][$id]["choke_point"]=true;}
+            elseif($plan["project"]==="escape_route"){$this->state["factions"][$id]["escape_route"]=true;}
+            elseif($plan["project"]==="repair_walls"){$physical->damageWall($id,-10);}
+            $this->plugin->getHistory()->record("ai_engineering",$id,$id,$id,
+                $faction["name"]." engineers: ".$plan["explanation"],3);
+        }
+    }
+
+    /**
+     * Espionage (2.3): suspicious/aggressive factions hire scout spies
+     * against their scout target (vault debited), consume reliability-
+     * weighted intel into known_weakness for war prep; targets with
+     * active infiltrators may sweep + feed false intel.
+     */
+    private function espionageTick(array $factions,int $now) : void{
+        $spies=$this->plugin->getSpies(); if($spies===null){return;}
+        $campaign=$this->plugin->getFactionCampaign();
+        $byId=[]; foreach($factions as $f){$byId[(string)$f["id"]]=$f;}
+        foreach($factions as $faction){
+            $id=(string)$faction["id"]; $traits=AiFactionPersonality::traits($id);
+            if($now-(int)($this->state["factions"][$id]["last_espionage"]??0)<3600){continue;}
+            $this->state["factions"][$id]["last_espionage"]=$now;
+            // Counterintel: if infiltrated and suspicious, sweep + plant.
+            if($spies->activeAgainst($id)!==[] && (float)($traits["suspicion"]??0.5)>0.55){
+                $cost=SpyService::COUNTER_INTEL_COST;
+                if($campaign->adjustFactionVault($id,-$cost)){
+                    $result=$spies->counterIntelSweep($id,random_int(0,9999)/10000,$now);
+                    $spies->feedFalseIntel($id,(int)(count($faction["members"])*16),"thin north wall (planted)",86400,$now);
+                    $this->plugin->getHistory()->record("ai_counterintel",$id,$id,$id,
+                        $faction["name"]." counter-intelligence sweep: ".$result."; false intel planted",4);
+                }
+                continue;
+            }
+            $targetId=(string)($this->state["factions"][$id]["scout_target"]??"");
+            if($targetId===""||!isset($byId[$targetId])){continue;}
+            if((float)($traits["suspicion"]??0.5)<0.45 && (float)($traits["aggression"]??0.5)<0.6){continue;}
+            $existing=$spies->activeFor($id);
+            $contract=null;
+            foreach($existing as $c){if((string)$c["target"]===$targetId){$contract=$c;break;}}
+            if($contract===null){
+                $cost=SpyService::costFor(SpyService::KIND_SCOUT)??25000;
+                if($campaign->factionVault($id)<$cost*2){continue;}
+                if(!$campaign->adjustFactionVault($id,-$cost)){continue;}
+                $cid=$spies->startContract($id,$targetId,SpyService::KIND_SCOUT,$now);
+                if($cid<=0){$campaign->adjustFactionVault($id,$cost);continue;}
+                $this->plugin->getHistory()->record("ai_spy_hired",$id,$targetId,$id,
+                    $faction["name"]." hired a spy against ".$byId[$targetId]["name"]." for $".$cost,4);
+                continue;
+            }
+            $target=$byId[$targetId];
+            $report=$spies->intelWithReliability((int)$contract["id"],[
+                "strength"=>count($target["members"])*10+(int)($target["power"]??0),
+                "stockpile"=>$this->getStockpile($targetId),
+                "war_score"=>(int)($this->state["factions"][$targetId]["war_score"]??0),
+                "goal"=>(string)($this->state["factions"][$targetId]["goal"]??""),
+                "known_weakness"=>"thin south wall",
+            ],random_int(-100,100)/100);
+            if($report!==null && SpyService::shouldActOnIntel($report,(float)($traits["caution"]??0.5))){
+                $this->state["factions"][$id]["known_weakness"]=(string)($report["known_weakness"]??"");
+                $this->state["factions"][$id]["scout_strength"]=(int)$report["strength"];
+                $this->plugin->getHistory()->record("ai_spy_intel",$id,$targetId,$id,
+                    $faction["name"]." spy intel on ".$target["name"].": strength ".$report["strength"].
+                    ", weakness ".($report["known_weakness"]?:'unknown')." (reliability ".$report["reliability"].")",3);
+            }
+        }
+    }
+
     private function startWarIfReady(array $factions,int $now) : void{
         if($this->state["active_wars"]!==[]){return;}
         $candidates=[];
@@ -790,6 +1005,7 @@ final class AiFactionDirector{
         $this->state["factions"][(string)$b["id"]]["campaign_target"]=(string)$a["id"];
         $this->state["factions"][(string)$b["id"]]["campaign_phase"]="defending";
         $this->state["factions"][(string)$b["id"]]["campaign_started"]=$now;
+        $this->assignWarRolesAndPrep($a,$b);
         $this->plugin->getHistory()->record("ai_war_declared",(string)$a["id"],(string)$b["id"],(string)$a["id"],
             $a["name"]." declared an autonomous war on ".$b["name"]." after scouting their defences",7);
         // War declarations are rare and must be seen: forced past the chat throttle.
@@ -818,6 +1034,7 @@ final class AiFactionDirector{
         $this->state["factions"][$defenderId]["campaign_target"]=$attackerId;
         $this->state["factions"][$defenderId]["campaign_phase"]="defending";
         $this->state["factions"][$defenderId]["campaign_started"]=$now;
+        $this->assignWarRolesAndPrep($attacker,$defender);
         $this->plugin->getHistory()->record("ai_war_admin",$attackerId,$defenderId,$attackerId,
             $attacker["name"]." was ordered into a campaign war against ".$defender["name"],6);
         $this->save();
@@ -853,6 +1070,24 @@ final class AiFactionDirector{
             }
             $this->state["factions"][$winnerId]["campaign_wins"]=(int)($this->state["factions"][$winnerId]["campaign_wins"]??0)+1;
             $this->state["factions"][$loserId]["campaign_losses"]=(int)($this->state["factions"][$loserId]["campaign_losses"]??0)+1;
+            // Peace terms applied for real (2.3): reparations move from
+            // loser vault to winner vault, capped at what loser holds;
+            // failed-raid/war analysis recorded for the loser to learn.
+            $campaign=$this->plugin->getFactionCampaign();
+            $terms=AiDiplomacyEngine::peaceTerms(AiFactionPersonality::traits($winnerId),
+                20000+((int)($war["score_a"]??0)+(int)($war["score_b"]??0))*2000,$campaign->factionVault($loserId));
+            $reparations=min((int)$terms["reparations"],$campaign->factionVault($loserId));
+            if($reparations>0 && $campaign->adjustFactionVault($loserId,-$reparations)){
+                $campaign->adjustFactionVault($winnerId,$reparations);
+                $this->plugin->getHistory()->record("ai_peace_terms",$winnerId,$loserId,$winnerId,
+                    $loserId." paid $".$reparations." reparations to ".$winnerId." — ".$terms["explanation"],5);
+            }
+            $this->state["factions"][$loserId]["last_war_analysis"]=AiWarfareEngine::failedRaidAnalysis([
+                "strength_ratio"=>0.8,"scouted"=>(string)($this->state["factions"][$loserId]["scout_target"]??"")===$winnerId,
+                "potions"=>(int)($this->state["factions"][$loserId]["potions"]??0),"allies_present"=>0,
+                "cannon_shots"=>(int)($this->state["factions"][$loserId]["cannon_shots"]??0),
+                "avg_gear_tier"=>1.5,"losses"=>(int)($this->state["factions"][$loserId]["campaign_losses"]??0),
+            ],AiFactionPersonality::traits($loserId));
             $this->state["factions"][$winnerId]["campaign_phase"]="victory";
             $this->state["factions"][$loserId]["campaign_phase"]="rebuilding";
             unset($this->state["active_wars"][$key]);

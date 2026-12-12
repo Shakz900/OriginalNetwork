@@ -146,7 +146,7 @@ final class CannoningService implements Listener{
      * Triggering is idempotent — trigger() refreshes the same 15 minutes —
      * so it is safe to call on spawn and again at detonation.
      */
-    private function triggerRaidStatus(string $ownerName, Position $pos) : void{
+    private function triggerRaidStatus(string $ownerName, Position $pos, string $attackerFactionId = "") : void{
         $raid = $this->plugin->getRaidStatus();
         if($raid === null){ return; }
         $worldName = $pos->getWorld()->getFolderName();
@@ -157,7 +157,7 @@ final class CannoningService implements Listener{
         if($victim === null){ return; }
         $owner = $this->plugin->getServer()->getPlayerExact($ownerName);
         $attackerFaction = $owner !== null ? $this->plugin->getDatabase()->getFactionForPlayer($owner->getUniqueId()->toString()) : null;
-        $attackerId = (string)($attackerFaction["faction_id"] ?? "");
+        $attackerId = $attackerFactionId !== "" ? $attackerFactionId : (string)($attackerFaction["faction_id"] ?? "");
         if($attackerId === "" || $attackerId === (string)$victim){ return; }
         $raid->trigger($worldName, $chunkX, $chunkZ, (string)$victim, $attackerId);
         $this->plugin->getLogger()->info("Raid Status triggered on " . $worldName . " (" . $chunkX . ", " . $chunkZ . "): " . $attackerId . " TNT into " . $victim . "'s claim.");
@@ -186,6 +186,44 @@ final class CannoningService implements Listener{
         $this->tracked[$tnt->getId()] = ["type" => $charged ? "creeper_charged" : "creeper", "repeats_left" => 0, "owner" => $owner->getName()];
         $this->triggerRaidStatus($owner->getName(), $pos);
         return $tnt;
+    }
+
+
+    /**
+     * AI cannon operation (Checkpoint 2.3): engineer crew builds a real
+     * cannon platform (obsidian base + redstone torch (Axolotl 5.51.3 has no DISPENSER/REDSTONE_BLOCK in VanillaBlocks — verified against the phar)),
+     * loads a custom TNT charge against the 500 cap and fires it with
+     * motion toward the target. Raid Status triggers with the AI
+     * faction as attacker. Material cost is debited by the caller
+     * (director stockpile) before firing — never free.
+     * Returns shots fired (0 when cap/type/world refuses).
+     */
+    public const AI_CANNON_COST = ["stone" => 20, "iron" => 5];
+    public function buildAiCannon(Position $pos) : bool{
+        $world = $pos->getWorld(); $x = (int)floor($pos->x); $y = (int)floor($pos->y); $z = (int)floor($pos->z);
+        for($dx = -1; $dx <= 1; $dx++){ for($dz = -1; $dz <= 1; $dz++){
+            $world->setBlockAt($x + $dx, $y - 1, $z + $dz, VanillaBlocks::OBSIDIAN());
+        } }
+        $world->setBlockAt($x, $y, $z, VanillaBlocks::OBSIDIAN());
+        $world->setBlockAt($x, $y + 1, $z, VanillaBlocks::REDSTONE_TORCH());
+        return true;
+    }
+    public function fireAiCannon(string $factionId, string $type, Position $from, Position $target) : int{
+        if(!CustomTntRegistry::exists($type)){ return 0; }
+        if(!$this->cap->tryAcquire()){ return 0; }
+        $this->buildAiCannon($from);
+        $tnt = new PrimedTNT(new Location($from->x, $from->y + 2.0, $from->z, $from->getWorld(), 0.0, 0.0));
+        $tnt->setFuse(80);
+        $dx = $target->x - $from->x; $dz = $target->z - $from->z;
+        $dist = max(1.0, hypot($dx, $dz));
+        // Lobbed shot: horizontal speed scaled to distance, fixed arc.
+        $speed = min(2.2, $dist / 40.0);
+        $tnt->setMotion(new Vector3($dx / $dist * $speed, 0.85, $dz / $dist * $speed));
+        $tnt->spawnToAll();
+        $this->tracked[$tnt->getId()] = ["type" => $type, "repeats_left" => 0, "owner" => "ai:" . $factionId];
+        $this->triggerRaidStatus("", $target, $factionId);
+        $this->plugin->getLogger()->info("AI cannon: " . $factionId . " fired " . $type . " TNT toward (" . (int)$target->x . "," . (int)$target->z . ").");
+        return 1;
     }
 
     public function onPreExplode(EntityPreExplodeEvent $event) : void{

@@ -2937,6 +2937,10 @@ final class FactionCampaignService extends Task{
         if($this->activeBoss!==null){$events[]="boss";}
         // LMS arena + outposts are standing contests, always contestable.
         $events[]="lms"; $events[]="outpost";
+        // Season events (2.3): SOTW in first day of season, EOTW states.
+        $season=$this->plugin->getHistory()->getSeason();
+        if(($season["state"]??"")==="ACTIVE" && time()-(int)($season["started"]??0)<86400){$events[]="sotw";}
+        if(in_array(($season["state"]??""),["EOTW_WARNING","EOTW_ACTIVE"],true)){$events[]="eotw";}
         return $events;
     }
 
@@ -2967,7 +2971,7 @@ final class FactionCampaignService extends Task{
     }
 
     /** Director order: send this faction's scout to contest an event now. */
-    public function orderContest(string $factionId,string $event):bool{
+    public function orderContest(string $factionId,string $event,string $commitment="scout_team"):bool{
         $scout=$this->aiAgents[$factionId]["scout"]??null;
         if(!isset($scout["npc"]) || !$scout["npc"] instanceof Human || $scout["npc"]->isClosed() || !$scout["npc"]->isAlive()){return false;}
         if(isset($this->aiEventAssignments[$factionId])){return false;}
@@ -2988,7 +2992,7 @@ final class FactionCampaignService extends Task{
             if($this->activeKoth===[]){return false;}
             $this->aiAgents[$factionId]["scout"]["koth"]=true;
         }else{return false;}
-        $this->aiEventAssignments[$factionId]=["event"=>$event,"until"=>$this->tick+7200];
+        $this->aiEventAssignments[$factionId]=["event"=>$event,"commitment"=>$commitment,"until"=>$this->tick+7200];
         return true;
     }
 

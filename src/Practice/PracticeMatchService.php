@@ -726,6 +726,12 @@ final class PracticeMatchService{
 
         if($winner instanceof Player && $winner->isConnected()){
             $winner->sendMessage("§aYou won the " . ($ranked ? "ranked" : "unranked") . " NoDebuff match!");
+            // Practice -> Factions progression (2.3): duel win feeds faction XP.
+            $winnerFaction=$this->plugin->getDatabase()->getFactionForPlayer($winnerUuid);
+            $winnerFactionId=is_array($winnerFaction)?(string)($winnerFaction["faction_id"]??""):"";
+            if($winnerFactionId!==""){
+                $this->plugin->getFactionProgression()->addXp($winnerFactionId,$ranked?40:20,($ranked?"ranked":"unranked")." duel win");
+            }
             // Winning a duel is the "fight" onboarding step.
             $this->plugin->getOnboarding()->recordFight($winnerUuid);
             $this->restorePlayer($winnerUuid);

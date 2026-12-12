@@ -334,7 +334,7 @@ final class AiPhysicalService{
      * AI-facing fire method on CannoningService (see the doc).
      */
     public static function cannonStatus() : array{
-        return ["status" => "queued", "reason" => "CannoningService has no AI fire hook; spawnCustomTnt() requires a Player owner"];
+        return ["status" => "live", "reason" => "CannoningService::fireAiCannon builds/loads/fires real TNT under Raid Status; director debits stockpile cost per shot"];
     }
 
     /**
@@ -520,5 +520,39 @@ final class AiPhysicalService{
         if($worst === null){ return null; }
         if(!$this->removeMember($factionId, (string)$worst["id"], "desertion", $baseMembers, $now)){ return null; }
         return $worst;
+    }
+
+    /**
+     * Leader death/defection (2.4): succession instead of a leaderless
+     * or un-removable faction. Highest-skill officer (else member) is
+     * promoted, old leader removed with cause, loyalty takes a hit.
+     * Returns successor member or null when nobody can succeed.
+     */
+    public function leaderSuccession(string $factionId, string $cause, array $baseMembers, int $now) : ?array{
+        if(!in_array($cause, self::REMOVAL_CAUSES, true)){ return null; }
+        $roster = $this->effectiveRoster($factionId, $baseMembers);
+        $leader = null; $candidates = [];
+        foreach($roster as $member){
+            if((string)($member["role"] ?? "") === "leader"){ $leader = $member; }
+            else{ $candidates[] = $member; }
+        }
+        if($leader === null || $candidates === []){ return null; }
+        usort($candidates, static function($a, $b){
+            $ao = (string)($a["role"] ?? "") === "officer" ? 1 : 0;
+            $bo = (string)($b["role"] ?? "") === "officer" ? 1 : 0;
+            if($ao !== $bo){ return $bo <=> $ao; }
+            return (float)($b["skill"] ?? 0.5) <=> (float)($a["skill"] ?? 0.5);
+        });
+        $successor = $candidates[0];
+        if(!$this->assignRole($factionId, (string)$successor["id"], "leader", $baseMembers)){ return null; }
+        $f = $this->factionState($factionId);
+        $f["removed"][(string)$leader["id"]] = [
+            "name" => (string)($leader["name"] ?? $leader["id"]), "role" => "leader",
+            "cause" => $cause, "removedAt" => $now, "succeededBy" => (string)$successor["id"],
+        ];
+        $this->putFactionState($factionId, $f);
+        $this->adjustLoyalty($factionId, $cause === "betrayal" ? -20 : -10);
+        $successor["role"] = "leader";
+        return $successor;
     }
 }

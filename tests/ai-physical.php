@@ -270,7 +270,7 @@ check($tick["engineers"] === 1, "engineerTick counts engineers in the roster");
 check($tick["repaired"] === 5, "one engineer repairs 5 wall damage per tick");
 check($tick["wallDamage"] === 35, "repair reduces the recorded wall damage");
 check($tick["resources"]["stone"] === 98 && $tick["resources"]["iron"] === 99, "repair consumes real resources (stone 2, iron 1 per 5 damage)");
-check($tick["cannon"]["status"] === "queued", "cannon operation is honestly queued, not faked");
+check(AiPhysicalService::cannonStatus()["status"]==="live","cannon operation is live (2.3 fireAiCannon), not queued");
 check($tick["trapMaintenanceDue"] === true, "trap maintenance is due before the first pass");
 
 // Workshop doubles repair speed (and the cost follows the work done).

@@ -160,7 +160,7 @@ $queue->removeParty("party-b");
 
 // ---- Larger team modes: TeamSizeRules ----
 check(TeamSizeRules::isSupported(5) && TeamSizeRules::isSupported(6), "teams: 5v5 and 6v6 are supported sizes");
-check(!TeamSizeRules::isSupported(10), "teams: 10v10 is not a supported bot-arena size");
+check(TeamSizeRules::isSupported(10), "teams: 10v10 supported (2.3)");
 check(count(TeamSizeRules::allyRoles(5)) === 4 && count(TeamSizeRules::enemyRoles(5)) === 5, "teams: 5v5 keeps the original rosters (4 allies + player, 5 enemies)");
 check(count(TeamSizeRules::allyRoles(6)) === 5 && count(TeamSizeRules::enemyRoles(6)) === 6, "teams: 6v6 scales rosters (5 allies + player, 6 enemies)");
 check(TeamSizeRules::allyRoles(5)[0] === \Network\Core\Bots\BotRole::ATTACKER, "teams: 5v5 ally roster starts with the original attacker role");
@@ -169,15 +169,7 @@ for($i = 0; $i < 6; ++$i){
     $maxOffset6 = max($maxOffset6, abs(TeamSizeRules::spawnOffset($i, 6)));
 }
 check($maxOffset6 === 5.0, "teams: 6v6 spawn spread spans -5..+5, inside the 25x25 arena and clear of the +/-9 spawn pads");
-$tenRefused = false;
-$tenReason = "";
-try{
-    TeamSizeRules::requireSupported(10);
-}catch(InvalidArgumentException $exception){
-    $tenRefused = true;
-    $tenReason = $exception->getMessage();
-}
-check($tenRefused && str_contains($tenReason, "10v10"), "teams: 10v10 is refused with a clear reason (arena cannot fit 20 fighters)");
+check(TeamSizeRules::requireSupported(10) === 10 && count(TeamSizeRules::allyRoles(10)) === 9 && count(TeamSizeRules::enemyRoles(10)) === 10, "teams: 10v10 rosters scale (9 allies + player, 10 enemies)");
 $sevenRefused = false;
 try{
     TeamSizeRules::requireSupported(7);

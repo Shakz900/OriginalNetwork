@@ -183,6 +183,65 @@ final class SpyService{
         return $report;
     }
 
+
+    // ---- Reliability, false intel, counterintelligence (2.3) ----
+
+    /** Record whether a spy report proved accurate (receiver verifies). */
+    public function recordReportOutcome(int $contractId, bool $accurate) : void{
+        if(!isset($this->state["contracts"][$contractId])){ return; }
+        $key = $accurate ? "accurate_reports" : "inaccurate_reports";
+        $this->state["contracts"][$contractId][$key] = (int)($this->state["contracts"][$contractId][$key] ?? 0) + 1;
+        $this->save();
+    }
+
+    /** Spy reliability 0..1 from verified report history (0.5 unknown). */
+    public function reliability(int $contractId) : float{
+        $c = $this->state["contracts"][$contractId] ?? null;
+        if($c === null){ return 0.5; }
+        $good = (int)($c["accurate_reports"] ?? 0); $bad = (int)($c["inaccurate_reports"] ?? 0);
+        if($good + $bad === 0){ return 0.5; }
+        return $good / ($good + $bad);
+    }
+
+    /**
+     * Intel with reliability: deeper contracts + proven spies report
+     * closer to truth; shallow/unproven spies report noisy estimates
+     * (deterministic $noise -1..1 injected). A target that fed false
+     * intel gets its planted numbers reported instead — counterintel.
+     */
+    public function intelWithReliability(int $contractId, array $targetData, float $noise) : ?array{
+        $report = $this->intelFor($contractId, $targetData);
+        if($report === null){ return null; }
+        $contract = $this->state["contracts"][$contractId];
+        $false = $this->state["false_intel"][(string)$contract["target"]] ?? null;
+        $reliability = $this->reliability($contractId);
+        if(is_array($false) && (int)($false["until"] ?? 0) > time()){
+            $report["strength"] = (int)($false["strength"] ?? $report["strength"]);
+            $report["known_weakness"] = (string)($false["known_weakness"] ?? "");
+            $report["planted"] = true;
+        }else{
+            $error = (1.0 - $reliability) * 0.45 * max(-1.0, min(1.0, $noise));
+            $report["strength"] = max(0, (int)round($report["strength"] * (1.0 + $error)));
+            $report["known_weakness"] = (string)($targetData["known_weakness"] ?? "");
+            $report["planted"] = false;
+        }
+        $report["reliability"] = round($reliability, 2);
+        $report["trust_weight"] = round(0.25 + $reliability * 0.75, 2);
+        return $report;
+    }
+
+    /** Target feeds false intel to infiltrators (counterintelligence). */
+    public function feedFalseIntel(string $targetFaction, int $fakeStrength, string $fakeWeakness, int $seconds = 86400, ?int $now = null) : void{
+        $now ??= time();
+        $this->state["false_intel"][$targetFaction] = ["strength" => $fakeStrength, "known_weakness" => $fakeWeakness, "until" => $now + $seconds];
+        $this->save();
+    }
+
+    /** Receiver weighs intel by spy history: act only above threshold. */
+    public static function shouldActOnIntel(array $report, float $caution) : bool{
+        return (float)($report["trust_weight"] ?? 0) >= 0.35 + $caution * 0.4;
+    }
+
     /** Expire finished contracts; returns how many were closed. */
     public function prune(?int $now = null) : int{
         $now ??= time();

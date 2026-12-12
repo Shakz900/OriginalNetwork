@@ -26,4 +26,30 @@ final class JsonFileStore{
         if($ok && is_file($path) && @filesize($path)===strlen($json) && @file_get_contents($path)===$json){@unlink($tmp);return true;}
         error_log('OriginalNetwork: JSON persistence fallback failed: '.$path.'; recovery data: '.$tmp);return false;
     }
+
+    /**
+     * Read + decode JSON with corruption recovery (2.4): main file,
+     * then .bak recovery copy; invalid schema (version mismatch or
+     * missing required keys) is rejected, never partially applied.
+     * Returns decoded array or null.
+     */
+    public static function readJson(string $path, ?int $expectedVersion = null, array $requiredKeys = []): ?array{
+        foreach([$path, $path . '.bak'] as $candidate){
+            if(!is_file($candidate)){ continue; }
+            $decoded = json_decode((string)@file_get_contents($candidate), true);
+            if(!is_array($decoded)){ continue; }
+            if($expectedVersion !== null && ($decoded['version'] ?? null) !== $expectedVersion){ continue; }
+            $ok = true;
+            foreach($requiredKeys as $key){ if(!array_key_exists($key, $decoded)){ $ok = false; break; } }
+            if($ok){ return $decoded; }
+        }
+        return null;
+    }
+
+    /** Idempotency guard: true first time a key is seen in a ledger array. */
+    public static function claimOnce(array &$ledger, string $key): bool{
+        if(isset($ledger[$key])){ return false; }
+        $ledger[$key] = time();
+        return true;
+    }
 }
