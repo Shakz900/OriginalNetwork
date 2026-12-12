@@ -52,6 +52,26 @@ Honest gaps: autonomous recruitment has no tick path yet (schedule
 slot reserved); player-faction grind runs on the 1-minute
 housekeeping gate per member; live pacing feel unverified in Bedrock.
 
+## Critical audit Stage A (2026-12-12, latest)
+
+Omniscience removed: AiIntelService — factions know only scout/spy/
+ally/witness/player-tip/rumour reports with confidence + decay;
+war/scout/prep/alliance/outpost decisions read believed intel only;
+no intel = no war declaration. Event intelligence real: actual
+competitors/time/reward/distance/supplies, unknowns stay null and
+are penalised, unreachable events skipped. War learning from measured
+battle telemetry with contextual causes (cannon failure != recruit
+more), lessons persisted per opponent.
+Suite **2,543 PASS exit 0**, PHPUnit 31/128 OK, php -l clean.
+Phar 3,961,927 bytes. Axolotl load Done (9.537s), 0 CRITICAL/ERROR,
+ai_intel.json persisted, AI war declared live, 0 players.
+Commits: 60eb423, a0d371b, 9b39ae5 + tests/docs.
+Not pushed by builder — parent verifies/pushes/phar.
+Live Bedrock NOT done. Stage B-D not started (scheduling gaps,
+resource provenance, AH supply %, physical/simulated reconciliation,
+production lifecycle, loaded performance, wishlist gaps, long
+20-faction simulation).
+
 ## Earlier 2026-12-12 checkpoints (summary)
 
 - Checkpoint 1 (playable fun): screenshot look, teammates fight,

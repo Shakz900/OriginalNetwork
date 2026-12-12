@@ -142,3 +142,67 @@ ai_schedule.json persisted for 20 factions with spread due times,
 Honest gap: autonomous recruitment has no tick execution path yet
 (recruit activity slot exists in the schedule); player-faction grind
 still runs on the 1-minute housekeeping gate per member.
+
+## Critical audit Stage A — omniscience, event intelligence, war learning (2026-12-12)
+
+Findings confirmed in code: `chooseScoutTarget()` read exact enemy
+base coords/members/power; tick passed `rivals_contesting=0,
+minutes_left=30`; `resolveWar()` analysed with fixed 0.8/0/1.5.
+Also found: outpost expansion aimed at exact scout-target coords,
+war declaration used exact defender strength+iron, alliance value
+used exact ally strength, spy weakness was hardcoded "thin south
+wall", strategic LLM snapshot dumped every faction's members/power/
+stockpile.
+
+Fixes, wired into live paths:
+- `AiIntelService` (`ai_intel.json`): reports with source
+  (witnessed/scout/spy/ally_report/player_tip/rumour), confidence
+  ceilings per source, timestamps, age decay, bounded memory.
+  Knowledge is per-holder; unknown fields stay null; estimateStrength
+  returns null when unknown. Scout = noisy exterior observation,
+  region-level location, no stockpile/gear/power. Spy = depth-gated,
+  reliability-noised, weakness from observed wall state; planted
+  false intel believed until superseded. Ally sharing trust-weighted;
+  player tips credibility-weighted, never verified.
+- Director reads enemy strength/location ONLY via intel: scout
+  choice (exploration vs believed strength/distance/staleness), war
+  declaration (no intel = no war; uncertainty inflates assumed
+  defender strength by caution), war prep ratio, alliance value,
+  outpost direction. LLM snapshot is public info only.
+- `FactionCampaignService::eventSnapshot()`: real competitors (AI
+  assignments + players near objective + KOTH progress), real
+  minutes left (KOTH/envoy/SOTW), null where no timer exists
+  (boss/LMS/outpost/EOTW), reward availability (KOTH progress,
+  envoy count/tier, boss health), travel distance, scout supplies.
+  `AiEventEngine` penalises unknowns under uncertainty, skips
+  unreachable objectives (travel time vs expiry) and unavailable
+  rewards. No invented 0/30 anywhere.
+- War telemetry measured from actual units/siege (participants,
+  roles, weapons, gear tiers, deaths/kills, damage dealt/taken,
+  heals, supplies left, retreats, cannon shots/breaches, wall
+  repairs, objective, duration) passed to `resolveWar()`;
+  `AiWarfareEngine::analyzeBattleTelemetry()` gives contextual
+  causes (cannon failure -> cannon crew, not recruits; gear gap ->
+  forge; supplies exhausted -> stock potions). Lessons persist per
+  opponent (`war_lessons`), telemetry stored, both sides record
+  witnessed gear intel. Missing fields produce no cause.
+
+Proof: tests/stage-a-intel.php 30 checks — no/partial/spy intel give
+different war decisions on the same target; rumour caps; false intel
+believed then superseded; decay; ally trust scaling; persistence;
+event score changes with rivals/reward, unreachable skip, unknown
+penalised, per-event choice; cannon-failure vs gear-gap adjustments
+differ; source guards against fabricated values returning.
+Suite 2,543 PASS exit 0, PHPUnit 31/128 OK, php -l clean.
+Phar 3,961,927 bytes. Axolotl 5.51.3 load: Done (9.537s), 0
+CRITICAL/ERROR, ai_intel.json persisted, AI war declared live in
+~35s runtime, 0 players. Live Bedrock NOT done.
+
+Honest gaps: scout gathering is director-tick observation, not a
+physically walked scout route verified in Bedrock; allies_present in
+telemetry is 0 (no allied units field in current battle staging —
+recorded as measured, not assumed); damage_dealt counts landed melee
+hits at unit damage value, bow damage not yet counted; Stage B-D
+(scheduling gaps, resource provenance, AH %, reconciliation,
+production lifecycle, performance, wishlist gaps, long simulation)
+not started.
