@@ -208,6 +208,76 @@ final class MercenaryService{
         return $expired;
     }
 
+    /**
+     * Self-interest (Checkpoint 2.1): a mercenary is not a faction bot
+     * with a different name. Traits are deterministic per mercenary
+     * identity (class + home + employer seed) so the same mercenary
+     * behaves consistently, never randomly per roll.
+     *
+     * @return array{greed: float, caution: float, loyaltyTrait: float} each 0..1
+     */
+    public static function traits(string $class, string $homeFaction, string $employerFaction) : array{
+        $seed = crc32($class . "|" . $homeFaction . "|" . $employerFaction);
+        $pick = static fn(int $shift) : float => (($seed >> $shift) & 0xFF) / 255.0;
+        // Class flavour biases the seed: berserkers are reckless, guardians loyal.
+        $caution = $pick(0);
+        $loyalty = $pick(8);
+        if($class === "berserker"){ $caution *= 0.35; }
+        if($class === "guardian"){ $loyalty = min(1.0, $loyalty + 0.35); $caution = min(1.0, $caution + 0.2); }
+        if($class === "archer"){ $caution = min(1.0, $caution + 0.15); }
+        return ["greed" => $pick(16), "caution" => $caution, "loyaltyTrait" => $loyalty];
+    }
+
+    /**
+     * Evaluate a contract offer. $risk 0..1 (how dangerous / likely the
+     * employer is to lose), $employerRep 0..1 (reputation for paying and
+     * not abandoning hires). Returns accept, or counter with the price
+     * demanded, or refuse when no sane price covers the risk for this
+     * mercenary. Greedy mercenaries demand more; cautious ones refuse
+     * or price danger in; loyal ones discount for a good employer.
+     *
+     * @return array{decision: string, demanded: int, reason: string}
+     */
+    public static function evaluateOffer(string $class, int $hours, int $offeredPay, float $risk, float $employerRep, array $traits) : array{
+        $base = self::totalCost($class, $hours);
+        if($base === null){ return ["decision" => "refuse", "demanded" => 0, "reason" => "unknown class"]; }
+        $risk = max(0.0, min(1.0, $risk));
+        $employerRep = max(0.0, min(1.0, $employerRep));
+        $greed = (float)($traits["greed"] ?? 0.5);
+        $caution = (float)($traits["caution"] ?? 0.5);
+        $loyalty = (float)($traits["loyaltyTrait"] ?? 0.5);
+        if($risk > 0.85 && $caution > 0.6 && $loyalty < 0.7){
+            return ["decision" => "refuse", "demanded" => 0, "reason" => "too dangerous — employer likely to lose"];
+        }
+        $multiplier = 1.0
+            + $greed * 0.45
+            + $caution * $risk * 0.8
+            + (1.0 - $employerRep) * 0.35
+            - $loyalty * $employerRep * 0.25;
+        $demanded = (int)ceil($base * max(0.8, $multiplier));
+        if($offeredPay >= $demanded){
+            return ["decision" => "accept", "demanded" => $demanded, "reason" => "pay covers risk"];
+        }
+        return ["decision" => "counter", "demanded" => $demanded, "reason" => $greed > 0.65 ? "greedy — wants more" : "pay does not cover the risk"];
+    }
+
+    /**
+     * Mid-contract self-preservation: retreat threshold rises with
+     * caution and falls with loyalty; a disloyal mercenary at critical
+     * health abandons instead of dying for the employer.
+     */
+    public static function combatDecision(float $healthRatio, int $loyalty, array $traits) : string{
+        $caution = (float)($traits["caution"] ?? 0.5);
+        $loyaltyTrait = (float)($traits["loyaltyTrait"] ?? 0.5);
+        if($healthRatio < 0.25 && $loyalty < self::BETRAYAL_LOYALTY_LINE && $loyaltyTrait < 0.5){
+            return "abandon";
+        }
+        $retreatAt = 0.15 + $caution * 0.3 - $loyaltyTrait * 0.1;
+        if($healthRatio < $retreatAt){ return "retreat"; }
+        if($healthRatio < 0.55){ return "heal"; }
+        return "fight";
+    }
+
     /** @return array<int, array<string, mixed>> every contract ever recorded. */
     public function allContracts() : array{
         return array_values($this->state["contracts"]);

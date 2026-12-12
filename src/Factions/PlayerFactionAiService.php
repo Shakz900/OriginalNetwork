@@ -477,13 +477,20 @@ final class PlayerFactionAiService{
                     $this->addRequest($uuid, "money", "Needs their wage ($" . number_format($wage) . ") — the faction bank is short.", $now);
                 }
             }
-            // Gather: rotate resources; simulated unless the leader is
-            // online in the factions world (then it is physical work).
+            // Gather (Checkpoint 2.1 honesty fix): "physical" credit
+            // requires a REAL spawned responder entity for this member
+            // in the world. Before, leader merely being online passed
+            // blockBroken=true/isVisible=true with no entity and no
+            // block — fictional physical work. Everyone else gathers
+            // simulated: bounded, recorded as simulated, same stockpile.
             $leader = $plugin->getServer()->getPlayerByUUID(\Ramsey\Uuid\Uuid::fromString((string)($member["leaderUuid"] ?? "")));
-            $visible = $leader instanceof Player && $leader->isConnected();
+            $entity = $this->responders[$uuid] ?? null;
+            $physicalWork = $entity !== null && !$entity->isClosed() && $entity->isAlive()
+                && $leader instanceof Player && $leader->isConnected()
+                && $entity->getWorld() === $leader->getWorld();
             $resources = ["diamond_ore", "iron_ore", "gold_ore"];
             $resource = $resources[abs(crc32($uuid . "|" . (int)($now / 60))) % count($resources)];
-            if($visible){
+            if($physicalWork){
                 $node = AiPhysicalService::pickNodeForGather(abs(crc32($uuid)) + (int)($now / 60));
                 $physical->physicalGather($factionId, $uuid, $node, "warzone", true, true, $now);
             }else{

@@ -142,4 +142,104 @@ final class AiFactionPersonality{
     public static function offersTruceOnLoss(string $archetype) : bool{
         return in_array($archetype,["defensive","trader"],true);
     }
+
+    /**
+     * 20-trait vector (Checkpoint 2.1, core AI standard §2). Archetype
+     * sets the centre of each trait; a per-faction seed offsets it, so
+     * two aggressive factions differ measurably. Every trait is 0..1
+     * and consumed by real decisions (economics below, war/retreat
+     * above) — never a cosmetic label.
+     *
+     * @return array<string, float>
+     */
+    public static function traits(string $factionId) : array{
+        $archetype = self::archetype($factionId);
+        $centres = [
+            // aggression caution greed loyalty ambition risk intelligence patience diplomacy suspicion
+            "aggressive"    => [0.85,0.25,0.45,0.55,0.80,0.80,0.50,0.30,0.25,0.55],
+            "defensive"     => [0.25,0.85,0.35,0.75,0.40,0.25,0.65,0.80,0.65,0.70],
+            "opportunistic" => [0.55,0.45,0.70,0.40,0.65,0.65,0.60,0.45,0.50,0.60],
+            "trader"        => [0.15,0.60,0.85,0.60,0.55,0.40,0.75,0.75,0.85,0.45],
+            "raider"        => [0.75,0.35,0.75,0.35,0.70,0.75,0.45,0.25,0.20,0.65],
+        ][$archetype] ?? [0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5];
+        $names = ["aggression","caution","greed","loyalty","ambition","risk_tolerance","intelligence","patience","diplomacy","suspicion"];
+        $traits = [];
+        foreach($names as $i => $name){
+            $offset = ((crc32($factionId . "|" . $name) & 0xFF) / 255.0 - 0.5) * 0.3;
+            $traits[$name] = max(0.0, min(1.0, $centres[$i] + $offset));
+        }
+        // Derived traits: combinations, not independent dice.
+        $traits["competitiveness"] = min(1.0, ($traits["ambition"] + $traits["aggression"]) / 2 + 0.1);
+        $traits["economic_discipline"] = min(1.0, ($traits["caution"] + $traits["patience"] + $traits["intelligence"]) / 3 + ($archetype === "trader" ? 0.2 : 0.0));
+        $traits["military_discipline"] = min(1.0, ($traits["intelligence"] + $traits["patience"]) / 2 + ($archetype === "defensive" ? 0.2 : 0.0));
+        $traits["trustworthiness"] = max(0.0, min(1.0, ($traits["loyalty"] + $traits["diplomacy"]) / 2 - $traits["greed"] * 0.2));
+        $traits["revenge_tendency"] = min(1.0, ($traits["aggression"] + $traits["suspicion"]) / 2);
+        $traits["territorial_ambition"] = min(1.0, ($traits["ambition"] + $traits["aggression"]) / 2);
+        $traits["cooperation"] = max(0.0, min(1.0, ($traits["diplomacy"] + $traits["loyalty"]) / 2));
+        $traits["betrayal_willingness"] = max(0.0, min(1.0, $traits["greed"] * 0.5 + (1.0 - $traits["loyalty"]) * 0.5));
+        $traits["loss_tolerance"] = max(0.0, min(1.0, $traits["risk_tolerance"] * 0.7 + $traits["aggression"] * 0.3));
+        $traits["risk_appetite"] = $traits["risk_tolerance"];
+        return $traits;
+    }
+
+    /**
+     * Economic profile (Checkpoint 2.1): personality with mechanical
+     * economic consequences. Same market, same balance — a trader, a
+     * defensive saver and an aggressive spender decide differently.
+     *
+     * @return array{reserve_fraction: float, sell_markup: float, buy_threshold: float, jackpot_share: float, recipe_order: array<int,string>, budget: array<string,float>}
+     */
+    public static function economicProfile(string $factionId) : array{
+        $t = self::traits($factionId);
+        $archetype = self::archetype($factionId);
+        return [
+            // Share of vault kept untouched as emergency reserve.
+            "reserve_fraction" => round(0.10 + $t["caution"] * 0.35 + $t["economic_discipline"] * 0.15, 3),
+            // AH list price = base value x markup. Greedy lists high and
+            // waits; disciplined lists near market and turns stock over.
+            "sell_markup" => round(1.15 + $t["greed"] * 0.9 - $t["economic_discipline"] * 0.25, 3),
+            // Buy from AH only when price <= recorded value x threshold.
+            // Traders pounce on underpriced stock; cautious factions
+            // need a deep discount; aggressive pay up for gear now.
+            "buy_threshold" => round(0.55 + $t["greed"] * 0.25 + $t["aggression"] * 0.35 - $t["caution"] * 0.15, 3),
+            // Share of free funds risked on jackpot per draw.
+            "jackpot_share" => round(max(0.0, $t["risk_appetite"] * 0.18 - $t["economic_discipline"] * 0.08), 3),
+            "recipe_order" => match($archetype){
+                "aggressive", "raider" => ["forge_sword", "forge_chestplate", "forge_helmet"],
+                "defensive" => ["forge_chestplate", "forge_helmet", "forge_sword"],
+                default => ["forge_chestplate", "forge_sword", "forge_helmet"],
+            },
+            // Budget split of spendable funds (sums to 1.0).
+            "budget" => self::budgetSplit($t, $archetype),
+        ];
+    }
+
+    /** @return array<string,float> */
+    private static function budgetSplit(array $t, string $archetype) : array{
+        $raw = [
+            "gear" => 0.25 + $t["aggression"] * 0.3,
+            "base" => 0.15 + $t["caution"] * 0.3,
+            "trading" => 0.10 + $t["greed"] * 0.35,
+            "mercenaries" => 0.05 + $t["aggression"] * 0.15,
+            "events" => 0.10 + $t["competitiveness"] * 0.15,
+            "savings" => 0.10 + $t["economic_discipline"] * 0.3,
+        ];
+        $sum = array_sum($raw);
+        foreach($raw as $k => $v){ $raw[$k] = round($v / $sum, 3); }
+        return $raw;
+    }
+
+    /**
+     * Marketplace decision for one listing (pure): buy / hold / ignore
+     * from price vs recorded value, reserve, and personality. This is
+     * the live AH-buy gate — expectedValue/willTradeWith feed it.
+     */
+    public static function marketDecision(string $factionId, int $vault, int $price, int $recordedValue) : string{
+        if($price < 1 || $recordedValue < 1){ return "ignore"; }
+        $profile = self::economicProfile($factionId);
+        $reserve = (int)floor($vault * $profile["reserve_fraction"]);
+        if($vault - $price < $reserve){ return "hold"; }
+        if($price <= (int)floor($recordedValue * $profile["buy_threshold"])){ return "buy"; }
+        return "ignore";
+    }
 }

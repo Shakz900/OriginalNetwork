@@ -135,7 +135,7 @@ final class InventoryPetService{
         }
         $this->state["players"][$uuid] = $state;
         $this->save();
-        return ["ok" => true, "error" => null, "effect" => $effect, "level" => (int)$record["level"], "leveled_up" => $leveledUp];
+        return ["ok" => true, "error" => null, "effect" => $effect, "level" => (int)$record["level"], "leveled_up" => $leveledUp, "xp_gained" => (int)$pet["xp_per_use"], "xp" => (int)$record["xp"], "xp_needed" => InventoryPetCatalog::xpForNextLevel((int)$record["level"])];
     }
 
     /**

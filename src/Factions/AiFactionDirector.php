@@ -460,6 +460,17 @@ final class AiFactionDirector{
         return true;
     }
 
+    /** Credit stockpile resources back (refund a failed production debit). */
+    public function creditResources(string $factionId,array $amounts) : void{
+        $data=&$this->state["factions"][$factionId];
+        if(!is_array($data)){unset($data);return;}
+        foreach($amounts as $resource=>$amount){
+            $data[$resource]=max(0,(int)($data[$resource]??0)+(int)$amount);
+        }
+        unset($data);
+        $this->save();
+    }
+
     // --- Faction level / XP: wars won, events contested, outposts held. ---
     /** Award XP; level-ups need level*100 XP, cap level 10. Returns the new level. */
     public function addFactionXp(string $factionId,int $amount,string $reason="") : int{

@@ -25,6 +25,7 @@ use Network\Core\Player\SafeTick;
 use Network\Core\Events\ArcadeService;
 use Network\Core\Factions\AiProductionService;
 use Network\Core\Factions\MercenaryService;
+use Network\Core\Factions\MercenaryLiveService;
 use Network\Core\Factions\RaidStatusService;
 use Network\Core\Factions\SpyService;
 use Network\Core\Player\UnifiedReputationService;
@@ -418,6 +419,7 @@ final class Main extends PluginBase{
             $this->raidStatus = new RaidStatusService($this->getDataFolder() . "raid_status.json");
             $this->spies = new SpyService($this->getDataFolder() . "spies.json");
             $this->mercenaries = new MercenaryService($this->getDataFolder() . "mercenaries.json");
+            $this->mercenaryLive = new MercenaryLiveService();
             $this->aiProduction = new AiProductionService($this->getDataFolder() . "ai_production.json");
             // AI physical work (gather/craft/base upgrades/recruitment/
             // Engineer) shares the production brain's stockpiles and
@@ -598,7 +600,7 @@ final class Main extends PluginBase{
             // responder arrival/spawn, unanswered help calls, defections.
             // Cheap state work + at most 4 visible entities; never the
             // minute tick's production work.
-            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(SafeTick::wrap(function() : void{ $this->playerFactionAi?->tickLive($this, time()); }, $safeLog, "playerFactionAi")), 20);
+            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(SafeTick::wrap(function() : void{ $this->playerFactionAi?->tickLive($this, time()); $this->mercenaryLive->tick($this, time()); }, $safeLog, "playerFactionAi")), 20);
             $this->getScheduler()->scheduleRepeatingTask(new CosmicLeatherSetTask($this), 20);
             $this->getScheduler()->scheduleRepeatingTask(new CosmicEnchantmentPassiveTask($this), 20);
 
@@ -898,6 +900,7 @@ final class Main extends PluginBase{
     private ?AiProductionService $aiProduction = null;
     private ?SpyService $spies = null;
     private ?MercenaryService $mercenaries = null;
+    private MercenaryLiveService $mercenaryLive;
     private ?RaidStatusService $raidStatus = null;
     private ?UnifiedReputationService $unifiedReputation = null;
     private ?SpawnerStackStore $spawnerStacks = null;
@@ -1084,31 +1087,71 @@ final class Main extends PluginBase{
         // spending intelligence (reserve, EV, free-funds cap).
         $jackpot = $this->jackpot;
         if($jackpot !== null){
-            $tickets = AiJackpotRules::ticketsToBuy($vault, $jackpot->pool(), $jackpot->ticketCount(), JackpotService::TICKET_PRICE);
+            $tickets = AiJackpotRules::ticketsToBuy($vault, $jackpot->pool(), $jackpot->ticketCount(), JackpotService::TICKET_PRICE, \Network\Core\Factions\AiFactionPersonality::economicProfile($factionId)["jackpot_share"]);
             if($tickets > 0){
                 $jackpot->buyFactionTickets($factionId, $factionName, $tickets);
                 $vault = $this->factionCampaign->factionVault($factionId);
             }
         }
-        // Production: sync the faction's real state (vault + director
-        // stockpile, which the director gathers from actual grinding),
-        // run one production cycle, and list surplus gear on /ah.
+        // Marketplace (Checkpoint 2.1): the faction scans /ah for
+        // underpriced Cosmic items and buys with real vault money.
+        // Gates, all live: personality marketDecision (reserve +
+        // buy threshold), willTradeWith (repeat scammers refused),
+        // AiFactionBrain::expectedValue (discount vs price risk).
+        // At most one buy per faction per minute — no market draining.
+        $ahBuy = $this->auctionHouse;
+        $prodMem = $this->aiProduction;
+        if($ahBuy !== null && $prodMem !== null){
+            foreach($ahBuy->listings() as $listing){
+                $seller = (string)($listing["seller_uuid"] ?? "");
+                if($seller === "faction:" . $factionId){ continue; }
+                $price = (int)($listing["price"] ?? 0);
+                $itemName = (string)($listing["item_name"] ?? "");
+                $recorded = $itemName !== "" ? $this->socialGraph?->recordedPrice($itemName) : null;
+                if($recorded === null || $recorded < 1){ continue; }
+                if(!str_starts_with($seller, "faction:") && !AiProductionService::willTradeWith($prodMem->playerMemory($factionId, $seller))){ continue; }
+                if(\Network\Core\Factions\AiFactionPersonality::marketDecision($factionId, $vault, $price, $recorded) !== "buy"){ continue; }
+                $discount = max(0, $recorded - $price);
+                $confidence = min(0.95, 0.5 + ($recorded > 0 ? $discount / $recorded : 0.0));
+                if(\Network\Core\Factions\AiFactionBrain::expectedValue($confidence, $discount, $price) <= 0.0){ continue; }
+                if($ahBuy->buyForFaction($factionId, (int)$listing["id"])){
+                    $vault = $this->factionCampaign->factionVault($factionId);
+                }
+                break;
+            }
+        }
+        // Production (Checkpoint 2.1 duplication fix): the director
+        // stockpile is the single source of truth and is DEBITED for
+        // every produced item. The old sync overwrote the production
+        // stockpile from the director every minute with ore multipliers
+        // and double-counted diamonds/iron, never debiting the director
+        // — the same resources re-minted AH gear indefinitely (only the
+        // 12/hour rate cap bounded it). Now: pick a recipe whose mapped
+        // director costs are affordable, debit the director, sync the
+        // exact 1:1 view, produce, refund the debit if produce fails.
         $prod = $this->aiProduction;
         if($prod === null){ return; }
         $director = $this->aiFactionDirector;
-        $stock = $director !== null ? $director->getStockpile($factionId) : [];
-        $prod->setFactionState($factionId, $vault, [
-            "iron_ore" => (int)($stock["iron"] ?? 0) * 4,
-            "gold_ore" => (int)($stock["gold"] ?? 0) * 4,
-            "diamond_ore" => (int)($stock["diamonds"] ?? 0) * 2,
-            "diamond" => (int)($stock["diamonds"] ?? 0),
-            "iron_ingot" => (int)($stock["iron"] ?? 0),
-            "gold_ingot" => (int)($stock["gold"] ?? 0),
-        ]);
+        if($director === null){ return; }
         $produced = null;
-        foreach(["forge_chestplate", "forge_sword", "forge_helmet", "smelt_gold", "smelt_iron", "cut_diamond"] as $recipe){
+        foreach(\Network\Core\Factions\AiFactionPersonality::economicProfile($factionId)["recipe_order"] as $recipe){
+            $costs = AiProductionService::directorCosts($recipe);
+            if($costs === null){ continue; }
+            if(!$director->spendResources($factionId, $costs)){ continue; }
+            // Production stockpile holds ONLY the just-debited inputs,
+            // exactly once, for produce() to consume. The director keeps
+            // the remainder — nothing exists in both places.
+            $prod->setFactionState($factionId, $vault, [
+                "diamond" => (int)($costs["diamonds"] ?? 0),
+                "iron_ingot" => (int)($costs["iron"] ?? 0),
+                "gold_ingot" => (int)($costs["gold"] ?? 0),
+            ]);
             $produced = $prod->produce($factionId, $recipe, $now);
-            if($produced !== null){ break; }
+            if($produced === null){
+                $director->creditResources($factionId, $costs);
+                return;
+            }
+            break;
         }
         if($produced === null){ return; }
         $itemName = (string)($produced["item"] ?? "");
@@ -1116,7 +1159,7 @@ final class Main extends PluginBase{
         // Market price is the RECORDED price when the living-world graph
         // has one (a rich buy inflates it; production shifts toward what
         // is now valuable). Otherwise the 1.5x base-value default.
-        $marketPrice = $this->socialGraph?->recordedPrice($itemName) ?? (int)round($value * 1.5);
+        $marketPrice = $this->socialGraph?->recordedPrice($itemName) ?? (int)round($value * \Network\Core\Factions\AiFactionPersonality::economicProfile($factionId)["sell_markup"]);
         $decision = AiProductionService::keepOrSell($itemName, 0, 2.0, 4.0, $marketPrice, $value);
         if($decision !== "sell"){ return; }
         $item = self::aiProductionItem($itemName, (int)($produced["count"] ?? 1));

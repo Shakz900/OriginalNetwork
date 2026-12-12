@@ -311,6 +311,41 @@ final class AiProductionService{
      * Each run goes through produce(), so every item keeps its unique
      * production id and source history.
      */
+    /**
+     * Director-stockpile cost of a recipe (Checkpoint 2.1 duplication fix).
+     * The director stockpile (wood/stone/iron/gold/diamonds, gathered by
+     * real grinding) is the single source of truth. Production inputs map
+     * 1:1 onto it — diamond=diamonds, iron_ingot=iron, gold_ingot=gold —
+     * with NO ore multipliers and NO double-counting (the old minute tick
+     * synced iron as iron_ore x4 AND iron_ingot x1, diamonds as
+     * diamond_ore x2 AND diamond x1, then never debited the director, so
+     * the same resources re-minted AH gear every minute). Returns null
+     * for recipes whose inputs have no director equivalent (ore smelting
+     * etc. — those must be fed by explicit gather() credits, never sync).
+     *
+     * @return array<string,int>|null
+     */
+    public static function directorCosts(string $recipeId) : ?array{
+        $recipe = self::RECIPES[$recipeId] ?? null;
+        if($recipe === null){ return null; }
+        $map = ["diamond" => "diamonds", "iron_ingot" => "iron", "gold_ingot" => "gold"];
+        $costs = [];
+        foreach($recipe["inputs"] as $res => $need){
+            if(!isset($map[$res])){ return null; }
+            $costs[$map[$res]] = ($costs[$map[$res]] ?? 0) + (int)$need;
+        }
+        return $costs;
+    }
+
+    /** Production-stockpile view of a director stockpile, 1:1, no multipliers. */
+    public static function productionView(array $directorStock) : array{
+        return [
+            "diamond" => (int)($directorStock["diamonds"] ?? 0),
+            "iron_ingot" => (int)($directorStock["iron"] ?? 0),
+            "gold_ingot" => (int)($directorStock["gold"] ?? 0),
+        ];
+    }
+
     public function craftItem(string $factionId, string $recipeId, int $count, int $now) : ?array{
         $recipe = self::RECIPES[$recipeId] ?? null;
         if($recipe === null || $count < 1){ return null; }

@@ -67,6 +67,8 @@ final class InventoryPetListener implements Listener{
         $player->getInventory()->setItemInHand(InventoryPetItems::withLevel($item, (int)($result["level"] ?? 1)));
         $pet = InventoryPetCatalog::get($petId);
         $player->sendMessage("§d§lPET §r§f" . ($pet["name"] ?? $petId) . " §7Lv " . (int)($result["level"] ?? 1) . " §8— §f" . (string)($effect["detail"] ?? "") . (($result["leveled_up"] ?? false) ? " §a§lLEVEL UP!§r" : ""));
+        // Screenshot ref-02 proc line: + N Pet Exp [current/needed].
+        $player->sendMessage(\Network\Core\Enchantments\CombatProcMessages::petExp((int)($result["xp_gained"] ?? 0), (int)($result["xp"] ?? 0), (int)($result["xp_needed"] ?? 1)));
     }
 
     private function applyEffect(Player $player, array $effect) : void{

@@ -1900,5 +1900,6 @@ require_once __DIR__ . '/god-bow-lore.php';
 require_once __DIR__ . '/scoreboard-chat.php';
 require_once __DIR__ . '/screenshot-lore.php';
 require_once __DIR__ . '/checkpoint1-ai.php';
+require_once __DIR__ . '/checkpoint2.php';
 
 echo "ALL PRACTICE, BOT AND ENCHANTMENT DOMAIN TESTS PASSED" . PHP_EOL;
