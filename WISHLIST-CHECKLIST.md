@@ -229,3 +229,9 @@ needs Shaakir's Windows server + Bedrock client.
 | Stage D: loaded perf + wishlist gaps + long sim | CODE COMPLETE / TESTS PASSING | Trust tiers, merc escrow, live market prices, ghosts, gear progression, batched persistence, vault rescale, player->AI diplomacy, scam propagation; 3-day 20-faction sim + restart reconcile exactly; in-server siege TPS ~19-20 at 88-153 entities | tests/stage-d.php | No Bedrock/player load; economy deflationary w/o player demand; cannon abort-retry spam; APPROX 23 enchants remain |
 
 - [x] COSMIC PROGRESSION (2026-12-12 09:58–10:03, Shaakir): specialty sets from envoys/loot/lootboxes/events/AH, spawner XP -> Enchanter -> G/God on cosmic pieces, cosmic-only AH, no iron armour/wood-dirt economy, emergent social patrol/ally wars + loot disposition, SOTW pacing arc. Suite 2,736 PASS; sim report docs/SIM-7DAY-REPORT-2026-12-12.md. Live Bedrock unverified.
+
+## Critical correction evidence (2026-12-12)
+- [x] Exact 168h sim endpoint + immutable daily snapshots + ledgers + scheduler + multi-seed (tests/stage-d.php exit 0)
+- [x] G-Set investigation: defects fixed, controlled completion proven, organic pursuit evidenced; main-run zero explained, not forced
+- [ ] Live Bedrock verification (Shaakir client) — still outstanding
+- [ ] Axolotl load rerun — outstanding this pass

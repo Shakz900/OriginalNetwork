@@ -271,3 +271,6 @@ verification still Shaakir's; live G-Set manufacture jobs partial
   2,736 PASS exit 0. Sim report replaced (rich leaderboards/fights/
   AH/episodes, no vanilla items). Axolotl load not rerun; Bedrock
   NOT done.
+
+## 2026-12-12 critical correction (local, unpushed)
+Commits a7f4826, ec5c96f, 3ab1ee4. Exact 604800s endpoint, immutable daily snapshots, ledgers, scheduler-gated activities, set-completion intelligence, G-Set defect fixes. Stage-d exit 0/79 PASS; full suite exit 0/2,740 PASS. Report regenerated docs/SIM-7DAY-REPORT-2026-12-12.md (360 pieces, 4 complete Cosmic, 0 complete G main run, 3/10 multi-seed complete G). Parent: verify, snapshot-push, PHAR+hash. Axolotl not rerun; Bedrock not verified.

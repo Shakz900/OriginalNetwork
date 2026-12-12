@@ -216,3 +216,13 @@ before 12h in sim).
   7 days in this run — recorded honestly, not manufactured.
 - Axolotl load: NOT rerun in this pass. Live Bedrock: NOT DONE
   (Shaakir's client test only).
+
+## Critical correction + G-Set investigation (2026-12-12, local head 3ab1ee4, parent push/PHAR pending)
+
+- Exact 168h endpoint: 672 steps of 900s, final snapshot at 604800s, missing checkpoint throws; daily snapshots immutable (tested).
+- Equipment/combat/AH ledgers item-level; scheduler governs lifecycle activities; restart re-stagger/no-burst tested.
+- G-Set zero investigated, defects fixed (not drop-rate forcing): incompatible revealed books were trapped (now faction-wide compatible application, stored-book reuse via canApply, excess traded), enchanting scattered (now candidate-focused), consolidation tie-break, battle sync overwrote equipment, book tier capped by piece development.
+- Organic main run: 360 pieces, 4 complete Cosmic sets, 0 complete G-Sets, first G piece 18h; multi-seed coarse: complete G-Set in 3/10 scenarios; controlled A completes G-Set via real mechanics (29 applied books). Zero in main run is legitimate difficulty + candidate enchant bottleneck, evidence in docs/SIM-7DAY-REPORT-2026-12-12.md.
+- Tests: tests/stage-d.php exit 0 (79 PASS); tests/run.php exit 0 (2,740 PASS lines).
+- Axolotl load: not rerun this pass. Live Bedrock: NOT verified.
+- PHAR/hash: parent to build after verification/push; previous PHAR SHA-256 2fe02549... is historical (db7f8b3).
