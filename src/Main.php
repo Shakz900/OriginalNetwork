@@ -25,6 +25,7 @@ use Network\Core\Player\SafeTick;
 use Network\Core\Events\ArcadeService;
 use Network\Core\Factions\AiProductionService;
 use Network\Core\Factions\AiScheduleService;
+use Network\Core\Factions\AiIntelService;
 use Network\Core\Factions\MercenaryService;
 use Network\Core\Factions\MercenaryLiveService;
 use Network\Core\Factions\RaidStatusService;
@@ -232,6 +233,7 @@ final class Main extends PluginBase{
     private FactionCampaignService $factionCampaign;
     private AiFactionDirector $aiFactionDirector;
     private AiScheduleService $aiSchedule;
+    private AiIntelService $aiIntel;
     private FactionTerritoryService $factionTerritory;
     private FactionShieldService $factionShield;
     private GenBucketService $genBuckets;
@@ -429,6 +431,9 @@ final class Main extends PluginBase{
             // restart after hours away re-staggers overdue work instead
             // of firing it all in the first tick.
             $this->aiSchedule = new AiScheduleService($this->getDataFolder() . "ai_schedule.json", time());
+            // Intelligence model (Stage A): factions know only what they
+            // legitimately discovered — no omniscient server-memory reads.
+            $this->aiIntel = new AiIntelService($this->getDataFolder() . "ai_intel.json");
             // AI physical work (gather/craft/base upgrades/recruitment/
             // Engineer) shares the production brain's stockpiles and
             // histories — one authority, not a second economy.
@@ -868,6 +873,7 @@ final class Main extends PluginBase{
     public function getFactionCampaign() : FactionCampaignService{ return $this->factionCampaign; }
     public function getAiFactionDirector() : AiFactionDirector{ return $this->aiFactionDirector; }
     public function getAiSchedule() : AiScheduleService{ return $this->aiSchedule; }
+    public function getAiIntel() : AiIntelService{ return $this->aiIntel; }
     public function getFactionTerritory() : FactionTerritoryService{ return $this->factionTerritory; }
     public function getShield() : FactionShieldService{ return $this->factionShield; }
     public function getGenBuckets() : GenBucketService{ return $this->genBuckets; }

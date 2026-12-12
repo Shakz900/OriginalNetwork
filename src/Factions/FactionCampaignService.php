@@ -2944,6 +2944,91 @@ final class FactionCampaignService extends Task{
         return $events;
     }
 
+    /**
+     * Real per-event state for one faction's decision (Stage A):
+     * actual competitors (other AI assignments + players near the
+     * objective), real remaining time where the event has one,
+     * reward availability, travel distance from own base, scout
+     * supplies. Anything the event cannot provide is null (unknown)
+     * — never invented. Standing contests (LMS/outpost) and the boss
+     * have no expiry timer, so minutes_left is honestly null.
+     */
+    public function eventSnapshot(string $factionId):array{
+        $faction=null;
+        foreach($this->factions as $f){if((string)$f["id"]===$factionId){$faction=$f;break;}}
+        if($faction===null){return [];}
+        $bx=(int)$faction["base_x"];$bz=(int)$faction["base_z"];
+        $rivalsFor=function(string $event)use($factionId):int{
+            $n=0;
+            foreach($this->aiEventAssignments as $fid=>$a){
+                if($fid!==$factionId && (string)($a["event"]??"")===$event && (int)($a["until"]??0)>$this->tick){++$n;}
+            }
+            return $n;
+        };
+        $playersNear=function(?float $x,?float $z,float $radius=48.0):?int{
+            if($x===null||$z===null||$this->world===null){return null;}
+            $n=0;
+            foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
+                if($player->getWorld()!==$this->world){continue;}
+                $pos=$player->getPosition();
+                if(hypot($pos->x-$x,$pos->z-$z)<=$radius){++$n;}
+            }
+            return $n;
+        };
+        $supplies=null;
+        $scout=$this->aiAgents[$factionId]["scout"]["npc"]??null;
+        if($scout instanceof Human && !$scout->isClosed()){
+            $supplies=0;
+            foreach($scout->getInventory()->getContents() as $item){
+                if(str_contains(strtolower($item->getName()),"apple")||str_contains(strtolower($item->getName()),"potion")){$supplies+=$item->getCount();}
+            }
+        }
+        $out=[];
+        foreach($this->activeEvents() as $event){
+            $row=["rivals_contesting"=>$rivalsFor($event),"minutes_left"=>null,
+                "distance"=>null,"reward_factor"=>1.0,"supplies"=>$supplies,"achievable"=>true];
+            if($event==="koth" && $this->activeKoth!==[]){
+                $row["minutes_left"]=(int)ceil(max(0,(int)$this->activeKoth["expires"]-$this->tick)/1200);
+                $row["distance"]=hypot((int)$this->activeKoth["x"]-$bx,(int)$this->activeKoth["z"]-$bz);
+                $row["rivals_contesting"]+=max(0,count((array)($this->activeKoth["progress"]??[]))-1);
+                $row["rivals_contesting"]+=($playersNear((float)$this->activeKoth["x"],(float)$this->activeKoth["z"])??0);
+                // Someone close to capturing makes the reward less available.
+                $row["reward_factor"]=max(0.1,1.0-$this->getKothProgress()*0.8);
+            }elseif($event==="envoy"){
+                $chest=$this->nearestEnvoyChest($faction);
+                if($chest!==null){
+                    $row["minutes_left"]=(int)ceil(max(0,(int)$chest["expires"]-$this->tick)/1200);
+                    $row["distance"]=hypot((int)$chest["x"]-$bx,(int)$chest["z"]-$bz);
+                    $row["rivals_contesting"]+=($playersNear((float)$chest["x"],(float)$chest["z"])??0);
+                    $live=0;foreach($this->envoyChests as $c){if((int)($c["expires"]??0)>$this->tick){++$live;}}
+                    $row["reward_factor"]=min(1.5,0.5+$live/10.0);
+                    $row["tier"]=(string)($chest["tier"]??"simple");
+                }else{$row["achievable"]=false;$row["reward_factor"]=0.0;}
+            }elseif($event==="boss" && $this->activeBoss!==null){
+                $npc=$this->activeBoss["npc"]??null;
+                if($npc instanceof Human && !$npc->isClosed() && $npc->isAlive()){
+                    $pos=$npc->getPosition();
+                    $row["distance"]=hypot($pos->x-$bx,$pos->z-$bz);
+                    $row["rivals_contesting"]+=($playersNear($pos->x,$pos->z,64.0)??0);
+                    $row["reward_factor"]=max(0.1,$npc->getHealth()/max(1.0,$npc->getMaxHealth()));
+                    $row["boss_health_ratio"]=round($npc->getHealth()/max(1.0,$npc->getMaxHealth()),3);
+                }else{$row["achievable"]=false;$row["reward_factor"]=0.0;}
+                // Boss has no expiry timer: minutes_left stays null.
+            }elseif($event==="outpost"){
+                $point=$this->nearestOutpostPoint($faction);
+                if($point!==null){$row["distance"]=hypot((int)$point["x"]-$bx,(int)$point["z"]-$bz);}
+            }elseif($event==="lms"){
+                if($this->world!==null){$sp=$this->world->getSpawnLocation();$row["distance"]=hypot($sp->x+60-$bx,$sp->z-$bz);}
+            }elseif($event==="sotw"){
+                $season=$this->plugin->getHistory()->getSeason();
+                $row["minutes_left"]=(int)max(0,ceil((86400-(time()-(int)($season["started"]??time())))/60));
+            }
+            // eotw: no reliable timer exposed -> minutes_left null.
+            $out[$event]=$row;
+        }
+        return $out;
+    }
+
     /** Real average health of a faction's visible agents (1.0 if none spawned). */
     public function agentHealthRatio(string $factionId):float{
         $total=0.0;$count=0;
@@ -3940,7 +4025,7 @@ final class FactionCampaignService extends Task{
                 "target_id"=>(string)$fb["id"],"attacker_id"=>(string)$fa["id"],"base_x"=>$bx,"base_z"=>$bz,
                 "camp_x"=>$campX,"camp_z"=>$campZ,"front_x"=>(float)$frontX,"front_z"=>(float)$frontZ,
                 "right_x"=>(float)$rightX,"right_z"=>(float)$rightZ,
-                "wall_index"=>0,"wall_hp"=>2,"breaches"=>0,"cannon_built"=>false,
+                "wall_index"=>0,"wall_hp"=>2,"breaches"=>0,"cannon_built"=>false,"shots_fired"=>0,"repairs"=>0,
                 "next_fire_tick"=>$this->tick+100,"last_repair_tick"=>$this->tick,
                 "last_defence_tick"=>0,"last_barricade_repair_tick"=>0,"defence_built"=>false,"core_reached"=>false,
                 "wall_x"=>$bx+$frontX*6,"wall_z"=>$bz+$frontZ*6,
@@ -4026,7 +4111,7 @@ final class FactionCampaignService extends Task{
                     "goal_x"=>$goalX,"goal_z"=>$goalZ,"path"=>[],"path_index"=>0,
                     "next_path_tick"=>$this->tick,"next_attack"=>$this->tick+20,
                     "next_shot"=>$this->tick+30,"next_heal"=>$this->tick+80,
-                    "stuck_ticks"=>0,"last_x"=>$x,"last_z"=>$z,"retreating"=>false
+                    "stuck_ticks"=>0,"last_x"=>$x,"last_z"=>$z,"retreating"=>false,"member_name"=>(string)$member["name"],"gear_tier"=>$factionTier,"damage_dealt"=>0.0,"heals_used"=>0,"retreats"=>0
                 ];
             }
         }
@@ -4188,7 +4273,7 @@ final class FactionCampaignService extends Task{
         $fx=(float)$siege["front_x"];$fz=(float)$siege["front_z"];
         $spawnX=(float)$siege["camp_x"]-$fx*3.0+0.5;$spawnZ=(float)$siege["camp_z"]-$fz*3.0+0.5;
         $tnt=new PrimedTNT(new Location($spawnX,$this->floorY+2.0,$spawnZ,$this->world,rad2deg(atan2($fx,-$fz)),0.0),null);
-        $tnt->setFuse(8);$tnt->setMotion(new Vector3(-$fx*0.78,0.10,-$fz*0.78));$tnt->spawnToAll();
+        $siege["shots_fired"]=(int)($siege["shots_fired"]??0)+1;$tnt->setFuse(8);$tnt->setMotion(new Vector3(-$fx*0.78,0.10,-$fz*0.78));$tnt->spawnToAll();
         $id=$tnt->getId();$index=(int)$siege["wall_index"];
         $this->siegeCharges[$id]=["war_started"=>(int)$siege["war_started"],"wall_index"=>$index,
             "x"=>$this->getSiegeWallPosition($siege,$index)[0],"y"=>$this->getSiegeWallPosition($siege,$index)[1],"z"=>$this->getSiegeWallPosition($siege,$index)[2],"tnt"=>$tnt];
@@ -4272,7 +4357,7 @@ final class FactionCampaignService extends Task{
         if($this->world->getBlockAt($x,$y,$z)->getTypeId()===VanillaBlocks::AIR()->getTypeId()){
             $this->world->setBlockAt($x,$y,$z,VanillaBlocks::OBSIDIAN());
             $siege["wall_index"]=$repairIndex;$siege["breaches"]=max(0,(int)$siege["breaches"]-1);
-            $siege["wall_hp"]=2;$siege["last_repair_tick"]=$this->tick;
+            $siege["wall_hp"]=2;$siege["last_repair_tick"]=$this->tick;$siege["repairs"]=(int)($siege["repairs"]??0)+1;
             foreach($units as $unit){if($unit["team"]===1&&($unit["role"]??"")==="engineer"&&!$unit["npc"]->isClosed()){$unit["npc"]->broadcastAnimation(new ArmSwingAnimation($unit["npc"]));break;}}
             $this->plugin->getLogger()->info("AI siege: engineer repaired gate section for ".$siege["target_id"].".");
             $this->plugin->getHistory()->record("ai_base_repair",$siege["target_id"],$siege["attacker_id"],$siege["target_id"],"Defensive engineers rebuilt a breached obsidian wall section",3);
@@ -4322,7 +4407,7 @@ final class FactionCampaignService extends Task{
             $healthRatio=$npc->getHealth()/max(1.0,$npc->getMaxHealth());$apple=$npc->getInventory()->getItem(2);
             if($healthRatio<0.58&&$this->tick>=(int)$unit["next_heal"]&&!$apple->isNull()&&$apple->getCount()>0){
                 $apple->pop();$npc->getInventory()->setItem(2,$apple);
-                $npc->setHealth(min($npc->getMaxHealth(),$npc->getHealth()+6.0));$unit["next_heal"]=$this->tick+180;
+                $npc->setHealth(min($npc->getMaxHealth(),$npc->getHealth()+6.0));$unit["next_heal"]=$this->tick+180;$unit["heals_used"]=(int)($unit["heals_used"]??0)+1;
             }
             // Retreat / regroup: at the personality retreat threshold a unit
             // breaks off, falls back toward its own line and heals instead of
@@ -4330,7 +4415,7 @@ final class FactionCampaignService extends Task{
             $retreatAt=AiFactionPersonality::retreatHealthRatio(AiFactionPersonality::archetype((string)($unit["faction_id"]??"")));
             if($healthRatio<$retreatAt){
                 if(!($unit["retreating"]??false)){
-                    $unit["retreating"]=true;
+                    $unit["retreating"]=true;$unit["retreats"]=(int)($unit["retreats"]??0)+1;
                     if(!($this->activeSkirmish["retreat_called"]??false)){
                         $this->activeSkirmish["retreat_called"]=true;
                         $retreatFaction=null;
@@ -4364,7 +4449,7 @@ final class FactionCampaignService extends Task{
             if($unit["weapon"]==="bow"&&$horizontal<=18.0&&$this->tick>=(int)$unit["next_shot"]){
                 $this->shootAtHuman($npc,$target);$unit["next_shot"]=$this->tick+36;
             }elseif($unit["weapon"]!=="bow"&&$horizontal<=3.2&&$this->tick>=(int)$unit["next_attack"]){
-                $target->attack(new EntityDamageByEntityEvent($npc,$target,EntityDamageEvent::CAUSE_ENTITY_ATTACK,(float)($unit["damage"]??4.0)));$unit["next_attack"]=$this->tick+20;
+                $target->attack(new EntityDamageByEntityEvent($npc,$target,EntityDamageEvent::CAUSE_ENTITY_ATTACK,(float)($unit["damage"]??4.0)));$unit["next_attack"]=$this->tick+20;$unit["damage_dealt"]=(float)($unit["damage_dealt"]??0)+(float)($unit["damage"]??4.0);
             }
         }
         unset($unit);
@@ -4403,6 +4488,43 @@ final class FactionCampaignService extends Task{
             elseif($healthByTeam[0]!==$healthByTeam[1]){$winner=$healthByTeam[0]>$healthByTeam[1]?0:1;}
             else{$winner=null;}
             $factionIndexes=$this->activeSkirmish["factions"];$wasWar=$isWar;$siegeState=$this->activeSkirmish["siege"]??[];
+            // Real battle telemetry (Stage A): measured from the actual
+            // units/siege, per faction. No fabricated statistics.
+            $telemetry=[];
+            foreach([0,1] as $team){
+                $fid=(string)$this->factions[$factionIndexes[$team]]["id"];
+                $mine=array_values(array_filter($units,static fn(array $u):bool=>(int)$u["team"]===$team));
+                $theirs=array_values(array_filter($units,static fn(array $u):bool=>(int)$u["team"]!==$team));
+                $alive=0;$gear=0.0;$dmg=0.0;$heals=0;$retreats=0;$supplies=0;$participants=[];
+                foreach($mine as $u){
+                    $participants[]=["name"=>(string)($u["member_name"]??""),"role"=>(string)($u["role"]??"fighter"),"weapon"=>(string)($u["weapon"]??""),"gear_tier"=>(int)($u["gear_tier"]??0)];
+                    $gear+=(float)($u["gear_tier"]??0);$dmg+=(float)($u["damage_dealt"]??0);
+                    $heals+=(int)($u["heals_used"]??0);$retreats+=(int)($u["retreats"]??0);
+                    $npc=$u["npc"];
+                    if(!$npc->isClosed()&&$npc->isAlive()){++$alive;
+                        $apple=$npc->getInventory()->getItem(2);
+                        if(!$apple->isNull()){$supplies+=$apple->getCount();}
+                    }
+                }
+                $enemyAlive=0;$enemyGear=0.0;$enemyDmg=0.0;
+                foreach($theirs as $u){$enemyGear+=(float)($u["gear_tier"]??0);$enemyDmg+=(float)($u["damage_dealt"]??0);
+                    if(!$u["npc"]->isClosed()&&$u["npc"]->isAlive()){++$enemyAlive;}}
+                $telemetry[$fid]=[
+                    "participants_list"=>$participants,"participants"=>count($mine),
+                    "deaths"=>count($mine)-$alive,"kills"=>count($theirs)-$enemyAlive,
+                    "avg_gear_tier"=>count($mine)>0?round($gear/count($mine),2):null,
+                    "enemy_avg_gear_tier"=>count($theirs)>0?round($enemyGear/count($theirs),2):null,
+                    "damage_dealt"=>round($dmg,1),"damage_taken"=>round($enemyDmg,1),
+                    "heals_used"=>$heals,"supplies_left"=>$supplies,"retreats"=>$retreats,
+                    "allies_present"=>0,
+                    "cannon_shots"=>$wasWar&&$team===0?(int)($siegeState["shots_fired"]??0):($wasWar?0:null),
+                    "cannon_breaches"=>$wasWar?(int)($siegeState["breaches"]??0):null,
+                    "wall_repairs"=>$wasWar&&$team===1?(int)($siegeState["repairs"]??0):null,
+                    "objective_complete"=>$wasWar?($team===0?(bool)($siegeState["core_reached"]??false):!(bool)($siegeState["core_reached"]??false)):null,
+                    "duration_ticks"=>$this->tick-(int)$this->activeSkirmish["started"],
+                    "is_war"=>$wasWar,
+                ];
+            }
             foreach($units as $unit){$npc=$unit["npc"];if(!$npc->isClosed()){$npc->close();}}
             foreach($this->siegeCharges as $charge){$tnt=$charge["tnt"]??null;if($tnt instanceof PrimedTNT&&!$tnt->isClosed()){$tnt->flagForDespawn();}}
             $this->siegeCharges=[];$this->clearArmyChunkLoaders();$this->activeSkirmish=[];
@@ -4410,7 +4532,7 @@ final class FactionCampaignService extends Task{
                 $loser=1-$winner;$winnerIndex=$factionIndexes[$winner];$loserIndex=$factionIndexes[$loser];
                 ++$this->factions[$winnerIndex]["wins"];++$this->factions[$loserIndex]["losses"];
                 $this->factions[$winnerIndex]["vault"]+=100;$this->factions[$loserIndex]["vault"]=max(0,$this->factions[$loserIndex]["vault"]-100);
-                $this->save();$this->plugin->getAiFactionDirector()->resolveWar((string)$this->factions[$winnerIndex]["id"],(string)$this->factions[$loserIndex]["id"]);
+                $this->save();$this->plugin->getAiFactionDirector()->resolveWar((string)$this->factions[$winnerIndex]["id"],(string)$this->factions[$loserIndex]["id"],$telemetry);
                 // Long-term memory: both factions learn from the result.
                 $this->plugin->getAiFactionDirector()->recordFightOutcome((string)$this->factions[$winnerIndex]["id"],(string)$this->factions[$loserIndex]["id"],true);
                 $this->plugin->getAiFactionDirector()->recordFightOutcome((string)$this->factions[$loserIndex]["id"],(string)$this->factions[$winnerIndex]["id"],false);

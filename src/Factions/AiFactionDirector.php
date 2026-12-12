@@ -127,16 +127,38 @@ final class AiFactionDirector{
                 $data["last_tick"]=$now;
             }
             if($schedule->claim($id,"scout",$now)){
-                $targetIndex=$this->chooseScoutTarget($factions,$index);
+                $targetIndex=$this->chooseScoutTarget($factions,$index,$now);
                 if($targetIndex!==null){
                     $target=$factions[$targetIndex];
-                    $distance=hypot((int)$faction["base_x"]-(int)$target["base_x"],(int)$faction["base_z"]-(int)$target["base_z"]);
-                    $targetStrength=count($target["members"])*10+(int)($target["power"]??0);
+                    // Gathering action (Stage A): the scout observes the
+                    // exterior and reports a noisy, partial estimate into
+                    // the intel model. Exact member counts, power,
+                    // stockpiles and coordinates never enter faction
+                    // knowledge. Noise is deterministic per pair+day so
+                    // repeat scouting converges instead of rerolling.
+                    $noise=((crc32($id."|".(string)$target["id"]."|".intdiv($now,86400))%201)-100)/100.0;
+                    $obs=AiIntelService::scoutObservation([
+                        "base_x"=>(int)$target["base_x"],"base_z"=>(int)$target["base_z"],
+                        "members"=>count($target["members"]),"power"=>(int)($target["power"]??0),
+                    ],$noise);
+                    $intel=$this->plugin->getAiIntel();
+                    $intel->recordReport($id,(string)$target["id"],$obs,"scout",0.65,$now,"exterior scout observation");
+                    // Allies receive the believed report, trust-weighted.
+                    $allyTrust=[];
+                    foreach($factions as $ally){
+                        $aid=(string)$ally["id"];
+                        if($aid!==$id && $this->getRelation($id,$aid)==="ally"){
+                            $graph=$this->plugin->getSocialGraph();
+                            $op=$graph!==null?$graph->opinionOf($aid,$id,$now):0.0;
+                            $allyTrust[$aid]=max(0.1,min(1.0,0.5+$op/200.0));
+                        }
+                    }
+                    if($allyTrust!==[]){$intel->shareWithAllies($id,(string)$target["id"],$allyTrust,$now);}
                     $data["scout_target"]=(string)$target["id"];
-                    $data["scout_strength"]=$targetStrength;
+                    $data["scout_strength"]=(int)$obs["strength_est"];
                     $data["last_scout"]=$now;
                     $this->plugin->getHistory()->record("ai_scouting",$id,(string)$target["id"],$id,
-                        $faction["name"]." scouted ".$target["name"]." at ".(int)$distance." blocks; estimated strength ".$targetStrength,2);
+                        $faction["name"]." scouted ".$target["name"]."; estimated strength ".$obs["strength_est"]." (unverified exterior report)",2);
                 }
             }
             // The brain re-plans once a minute: one goal at a time, from gear,
@@ -156,9 +178,12 @@ final class AiFactionDirector{
             $healthRatio=$campaign->agentHealthRatio($id);
             // Event evaluation (2.3): reward/risk/competition/timing/gear
             // scored per event; commitment skip/scout/strongest.
+            // Real event state (Stage A): actual competitors, real
+            // remaining time, reward availability, travel distance,
+            // supplies — null where the event exposes no timer.
             $eventEval=AiEventEngine::chooseEvent($campaign->activeEvents(),[
                 "avg_gear_tier"=>$avgTier,"health_ratio"=>$healthRatio,
-                "rivals_contesting"=>0,"minutes_left"=>30,
+                "events"=>$campaign->eventSnapshot($id),
                 "event_priority"=>AiFactionPersonality::eventPriority(AiFactionPersonality::archetype($id)),
             ],AiFactionPersonality::traits($id));
             $chosenEvent=$eventEval!==null?(string)$eventEval["event"]:"";
@@ -230,28 +255,47 @@ final class AiFactionDirector{
         $this->save();
     }
 
-    private function chooseScoutTarget(array $factions,int $index) : ?int{
+    /**
+     * Scout target choice from BELIEVED intel only (Stage A): own
+     * diplomacy/grudges are legitimate self-knowledge; enemy location
+     * and strength come solely from AiIntelService. Unknown factions
+     * carry exploration value (personality-scaled); known factions are
+     * scored on believed strength, believed distance and staleness.
+     */
+    private function chooseScoutTarget(array $factions,int $index,int $now) : ?int{
         $best=null;$bestScore=PHP_FLOAT_MAX;
-        $self=$factions[$index];
-        $personality=AiFactionPersonality::forFaction((string)$self["id"]);
-        // Personality changes the maths, not just the flavour: raiders and
-        // opportunists hunt the weakest nearby faction, aggressives hunt the
-        // strongest/enemy, defensives and traders stay close to home.
-        $strengthWeight=match($personality["scout_preference"]){
-            "strongest"=>0.05,
-            "weakest"=>0.30,
-            default=>0.12,
-        };
+        $self=$factions[$index]; $selfId=(string)$self["id"];
+        $personality=AiFactionPersonality::forFaction($selfId);
+        $traits=AiFactionPersonality::traits($selfId);
+        $intel=$this->plugin->getAiIntel();
         foreach($factions as $candidate=>$target){
             if($candidate===$index){continue;}
-            $relation=$this->getRelation((string)$factions[$index]["id"],(string)$target["id"]);
+            $targetId=(string)$target["id"];
+            $relation=$this->getRelation($selfId,$targetId);
             if($relation==="ally" || $relation==="truce"){continue;}
-            $distance=hypot((int)$factions[$index]["base_x"]-(int)$target["base_x"],(int)$factions[$index]["base_z"]-(int)$target["base_z"]);
-            $strength=count($target["members"])*10+(int)($target["power"]??0);
             $bias=match($relation){"enemy"=>-1200.0,"rival"=>-700.0,default=>0.0};
-            if($personality["scout_preference"]==="strongest"){$bias-=$strength*0.10;}
-            if($personality["scout_preference"]==="weakest"){$bias+=$strength*0.10;}
-            $score=$distance+($strength*$strengthWeight)+$bias;
+            $bias-=$this->getGrudge($selfId,$targetId)*8.0;
+            $k=$intel->knowledge($selfId,$targetId,$now);
+            if(!$k["known"]){
+                // Exploration: curious/suspicious/aggressive factions
+                // scout the unknown; cautious ones prefer known ground.
+                $explore=600.0*((float)($traits["suspicion"]??0.5)+(float)($traits["aggression"]??0.5))
+                    -400.0*(float)($traits["caution"]??0.5);
+                $score=900.0-$explore+$bias;
+            }else{
+                $est=$intel->estimateStrength($selfId,$targetId,$now);
+                $strength=$est!==null?$est["strength"]:150.0; // unknown strength: mid prior, flagged by low confidence
+                $distance=($k["base_x"]!==null&&$k["base_z"]!==null)
+                    ? hypot((int)$self["base_x"]-(int)$k["base_x"],(int)$self["base_z"]-(int)$k["base_z"])
+                    : 700.0; // location unknown: uncertainty cost, not truth
+                $strengthWeight=match($personality["scout_preference"]){
+                    "strongest"=>0.05,"weakest"=>0.30,default=>0.12};
+                if($personality["scout_preference"]==="strongest"){$bias-=$strength*0.10;}
+                if($personality["scout_preference"]==="weakest"){$bias+=$strength*0.10;}
+                // Stale/low-confidence intel is worth refreshing.
+                $staleness=(1.0-$k["confidence"])*500.0;
+                $score=$distance+($strength*$strengthWeight)+$bias-$staleness;
+            }
             if($score<$bestScore){$bestScore=$score;$best=$candidate;}
         }
         return $best;
@@ -332,8 +376,10 @@ final class AiFactionDirector{
                 if($aid===$bid||$this->getRelation($aid,$bid)!=="ally"){continue;}
                 $shared=count(array_intersect($enemySets[$aid]??[],$enemySets[$bid]??[]));
                 $opinion=$graph!==null?$graph->opinionOf($aid,$bid,$now):0.0;
-                $eval=AiDiplomacyEngine::allianceValue(AiFactionPersonality::traits($aid),$opinion,$shared,count($b["members"])*10+(int)($b["power"]??0),count($a["members"])*10+(int)($a["power"]??0),0);
-                $decision=AiDiplomacyEngine::abandonDecision(AiFactionPersonality::traits($aid),$eval["value"],max(0,100-count($b["members"])*6),0);
+                $allyEst=$this->plugin->getAiIntel()->estimateStrength($aid,$bid,$now);
+                $allyStrength=$allyEst!==null?$allyEst["strength"]:150.0;
+                $eval=AiDiplomacyEngine::allianceValue(AiFactionPersonality::traits($aid),$opinion,$shared,$allyStrength,count($a["members"])*10+(int)($a["power"]??0),0);
+                $decision=AiDiplomacyEngine::abandonDecision(AiFactionPersonality::traits($aid),$eval["value"],max(0,(int)round(100-$allyStrength/3)),0);
                 if($decision["action"]==="abandon"&&$eval["value"]<5){
                     $this->setRelation($aid,$bid,"neutral","alliance re-evaluated: ".$eval["explanation"]);
                     $this->plugin->getHistory()->record("ai_alliance_lapsed",$aid,$bid,$aid,$a["name"]." let its alliance with ".$b["name"]." lapse — ".$eval["explanation"],3);
@@ -366,13 +412,16 @@ final class AiFactionDirector{
     }
 
     private function getStrategicSnapshot(array $factions):array{
+        // Advisory-only gateway gets PUBLIC information only (Stage A):
+        // names, public war record, public relations/wars, season.
+        // No member counts, power, stockpiles or campaign internals —
+        // the external model must not become an omniscience channel.
         $rows=[];
         foreach($factions as $f){
             $id=(string)$f["id"];$s=$this->state["factions"][$id]??[];
-            $rows[]=["id"=>$id,"name"=>(string)$f["name"],"members"=>count($f["members"]),"power"=>(int)($f["power"]??0),
-                "war_score"=>(int)($s["war_score"]??0),"scout_target"=>(string)($s["scout_target"]??""),
-                "campaign_target"=>(string)($s["campaign_target"]??""),"campaign_phase"=>(string)($s["campaign_phase"]??"idle"),"campaign_wins"=>(int)($s["campaign_wins"]??0),"campaign_losses"=>(int)($s["campaign_losses"]??0),"outposts"=>(int)($s["expansion"]??0),
-                "stockpile"=>["wood"=>(int)($s["wood"]??0),"stone"=>(int)($s["stone"]??0),"iron"=>(int)($s["iron"]??0),"gold"=>(int)($s["gold"]??0),"diamonds"=>(int)($s["diamonds"]??0)]];
+            $rows[]=["id"=>$id,"name"=>(string)$f["name"],
+                "war_score"=>(int)($s["war_score"]??0),
+                "campaign_wins"=>(int)($s["campaign_wins"]??0),"campaign_losses"=>(int)($s["campaign_losses"]??0)];
         }
         $relations=[];
         foreach($this->state["relations"] as $key=>$value){if(($value["type"]??"neutral")!=="neutral"){$relations[]=["pair"=>$key,"type"=>$value["type"]];}}
@@ -654,10 +703,16 @@ final class AiFactionDirector{
             $step=(int)$data["expansion"]+1;
             $used=[];
             foreach(($data["outpost_offsets"]??[]) as $offset){if(is_array($offset)&&count($offset)===2){$used[(int)$offset[0].":".(int)$offset[1]]=true;}}
-            $target=null;
-            foreach($factions as $candidate){if((string)$candidate["id"]===(string)($data["scout_target"]??"")){$target=$candidate;break;}}
-            $targetDx=$target!==null?(int)$target["base_x"]-(int)$faction["base_x"]:0;
-            $targetDz=$target!==null?(int)$target["base_z"]-(int)$faction["base_z"]:0;
+            // Outpost direction uses BELIEVED target location only.
+            $targetDx=0;$targetDz=0;
+            $scoutTargetId=(string)($data["scout_target"]??"");
+            if($scoutTargetId!==""){
+                $k=$this->plugin->getAiIntel()->knowledge($id,$scoutTargetId,time());
+                if($k["base_x"]!==null&&$k["base_z"]!==null){
+                    $targetDx=(int)$k["base_x"]-(int)$faction["base_x"];
+                    $targetDz=(int)$k["base_z"]-(int)$faction["base_z"];
+                }
+            }
             $candidates=[[16,0],[0,16],[-16,0],[0,-16]];
             usort($candidates,static function(array $a,array $b)use($targetDx,$targetDz):int{
                 $scoreA=$a[0]*$targetDx+$a[1]*$targetDz;
@@ -796,7 +851,13 @@ final class AiFactionDirector{
                 "scouted"=>(string)($this->state["factions"][$id]["scout_target"]??"")===(string)$foe["id"],
                 "known_weakness"=>(string)($this->state["factions"][$id]["known_weakness"]??""),
                 "allies"=>$allies,"potions"=>(int)($this->state["factions"][$id]["potions"]??0),
-                "strength_ratio"=>(count($self["members"])*10+(int)($self["power"]??0))/max(1,count($foe["members"])*10+(int)($foe["power"]??0)),
+                // Believed foe strength only; unknown -> ratio 1.0 with
+                // scouted=false so prep demands scouting first.
+                "strength_ratio"=>(function()use($self,$foe,$id){
+                    $est=$this->plugin->getAiIntel()->estimateStrength($id,(string)$foe["id"],time());
+                    if($est===null||$est["strength"]<=0){return 1.0;}
+                    return (count($self["members"])*10+(int)($self["power"]??0))/$est["strength"];
+                })(),
             ],$traits);
             $this->state["factions"][$id]["war_prep"]=$prep;
             $this->plugin->getHistory()->record("ai_war_prep",$id,(string)$foe["id"],$id,
@@ -964,13 +1025,31 @@ final class AiFactionDirector{
                 continue;
             }
             $target=$byId[$targetId];
+            // Spy gathering action: truth enters ONLY through the
+            // contract, depth-gated and reliability-noised by
+            // SpyService. Weakness is observed defence state, not a
+            // hardcoded string.
+            $physical=$this->plugin->getAiPhysical();
+            $wallDamage=$physical!==null?$physical->wallDamage($targetId):0;
+            $wallRings=$physical!==null?$physical->wallRings($targetId):0;
+            $weakness=$wallDamage>=10?"damaged walls":($wallRings<=1?"thin outer wall":($physical!==null&&$physical->upgradeLevel($targetId,"reinforced_walls")<2?"no reverse layer":""));
             $report=$spies->intelWithReliability((int)$contract["id"],[
                 "strength"=>count($target["members"])*10+(int)($target["power"]??0),
                 "stockpile"=>$this->getStockpile($targetId),
                 "war_score"=>(int)($this->state["factions"][$targetId]["war_score"]??0),
                 "goal"=>(string)($this->state["factions"][$targetId]["goal"]??""),
-                "known_weakness"=>"thin south wall",
+                "known_weakness"=>$weakness,
             ],random_int(-100,100)/100);
+            if($report!==null){
+                // Record believed intel (planted false intel is believed
+                // too — that is the point of counterintelligence).
+                $fields=["strength_est"=>(int)$report["strength"]];
+                if(($report["known_weakness"]??"")!==""){$fields["weakness"]=(string)$report["known_weakness"];}
+                if(isset($report["stockpile"])){$fields["stockpile_est"]=$report["stockpile"];}
+                if(isset($report["goal"])&&$report["goal"]!==""){$fields["goal"]=(string)$report["goal"];}
+                $this->plugin->getAiIntel()->recordReport($id,$targetId,$fields,"spy",
+                    0.85*(float)($report["trust_weight"]??0.5),$now,"spy contract ".(int)$contract["id"]);
+            }
             if($report!==null && SpyService::shouldActOnIntel($report,(float)($traits["caution"]??0.5))){
                 $this->state["factions"][$id]["known_weakness"]=(string)($report["known_weakness"]??"");
                 $this->state["factions"][$id]["scout_strength"]=(int)$report["strength"];
@@ -993,10 +1072,18 @@ final class AiFactionDirector{
                 if((string)$target["id"]!==$targetId || $targetIndex===$index){continue;}
                 $relation=$this->getRelation((string)$faction["id"],$targetId);
                 if($relation==="ally" || $relation==="truce"){continue;}
-                $targetData=$this->state["factions"][$targetId]??[];
+                // Own strength is self-knowledge; defender strength is
+                // BELIEVED intel only (Stage A). No intel -> no war:
+                // factions do not declare on factions they cannot assess.
+                // Low confidence inflates assumed defender strength for
+                // cautious personalities (deciding under uncertainty).
+                $est=$this->plugin->getAiIntel()->estimateStrength((string)$faction["id"],$targetId,$now);
+                if($est===null){continue;}
+                $traits=AiFactionPersonality::traits((string)$faction["id"]);
+                $uncertainty=1.0+(1.0-$est["confidence"])*(0.25+0.75*(float)($traits["caution"]??0.5));
                 $attackerStrength=count($faction["members"])*10+(int)($faction["power"]??0)+min(50,(int)$data["iron"])*2;
-                $defenderStrength=count($target["members"])*10+(int)($target["power"]??0)+min(50,(int)($targetData["iron"]??0))*2;
-                $ratio=$attackerStrength/max(1,$defenderStrength);
+                $defenderStrength=max(1.0,$est["strength"]*$uncertainty);
+                $ratio=$attackerStrength/$defenderStrength;
                 // Personality sets the war window: aggressives fight up or
                 // down, traders need a clear advantage, defensives need odds.
                 if($ratio>=(float)$personality["war_min"] && $ratio<=(float)$personality["war_max"]){
@@ -1064,7 +1151,7 @@ final class AiFactionDirector{
         return count($indexes)===2?[$indexes[0],$indexes[1]]:null;
     }
 
-    public function resolveWar(string $winnerId,string $loserId) : void{
+    public function resolveWar(string $winnerId,string $loserId,array $telemetry=[]) : void{
         foreach($this->state["active_wars"] as $key=>$war){
             if(!in_array($winnerId,[$war["a"],$war["b"]],true) || !in_array($loserId,[$war["a"],$war["b"]],true)){continue;}
             $this->state["factions"][$winnerId]["war_score"]+=3;
@@ -1095,12 +1182,34 @@ final class AiFactionDirector{
                 $this->plugin->getHistory()->record("ai_peace_terms",$winnerId,$loserId,$winnerId,
                     $loserId." paid $".$reparations." reparations to ".$winnerId." — ".$terms["explanation"],5);
             }
-            $this->state["factions"][$loserId]["last_war_analysis"]=AiWarfareEngine::failedRaidAnalysis([
-                "strength_ratio"=>0.8,"scouted"=>(string)($this->state["factions"][$loserId]["scout_target"]??"")===$winnerId,
-                "potions"=>(int)($this->state["factions"][$loserId]["potions"]??0),"allies_present"=>0,
-                "cannon_shots"=>(int)($this->state["factions"][$loserId]["cannon_shots"]??0),
-                "avg_gear_tier"=>1.5,"losses"=>(int)($this->state["factions"][$loserId]["campaign_losses"]??0),
-            ],AiFactionPersonality::traits($loserId));
+            // Evidence-based learning (Stage A): analysis from real
+            // battle telemetry only. Missing telemetry fields stay
+            // unknown and produce no cause. Both sides learn; lessons
+            // persist and steer future strategy vs this opponent.
+            foreach([[$winnerId,$loserId,true],[$loserId,$winnerId,false]] as [$fid,$opp,$won]){
+                $t=is_array($telemetry[$fid]??null)?$telemetry[$fid]:[];
+                $ownStrength=null;
+                $est=$this->plugin->getAiIntel()->estimateStrength($fid,$opp,time());
+                if($est!==null&&$est["strength"]>0){
+                    foreach($this->plugin->getFactionCampaign()->getFactions() as $f){
+                        if((string)$f["id"]===$fid){$ownStrength=count($f["members"])*10+(int)($f["power"]??0);break;}
+                    }
+                    if($ownStrength!==null){$t["strength_ratio"]=round($ownStrength/$est["strength"],3);}
+                }
+                $t["scouted"]=$this->plugin->getAiIntel()->knows($fid,$opp,time());
+                $t["reparations"]=$fid===$loserId?$reparations:-$reparations;
+                $analysis=AiWarfareEngine::analyzeBattleTelemetry($t,$won,AiFactionPersonality::traits($fid));
+                $this->state["factions"][$fid]["last_war_telemetry"]=$t;
+                $this->state["factions"][$fid]["last_war_analysis"]=$analysis;
+                $this->state["factions"][$fid]["war_lessons"][$opp]=$analysis["adjustments"];
+                // Witnessed intel: both sides legitimately observed the
+                // enemy they just fought (gear/numbers as fielded).
+                if(isset($t["enemy_avg_gear_tier"])){
+                    $this->plugin->getAiIntel()->recordReport($fid,$opp,
+                        ["gear_tier_est"=>(float)$t["enemy_avg_gear_tier"]],
+                        "witnessed",0.9,time(),"observed in battle");
+                }
+            }
             $this->state["factions"][$winnerId]["campaign_phase"]="victory";
             $this->state["factions"][$loserId]["campaign_phase"]="rebuilding";
             unset($this->state["active_wars"][$key]);

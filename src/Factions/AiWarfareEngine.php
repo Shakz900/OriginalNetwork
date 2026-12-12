@@ -107,6 +107,56 @@ final class AiWarfareEngine{
     }
 
     /**
+     * Contextual battle analysis from REAL telemetry (Stage A).
+     * Causes are evidence-based: a cannon failure concludes cannon
+     * crew/engineering, not "recruit more"; a gear gap concludes
+     * forging; healing exhaustion concludes supplies. Unknown fields
+     * (null) produce no cause — never fabricated statistics.
+     * Telemetry keys: participants, deaths, kills, avg_gear_tier,
+     * enemy_avg_gear_tier, damage_dealt, damage_taken, heals_used,
+     * supplies_left, allies_present, cannon_shots, cannon_breaches,
+     * wall_repairs, retreats, objective_complete, strength_ratio,
+     * scouted, resource_cost, reparations.
+     */
+    public static function analyzeBattleTelemetry(array $t,bool $won,array $traits) : array{
+        $causes=[];$adjust=[];$worked=[];
+        $ratio=$t["strength_ratio"]??null;
+        $gear=$t["avg_gear_tier"]??null; $enemyGear=$t["enemy_avg_gear_tier"]??null;
+        if($gear!==null&&$enemyGear!==null&&(float)$enemyGear-(float)$gear>=1.0){
+            $causes[]="gear_gap";$adjust[]="forge_gsets";
+        }
+        if(($t["cannon_shots"]??null)!==null&&(int)$t["cannon_shots"]>0&&($t["cannon_breaches"]??null)!==null&&(int)$t["cannon_breaches"]===0){
+            $causes[]="cannon_ineffective";$adjust[]="improve_cannon_crew";
+        }
+        if(($t["cannon_shots"]??null)!==null&&(int)$t["cannon_shots"]===0&&($t["objective_complete"]??null)===false){
+            $causes[]="no_cannon_breach";$adjust[]="bring_cannon_crew";
+        }
+        if(($t["supplies_left"]??null)!==null&&(int)$t["supplies_left"]===0&&(int)($t["heals_used"]??0)>0){
+            $causes[]="supplies_exhausted";$adjust[]="stock_potions";
+        }
+        if($ratio!==null&&(float)$ratio<0.75){$causes[]="outmatched";$adjust[]="seek_ally";}
+        if(($t["allies_present"]??null)!==null&&(int)$t["allies_present"]===0&&$ratio!==null&&(float)$ratio<1.0){
+            $causes[]="fought_alone";$adjust[]="seek_ally";
+        }
+        if(($t["scouted"]??null)===false){$causes[]="unscouted_defences";$adjust[]="scout_first";}
+        if(($t["deaths"]??null)!==null&&($t["participants"]??null)!==null&&(int)$t["participants"]>0
+            &&(int)$t["deaths"]>=(int)ceil((int)$t["participants"]*0.7)&&($t["retreats"]??null)!==null&&(int)$t["retreats"]===0){
+            $causes[]="no_retreat_discipline";$adjust[]="retreat_earlier";
+        }
+        if(($t["wall_repairs"]??null)!==null&&(int)$t["wall_repairs"]>0){$worked[]="engineer_repairs";}
+        if(($t["cannon_breaches"]??null)!==null&&(int)$t["cannon_breaches"]>=9){$worked[]="cannon_breach";}
+        if(($t["objective_complete"]??null)===true){$worked[]="objective_taken";}
+        if($won&&$causes===[]){$worked[]="current_approach";}
+        if(!$won&&$causes===[]){$causes[]="enemy_outplayed_us";$adjust[]="change_tactics";}
+        $retry=((float)($traits["revenge_tendency"]??0.5))>0.6;
+        return ["won"=>$won,"causes"=>$causes,"adjustments"=>array_values(array_unique($adjust)),
+            "worked"=>$worked,"retry"=>$retry,
+            "explanation"=>($won?"Won":"Lost")." — causes: ".($causes===[]?"none identified":implode(", ",$causes)).
+                "; worked: ".($worked===[]?"nothing recorded":implode(", ",$worked)).
+                "; next: ".($adjust===[]?"keep approach":implode(", ",array_unique($adjust)))."."];
+    }
+
+    /**
      * Losing-war options scored from real circumstances (extends the
      * 2.2 pressure decision with territory/mercenary/desperate paths).
      */
