@@ -1635,7 +1635,7 @@ check(EnchantmentCatalog::tierColor("simple") === "§7", "simple lore colour is 
 $sorted = CosmicLoreRules::sortByRarity(["trickster" => 7, "clarity" => 2, "smoke_bomb" => 5], ["trickster" => "elite", "clarity" => "legendary", "smoke_bomb" => "elite"]);
 check(array_keys($sorted) === ["clarity", "trickster", "smoke_bomb"], "lore sorts highest rarity first (legendary before elite), ties keep insertion order — stable sort, screenshot-proven (Silence IV before Rage VI on the god bow)");
 check(CosmicLoreRules::vanillaDisplayName("protection") === "Protection", "vanilla display name Protection");
-check(CosmicLoreRules::vanillaLoreLine("protection", 4) === "§fProtection IV", "vanilla lore line uses Roman numerals");
+check(CosmicLoreRules::vanillaLoreLine("protection", 4) === "§7Protection IV", "vanilla lore line grey with Roman numerals (refs 03-09)");
 check(CosmicLoreRules::customLoreLine("clarity", 2, "legendary") === "§6Clarity II", "custom lore line: gold + Roman numeral");
 check(CosmicLoreRules::cosmicName("Heroic Hyper Helmet of Hermes", 7) === "§6Heroic Hyper Helmet of Hermes §b[7]", "cosmic name: gold name + aqua [count]");
 check(CosmicLoreRules::cosmicName("G-Set Helmet", 0) === "§6G-Set Helmet", "cosmic name with 0 enchants has no [count]");
@@ -1655,7 +1655,7 @@ $built = CosmicEnchantItemCodec::buildGearLore(
     ["trickster" => "elite", "clarity" => "legendary"],
     "A legendary agile helmet."
 );
-check($built === ["§7Cosmic Custom G-Set", "§9Equipment", "§fProtection IV", "§fUnbreaking III", "§6Clarity II", "§bTrickster VII", "§o§6A legendary agile helmet."], "gear lore matches the wiki screenshot layout (Equipment, vanilla, customs by rarity, flavour) and strips the old header/Arabic lines");
+check($built === ["§7Protection IV", "§7Unbreaking III", "§6Clarity II", "§bTrickster VII", "§o§6A legendary agile helmet.", "§7Cosmic Custom G-Set"], "gear lore matches screenshot layout (grey vanilla, customs by rarity, flavour, kept lines after) and strips Equipment/old header/Arabic lines");
 // stripCrystalLore handles the new crystal lore formats too.
 check(CosmicEnchantItemCodec::stripCrystalLore(["§7Keep this", "§bPhantom Crystal (P) Applied", "§5Multi Anti M-Kit Crystal (G, N, D)"]) === ["§7Keep this"], "extraction strips the new crystal lore formats");
 
@@ -1898,5 +1898,7 @@ require_once __DIR__ . '/trade-gui.php';
 require_once __DIR__ . '/utility-bases.php';
 require_once __DIR__ . '/god-bow-lore.php';
 require_once __DIR__ . '/scoreboard-chat.php';
+require_once __DIR__ . '/screenshot-lore.php';
+require_once __DIR__ . '/checkpoint1-ai.php';
 
 echo "ALL PRACTICE, BOT AND ENCHANTMENT DOMAIN TESTS PASSED" . PHP_EOL;

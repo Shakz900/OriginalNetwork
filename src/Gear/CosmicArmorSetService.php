@@ -75,6 +75,11 @@ final class CosmicArmorSetService{
         "supreme" => ["outgoing" => 0.03],
         "yeti" => ["outgoing" => 0.025, "incoming" => 0.025, "proc_bonus" => 0.02],
         "mother_of_yijki" => ["incoming" => 0.05, "proc_bonus" => 0.20],
+        // Ancient crystal (screenshot ref-04 shows it applied): scaled
+        // from the Ancient set values; wiki crystal table has no Ancient
+        // row, so this is a recorded plugin approximation.
+        "ancient" => ["outgoing" => 0.05, "incoming" => 0.025, "proc_bonus" => 0.10],
+        "mutant" => ["outgoing" => 0.04, "incoming" => 0.02],
     ];
 
     /**

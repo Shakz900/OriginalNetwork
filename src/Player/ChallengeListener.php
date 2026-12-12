@@ -110,6 +110,7 @@ final class ChallengeListener implements Listener{
                 $bossName = $campaign->getActiveBossName();
                 if($bossName !== null){
                     $this->plugin->getQuests()->recordBossDamage($bossName, $damager->getUniqueId()->toString(), $event->getFinalDamage());
+                    $campaign->recordBossDamage($damager->getUniqueId()->toString(), $event->getFinalDamage());
                 }
             }
         }

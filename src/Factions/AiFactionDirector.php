@@ -48,7 +48,7 @@ final class AiFactionDirector{
                 // faction level/XP, last throttled chat line, player-raid staging,
                 // long-term fight memory (brain) and the current brain goal.
                 "grudges"=>[],"level"=>1,"xp"=>0,"last_chat"=>0,"last_grudge_decay"=>0,
-                "player_raid_target"=>"","player_raid_started"=>0,"memory"=>[],"goal"=>"grind"
+                "player_raid_target"=>"","player_raid_started"=>0,"memory"=>[],"goal"=>"grind","goal_since"=>0,"goal_progress"=>0,"goal_event"=>""
             ], $this->state["factions"][$id] ?? []);
             $this->state["factions"][$id]["grudges"]=is_array($this->state["factions"][$id]["grudges"]??null)?$this->state["factions"][$id]["grudges"]:[];
             $this->state["factions"][$id]["memory"]=is_array($this->state["factions"][$id]["memory"]??null)?$this->state["factions"][$id]["memory"]:[];
@@ -136,17 +136,47 @@ final class AiFactionDirector{
             $atWar=false;
             foreach($this->state["active_wars"] as $war){if(in_array($id,[$war["a"],$war["b"]],true)){$atWar=true;break;}}
             $stockpile=$this->getStockpile($id);
+            // Full event context, personality-weighted: the faction picks
+            // its most-wanted live event (aggressive->boss, trader->envoy…),
+            // not just KOTH. Standing contests (lms/outpost) only count
+            // when geared enough that contesting beats grinding.
+            $campaign=$this->plugin->getFactionCampaign();
+            $avgTier=$gearCount>0?$gearTotal/$gearCount:0.0;
+            $chosenEvent="";
+            foreach(AiFactionPersonality::eventPriority(AiFactionPersonality::archetype($id)) as $candidate){
+                if(!in_array($candidate,$campaign->activeEvents(),true)){continue;}
+                if(in_array($candidate,["lms","outpost"],true) && $avgTier<2.0){continue;}
+                $chosenEvent=$candidate;break;
+            }
+            $healthRatio=$campaign->agentHealthRatio($id);
+            $previousGoal=(string)($data["goal"]??"grind");
             $data["goal"]=AiFactionBrain::chooseGoal($data,[
-                "avg_gear_tier"=>$gearCount>0?$gearTotal/$gearCount:0.0,
+                "avg_gear_tier"=>$avgTier,
                 "at_war"=>$atWar,
                 "top_grudge"=>$topGrudge!==null?(int)$topGrudge["score"]:0,
-                "event"=>$this->plugin->getFactionCampaign()->isKothActive()?"koth":"",
+                "event"=>$chosenEvent,
                 "war_score"=>(int)($data["war_score"]??0),
                 "vault"=>(int)($faction["vault"]??0),
                 "stockpile_total"=>array_sum($stockpile),
-                "health_ratio"=>1.0,
+                "health_ratio"=>$healthRatio,
                 "members"=>count($members),
             ]);
+            // Goals drive actions with progress + completion, not a label.
+            if($data["goal"]!==$previousGoal){
+                $data["goal_since"]=$now;$data["goal_progress"]=0;$data["goal_event"]=$chosenEvent;
+                $this->plugin->getHistory()->record("ai_goal",$id,$id,$id,
+                    $faction["name"]." goal: ".$previousGoal." -> ".$data["goal"].($chosenEvent!==""?" (".$chosenEvent.")":"")." health ".round($healthRatio,2),3);
+            }else{
+                $data["goal_progress"]=(int)($data["goal_progress"]??0)+1;
+            }
+            if($data["goal"]==="recover"){
+                $campaign->orderRecover($id);
+                if($healthRatio>=0.9){$data["goal_progress"]=0;$data["goal_since"]=$now;}
+            }elseif($data["goal"]==="contest" && $chosenEvent!==""){
+                if($campaign->orderContest($id,$chosenEvent)){
+                    $this->announceAiChat($id,(string)$faction["name"],"event_contest","",ucfirst($chosenEvent));
+                }
+            }
             // Engineer tick + desertion (AI physical work, 2026-12-11):
             // engineers repair real wall damage at real resource cost,
             // trap maintenance rebuilds the derp, and a faction whose

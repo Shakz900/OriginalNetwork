@@ -27,13 +27,13 @@ require_once $root . "/src/UI/ScoreboardService.php";
 require_once $root . "/src/Enchantments/CosmicEnchantItemCodec.php";
 
 // ---- Tier -> colour (Shaakir 2026-12-11 23:21 GMT colour spec; wiki tiers). ----
-check(EnchantmentCatalog::TIER_COLORS["heroic"] === "§5", "tier colour: Heroic is purple §5 (Lethal Sniper V, Godly Overload III)");
+check(EnchantmentCatalog::TIER_COLORS["heroic"] === "§d", "tier colour: Heroic is bright pink-purple §d (Lethal Sniper V, refs 03-09)");
 check(EnchantmentCatalog::TIER_COLORS["legendary"] === "§6", "tier colour: Legendary is gold §6 (Silence IV, Rage VI)");
 check(EnchantmentCatalog::TIER_COLORS["ultimate"] === "§e", "tier colour: Ultimate is yellow §e (Dimension Rift, Hellfire, Longbow, Angelic, Valor)");
 check(EnchantmentCatalog::TIER_COLORS["elite"] === "§b", "tier colour: Elite is aqua §b (Snare IV — Shaakir's 'Rare')");
 check(EnchantmentCatalog::TIER_COLORS["unique"] === "§a", "tier colour: Unique is green §a (Cringe I — wiki's lowest-but-one tier; Simple §7 grey is lowest)");
 check(EnchantmentCatalog::TIER_COLORS["simple"] === "§7", "tier colour: Simple is grey §7");
-check(EnchantmentCatalog::TIER_COLORS["soul"] === "§d", "tier colour: Soul is pink §d");
+check(EnchantmentCatalog::TIER_COLORS["soul"] === "§c", "tier colour: Soul is light red §c (Phoenix III, ref-06)");
 check(EnchantmentCatalog::TIER_COLORS["mastery"] === "§4", "tier colour: Mastery is dark red §4");
 
 // Every catalogue enchant's lore colour matches its wiki tier.
@@ -82,7 +82,7 @@ $trailer = (string)file_get_contents($root . "/src/Enchantments/CosmicEnchantIte
 check(str_contains($trailer, "function trailerLines"), "codec has trailerLines (souls, slots, forged-by, PROTECTED)");
 check(\Network\Core\Enchantments\CosmicLoreRules::PROTECTED_LINE === "§l§fPROTECTED", "PROTECTED is bold white §l§f (screenshot), not green");
 check(str_contains($trailer, "\"§l§6Souls Harvested: \""), "trailer renders 'Souls Harvested: N' in bold gold");
-check(str_contains($trailer, "return \"§a\" . \$capacity . \" Enchantment Slots §f(Orb [+\" . \$orbs . \"])\";"), "slots line renders 'N Enchantment Slots (Orb [+N])' in green with the orb bonus");
+check(str_contains($trailer, "CosmicLoreRules::slotsLine(\$capacity, \$orbs)"), "slots line renders via CosmicLoreRules::slotsLine (bold green, refs 03-09)");
 check(str_contains($trailer, "\$orbs = self::capacityOrbs(\$item);") && str_contains($trailer, "if(\$orbs <= 0){ return null; }"), "slots line appears ONLY when an Enchantment Orb has been applied");
 check(str_contains($trailer, "\"§o§6\\\"Forged By "), "trailer renders '\"Forged By <name>\"' in italic gold");
 

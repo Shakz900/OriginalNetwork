@@ -100,6 +100,10 @@ final class FactionCampaignService extends Task{
         "Undead Assassin"=>["hp"=>400.0,"voucher"=>"legendary","points"=>605,"extra_diamonds"=>0],
         "Plague Bloater"=>["hp"=>300.0,"voucher"=>"legendary","points"=>510,"extra_diamonds"=>0],
         "Yijki World Destroyer"=>["hp"=>400.0,"voucher"=>"legendary","points"=>645,"extra_diamonds"=>16],
+        // Screenshot ref-10 (2026-12-12): "Leviathan, Emperor of the
+        // Ruins", Health 3255.0, minions. Not on the wiki boss table —
+        // screenshot is the spec; HP taken from the shot.
+        "Leviathan"=>["hp"=>3255.0,"voucher"=>"heroic","points"=>1000,"extra_diamonds"=>0,"title"=>"Leviathan, Emperor of the Ruins","minions"=>true],
     ];
     /**
      * Envoy tier weights (out of 139.55). Godly has no wiki % — weight 2 is a plugin default.
@@ -2925,6 +2929,69 @@ final class FactionCampaignService extends Task{
     }
     public function isKothActive():bool{return $this->activeKoth!==[];}
 
+    /** Live events the director can weigh (Checkpoint 1: not KOTH-only). */
+    public function activeEvents():array{
+        $events=[];
+        if($this->activeKoth!==[]){$events[]="koth";}
+        foreach($this->envoyChests as $chest){ if((int)($chest["expires"]??0)>$this->tick){$events[]="envoy";break;} }
+        if($this->activeBoss!==null){$events[]="boss";}
+        // LMS arena + outposts are standing contests, always contestable.
+        $events[]="lms"; $events[]="outpost";
+        return $events;
+    }
+
+    /** Real average health of a faction's visible agents (1.0 if none spawned). */
+    public function agentHealthRatio(string $factionId):float{
+        $total=0.0;$count=0;
+        foreach(($this->aiAgents[$factionId]??[]) as $agent){
+            $npc=$agent["npc"]??null;
+            if($npc instanceof Human && !$npc->isClosed() && $npc->isAlive()){
+                $total+=$npc->getHealth()/max(1.0,$npc->getMaxHealth()); ++$count;
+            }
+        }
+        return $count>0 ? $total/$count : 1.0;
+    }
+
+    /** Director order: hurt agents break off, run home and heal (recover goal). */
+    public function orderRecover(string $factionId):int{
+        $ordered=0;
+        foreach(($this->aiAgents[$factionId]??[]) as $role=>$agent){
+            $npc=$agent["npc"]??null;
+            if($npc instanceof Human && !$npc->isClosed() && $npc->isAlive() && $npc->getHealth()<$npc->getMaxHealth()*0.8){
+                $this->aiAgents[$factionId][$role]["fleeing_until"]=$this->tick+600;
+                if($role==="scout"){$this->aiAgents[$factionId][$role]["phase"]=2;}
+                ++$ordered;
+            }
+        }
+        return $ordered;
+    }
+
+    /** Director order: send this faction's scout to contest an event now. */
+    public function orderContest(string $factionId,string $event):bool{
+        $scout=$this->aiAgents[$factionId]["scout"]??null;
+        if(!isset($scout["npc"]) || !$scout["npc"] instanceof Human || $scout["npc"]->isClosed() || !$scout["npc"]->isAlive()){return false;}
+        if(isset($this->aiEventAssignments[$factionId])){return false;}
+        if($event==="envoy"){
+            $faction=null; foreach($this->factions as $f){if((string)$f["id"]===$factionId){$faction=$f;break;}}
+            $chest=$faction!==null?$this->nearestEnvoyChest($faction):null;
+            if($chest===null){return false;}
+            $this->aiAgents[$factionId]["scout"]["envoy"]=["x"=>(int)$chest["x"],"y"=>(int)$chest["y"],"z"=>(int)$chest["z"],"tier"=>(string)$chest["tier"]];
+        }elseif($event==="lms"){$this->aiAgents[$factionId]["scout"]["lms"]=true;}
+        elseif($event==="boss"){ if($this->activeBoss===null){return false;} $this->aiAgents[$factionId]["scout"]["boss"]=true; }
+        elseif($event==="outpost"){
+            $faction=null; foreach($this->factions as $f){if((string)$f["id"]===$factionId){$faction=$f;break;}}
+            $point=$faction!==null?$this->nearestOutpostPoint($faction):null;
+            if($point===null){return false;}
+            $this->aiAgents[$factionId]["scout"]["outpost"]=$point;
+            $this->aiAgents[$factionId]["scout"]["outpost_arrived"]=false;
+        }elseif($event==="koth"){
+            if($this->activeKoth===[]){return false;}
+            $this->aiAgents[$factionId]["scout"]["koth"]=true;
+        }else{return false;}
+        $this->aiEventAssignments[$factionId]=["event"=>$event,"until"=>$this->tick+7200];
+        return true;
+    }
+
     /** KOTH beacon position (x, z, y) while active, or null. Player-faction errands walk here. */
     public function kothPosition() : ?array{
         if($this->activeKoth === [] || $this->world === null){ return null; }
@@ -3265,7 +3332,7 @@ final class FactionCampaignService extends Task{
         $stats=self::BOSSES[$name]??null;
         if($stats===null){return false;}
         $npc=new Human(new Location($pos->x,$pos->y,$pos->z,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
-        $npc->setNameTag("§4§l".$name." §7[§cBOSS§7]");
+        $npc->setNameTag(isset($stats["title"]) ? "§b§l".$stats["title"] : "§4§l".$name." §7[§cBOSS§7]");
         $npc->setNameTagVisible(true);
         $npc->setNameTagAlwaysVisible(true);
         $npc->setMaxHealth((int)round($stats["hp"]));
@@ -3276,7 +3343,7 @@ final class FactionCampaignService extends Task{
         $npc->getArmorInventory()->setLeggings(VanillaItems::DIAMOND_LEGGINGS());
         $npc->getArmorInventory()->setBoots(VanillaItems::DIAMOND_BOOTS());
         $npc->spawnToAll();
-        $this->activeBoss=["npc"=>$npc,"name"=>$name,"next_attack"=>0,"voucher"=>(string)$stats["voucher"],"points"=>(int)$stats["points"],"extra_diamonds"=>(int)$stats["extra_diamonds"]];
+        $this->activeBoss=["npc"=>$npc,"name"=>$name,"next_attack"=>0,"damage"=>[],"minions"=>[],"next_minion"=>0,"voucher"=>(string)$stats["voucher"],"points"=>(int)$stats["points"],"extra_diamonds"=>(int)$stats["extra_diamonds"]];
         $this->plugin->getServer()->broadcastMessage("§4§lBOSS SPAWNED §r§e".$name." §7has appeared in the Warzone! Slay it for a ".ucfirst((string)$stats["voucher"])." voucher and ".(int)$stats["points"]." faction points.");
         $this->plugin->getLogger()->info("Warzone boss spawned: ".$name.".");
         $this->dispatchAiEventContenders("boss");
@@ -3371,11 +3438,42 @@ final class FactionCampaignService extends Task{
             $speed=$distance>3.2?0.32:0.0;
             $npc->setMotion(new Vector3(($dx/$distance)*$speed,$npc->getMotion()->y,($dz/$distance)*$speed));
         }
+        if(!empty(self::BOSSES[$boss["name"]]["minions"]) && $this->tick>=(int)($boss["next_minion"]??0)){
+            $boss["minions"]=array_values(array_filter($boss["minions"]??[], static fn($m)=>$m instanceof Human && !$m->isClosed() && $m->isAlive()));
+            if(count($boss["minions"])<4){
+                $minion=new Human(new Location($npc->getPosition()->x+random_int(-4,4),$npc->getPosition()->y,$npc->getPosition()->z+random_int(-4,4),$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
+                $minion->setNameTag("§bLeviathan Minion");
+                $minion->setNameTagVisible(true);
+                $minion->setMaxHealth(60); $minion->setHealth(60);
+                $minion->getInventory()->setItem(0,VanillaItems::DIAMOND_SWORD());
+                $minion->spawnToAll();
+                $boss["minions"][]=$minion;
+            }
+            $boss["next_minion"]=$this->tick+200;
+            $this->activeBoss=$boss;
+        }
         if($distance<=3.2 && $this->tick>=(int)$boss["next_attack"]){
             $target->attack(new EntityDamageByEntityEvent($npc,$target,EntityDamageEvent::CAUSE_ENTITY_ATTACK,6.0));
             $boss["next_attack"]=$this->tick+25;
             $this->activeBoss=$boss;
         }
+    }
+
+    /** Active boss info for scoreboard/bossbar, or null. */
+    public function activeBossInfo():?array{
+        if($this->activeBoss===null){return null;}
+        $npc=$this->activeBoss["npc"]??null;
+        if(!$npc instanceof Human || $npc->isClosed() || !$npc->isAlive()){return null;}
+        $stats=self::BOSSES[$this->activeBoss["name"]]??[];
+        return ["name"=>$this->activeBoss["name"],"title"=>(string)($stats["title"]??$this->activeBoss["name"]),
+            "health"=>$npc->getHealth(),"max_health"=>$npc->getMaxHealth(),
+            "damage"=>$this->activeBoss["damage"]??[],
+            "minions"=>count(array_filter($this->activeBoss["minions"]??[], static fn($m)=>$m instanceof Human && !$m->isClosed() && $m->isAlive()))];
+    }
+
+    public function recordBossDamage(string $uuid, float $amount):void{
+        if($this->activeBoss===null){return;}
+        $this->activeBoss["damage"][$uuid]=(float)($this->activeBoss["damage"][$uuid]??0)+$amount;
     }
 
     public function isBoss(Human $npc):bool{

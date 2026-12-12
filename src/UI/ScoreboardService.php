@@ -282,6 +282,20 @@ final class ScoreboardService extends Task{
         $settings = $this->plugin->getPlayerSettings();
         $show = static fn(string $lineKey) : bool => $settings->isLineEnabled($uuid, $lineKey);
 
+        $boss = $this->plugin->getFactionCampaign()->activeBossInfo();
+        if($boss !== null){
+            // Screenshot ref-10 boss scoreboard.
+            $dealt = (float)($boss["damage"][$uuid] ?? 0);
+            return [
+                6 => "§b§l" . $boss["name"],
+                5 => "§cHealth",
+                4 => "§c" . number_format((float)$boss["health"], 1),
+                3 => "§aDamage Dealt",
+                2 => "§a" . ($dealt > 0 ? number_format($dealt, 1) : "-"),
+                1 => "§eMinions",
+                0 => "§e" . (int)$boss["minions"],
+            ];
+        }
         $lines = [13 => "§8§m------------------"];
         $faction = $this->plugin->getDatabase()->getFactionForPlayer($uuid);
         $kdr = $this->plugin->getPlayerKdr()->kdrFor($uuid);
@@ -349,6 +363,13 @@ final class ScoreboardService extends Task{
      * broadcasts envoy drops in chat and with a title.
      */
     private function syncKothBossBar() : void{
+        $boss = $this->plugin->getFactionCampaign()->activeBossInfo();
+        if($boss !== null){
+            foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
+                $this->showBossBar($player, "§b" . $boss["title"], (float)$boss["health"] / max(1.0, (float)$boss["max_health"]));
+            }
+            return;
+        }
         $active = $this->plugin->getFactionCampaign()->isKothActive();
         foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
             if($active){

@@ -57,6 +57,8 @@ use Network\Core\Commands\AuctionHouseCommand;
 use Network\Core\Commands\EscrowCommand;
 use Network\Core\Commands\CannonCommand;
 use Network\Core\Commands\CrateCommand;
+use Network\Core\Economy\LootboxService;
+use Network\Core\Player\SoulModeService;
 use Network\Core\Commands\DuelCommand;
 use Network\Core\Commands\EmoteCommand;
 use Network\Core\Commands\BlackMarketCommand;
@@ -265,6 +267,8 @@ final class Main extends PluginBase{
     private BoosterService $boosters;
     private KitService $kits;
     private CrateService $crates;
+    private LootboxService $lootboxes;
+    private SoulModeService $soulMode;
     private AuctionHouseService $auctionHouse;
     private EscrowService $escrow;
     private PlayerVaultService $playerVaults;
@@ -516,6 +520,9 @@ final class Main extends PluginBase{
             // The faction map builds asynchronously; retry the LMS arena build
             // once a minute until the map is ready (ensureArena is idempotent).
             $this->crates = new CrateService($this);
+            $this->lootboxes = new LootboxService($this);
+            $this->soulMode = new SoulModeService($this);
+            $this->getScheduler()->scheduleRepeatingTask($this->soulMode, 100);
             $this->auctionHouse = new AuctionHouseService($this);
             $this->escrow = new EscrowService(
                 $this,
@@ -632,6 +639,8 @@ final class Main extends PluginBase{
             $manager->registerEvents(new \Network\Core\Economy\TradeInteractListener($this), $this);
             $manager->registerEvents(new \Network\Core\UI\VirtualWindowListener(), $this);
             $manager->registerEvents(new \Network\Core\Economy\MoneyNoteListener($this), $this);
+            $manager->registerEvents($this->lootboxes, $this);
+            $manager->registerEvents($this->soulMode, $this);
             $manager->registerEvents(new \Network\Core\Enchantments\ExplosiveSnowballListener($this), $this);
             $manager->registerEvents($this->factionStrongholds, $this);
             // Chunk 2 listeners: Arcade (1v1 start-on-hit, SafeZone pearls),
@@ -1134,6 +1143,8 @@ final class Main extends PluginBase{
     }
 
     public function getCrates() : CrateService{ return $this->crates; }
+    public function getLootboxes() : LootboxService{ return $this->lootboxes; }
+    public function getSoulMode() : SoulModeService{ return $this->soulMode; }
     public function getAuctionHouse() : AuctionHouseService{ return $this->auctionHouse; }
     public function getEscrow() : EscrowService{ return $this->escrow; }
     public function getPlayerVaults() : PlayerVaultService{ return $this->playerVaults; }
