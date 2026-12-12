@@ -55,6 +55,7 @@ final class FactionCampaignService extends Task{
     private array $armyLoaderChunks=[];
     /** @var array<string, array<string, array<string, mixed>>> */
     private array $aiAgents=[];
+    private ?AiAgentStateService $agentStates=null;
     private array $activeKoth=[];
     /** Faction id => tick of its last gear investment (throttled, see below). */
     private array $lastGearInvestment=[];
@@ -2164,7 +2165,23 @@ final class FactionCampaignService extends Task{
         foreach($this->aiAgents as $factionId=>&$roles){
             foreach($roles as $role=>&$agent){
                 $npc=$agent["npc"];
-                if(!$npc instanceof Human || $npc->isClosed() || !$npc->isAlive()){unset($roles[$role]);continue;}
+                if(!$npc instanceof Human || $npc->isClosed() || !$npc->isAlive()){
+                    // Death/closure is recorded state, not a free
+                    // instant respawn: death gates re-promotion for
+                    // AiAgentStateService::RESPAWN_SECONDS at base.
+                    $factionRow=null;foreach($this->factions as $fr){if((string)$fr["id"]===(string)$factionId){$factionRow=$fr;break;}}
+                    if($factionRow!==null&&$npc instanceof Human){
+                        $memberRow=$factionRow["members"][0]??[];
+                        $snap=$this->agentSnapshot($factionRow,(string)$role,$agent,$memberRow);
+                        if(!$npc->isAlive()||$npc->getHealth()<=0){
+                            $snap["respawn_x"]=(float)$factionRow["base_x"]+0.5;$snap["respawn_z"]=(float)$factionRow["base_z"]+0.5;$snap["respawn_y"]=(float)($this->floorY+1);
+                            $this->agentStates()->markDead((string)$factionId,(string)$role,$snap,time());
+                        }else{
+                            $this->agentStates()->demote((string)$factionId,(string)$role,$snap,time());
+                        }
+                    }
+                    unset($roles[$role]);continue;
+                }
                 // Awareness: a health drop means someone is hitting this agent.
                 // Notice it, remember who, and react instead of standing there.
                 $npcId=$npc->getId();
@@ -2217,48 +2234,128 @@ final class FactionCampaignService extends Task{
         $this->announceAiChat($factionId,$factionName,"retreat",$attacker->getName());
     }
 
+    private function agentStates():AiAgentStateService{
+        return $this->agentStates??=new AiAgentStateService($this->plugin->getDataFolder()."ai_agent_state.json");
+    }
+    /** Snapshot of a live agent for the reconciliation record. */
+    private function agentSnapshot(array $faction,string $role,array $agent,array $member):array{
+        $npc=$agent["npc"]??null;
+        $inventory=[];
+        if($npc instanceof Human){
+            foreach($npc->getInventory()->getContents() as $slot=>$item){
+                if(!$item->isNull()){$inventory[]=["slot"=>(int)$slot,"item"=>$item->getVanillaName(),"count"=>$item->getCount()];}
+            }
+        }
+        $pos=$npc instanceof Human?$npc->getPosition():null;
+        return [
+            "member_id"=>(string)($member["id"]??""),"name"=>(string)($member["name"]??$role),
+            "x"=>$pos!==null?$pos->x:(float)($faction["base_x"]??0),"y"=>$pos!==null?$pos->y:(float)($this->floorY+1),
+            "z"=>$pos!==null?$pos->z:(float)($faction["base_z"]??0),
+            "health"=>$npc instanceof Human?$npc->getHealth():null,
+            "max_health"=>$npc instanceof Human?$npc->getMaxHealth():null,
+            "gear_tier"=>(int)($member["gear_tier"]??0),
+            "task"=>$role,"task_progress"=>array_intersect_key($agent,array_flip(["phase","node","step","target_id","expansion_step","centre_x","centre_z"])),
+            "inventory"=>$inventory,
+        ];
+    }
+    private function nearestPlayerDistance(float $x,float $z):?float{
+        $best=null;
+        foreach($this->plugin->getServer()->getOnlinePlayers() as $player){
+            if($player->getWorld()!==$this->world){continue;}
+            $p=$player->getPosition();$d=sqrt(($p->x-$x)**2+($p->z-$z)**2);
+            if($best===null||$d<$best){$best=$d;}
+        }
+        return $best;
+    }
+    /**
+     * Stage C reconciliation: agents are simulated records first.
+     * Only agents a player can actually reach (VisibleAiDirector
+     * FULL tier, within the 32-entity budget) get a Human entity;
+     * far agents demote with their exact snapshot saved, and
+     * promotion restores position/health/task from that record —
+     * never a fresh full-health spawn at a convenient location.
+     * Event-assigned scouts stay physical (they are travelling to a
+     * real objective); urgent combat is never demoted.
+     */
     private function reconcileAiFactionAgents() : void{
+        $states=$this->agentStates();$now=time();
+        $server=$this->plugin->getServer();
+        $tps=method_exists($server,"getTicksPerSecond")?(float)$server->getTicksPerSecond():20.0;
+        $fullNow=0;
+        foreach($this->aiAgents as $roles){foreach($roles as $agent){if(($agent["npc"]??null) instanceof Human&&!$agent["npc"]->isClosed()){$fullNow++;}}}
         foreach($this->factions as $faction){
             $id=(string)$faction["id"];
-            if(!isset($this->aiAgents[$id]["scout"]) || $this->aiAgents[$id]["scout"]["npc"]->isClosed()){
-                [$fx,$fz]=$this->getBaseFacing($faction);
-                $x=(int)$faction["base_x"]+$fx*7+0.5;$z=(int)$faction["base_z"]+$fz*7+0.5;
-                $personality=AiFactionPersonality::forFaction($id);
-                $scoutMember=$faction["members"][3]??$faction["members"][0];
-                $npc=$this->createAiAgent($scoutMember["name"]??"Scout",$faction["name"],"SCOUT",new Location($x,$this->floorY+1,$z,$this->world,0.0,0.0),VanillaItems::IRON_SWORD(),(int)($scoutMember["gear_tier"]??0),(string)$personality["gear_focus"],(string)($scoutMember["archetype"]??"runner"));
-                $this->aiAgents[$id]["scout"]=["npc"=>$npc,"phase"=>1,"dir_x"=>(float)$fx,"dir_z"=>(float)$fz,"base_x"=>(float)$faction["base_x"],"base_z"=>(float)$faction["base_z"],"last_target_refresh"=>0,"last_report_tick"=>0,"target_id"=>"","fleeing_until"=>0,"next_heal"=>0,"next_pearl"=>0,"next_attack"=>0,"last_x"=>0.0,"last_z"=>0.0,"last_move_tick"=>0,"stuck_offset"=>0];
-            }
             $state=$this->plugin->getAiFactionDirector()->getFactionState($id);
             $expansionStep=(int)($state["expansion"]??0);
+            [$fx,$fz]=$this->getBaseFacing($faction);
+            $personality=AiFactionPersonality::forFaction($id);
+            $defs=[
+                "scout"=>["member"=>$faction["members"][3]??$faction["members"][0],"label"=>"SCOUT","tool"=>VanillaItems::IRON_SWORD(),
+                    "x"=>(int)$faction["base_x"]+$fx*7+0.5,"z"=>(int)$faction["base_z"]+$fz*7+0.5,
+                    "agent"=>["phase"=>1,"dir_x"=>(float)$fx,"dir_z"=>(float)$fz,"base_x"=>(float)$faction["base_x"],"base_z"=>(float)$faction["base_z"],"last_target_refresh"=>0,"last_report_tick"=>0,"target_id"=>"","fleeing_until"=>0,"next_heal"=>0,"next_pearl"=>0,"next_attack"=>0,"last_x"=>0.0,"last_z"=>0.0,"last_move_tick"=>0,"stuck_offset"=>0]],
+            ];
             if($expansionStep>=1){
                 $offsets=[[16,0],[0,16],[-16,0]];
                 [$odx,$odz]=$state["outpost_offsets"][$expansionStep]??$offsets[$expansionStep-1];
                 $claimX=(int)$faction["base_x"]+$odx;$claimZ=(int)$faction["base_z"]+$odz;
                 $cx=(($claimX>>4)<<4)+8;$cz=(($claimZ>>4)<<4)+8;
-                if(!isset($this->aiAgents[$id]["worker"]) || $this->aiAgents[$id]["worker"]["npc"]->isClosed()){
-                    $personality=AiFactionPersonality::forFaction($id);
-                    $workerMember=$faction["members"][4]??$faction["members"][0];
-                    $npc=$this->createAiAgent($workerMember["name"]??"Miner",$faction["name"],"MINER",new Location($cx+2.5,$this->floorY+1.0,$cz+3.5,$this->world,0.0,0.0),VanillaItems::IRON_PICKAXE(),(int)($workerMember["gear_tier"]??0),(string)$personality["gear_focus"],(string)($workerMember["archetype"]??"attack"));
-                    $this->aiAgents[$id]["worker"]=["npc"=>$npc,"node"=>0,"next_mine_tick"=>$this->tick+40,"centre_x"=>(float)$cx,"centre_z"=>(float)$cz,"expansion_step"=>$expansionStep,"fleeing_until"=>0,"next_heal"=>0];
-                }elseif((int)$this->aiAgents[$id]["worker"]["expansion_step"]!==$expansionStep){
-                    $worker=$this->aiAgents[$id]["worker"];
-                    $worker["npc"]->teleport(new Location($cx+2.5,$this->floorY+1.0,$cz+3.5,$this->world,0.0,0.0));
-                    $worker["npc"]->setMotion(new Vector3(0.0,0.0,0.0));
-                    $worker["centre_x"]=(float)$cx;$worker["centre_z"]=(float)$cz;$worker["node"]=0;$worker["next_mine_tick"]=$this->tick+40;$worker["expansion_step"]=$expansionStep;
-                    $this->aiAgents[$id]["worker"]=$worker;
+                $defs["worker"]=["member"=>$faction["members"][4]??$faction["members"][0],"label"=>"MINER","tool"=>VanillaItems::IRON_PICKAXE(),
+                    "x"=>$cx+2.5,"z"=>$cz+3.5,"agent"=>["node"=>0,"next_mine_tick"=>$this->tick+40,"centre_x"=>(float)$cx,"centre_z"=>(float)$cz,"expansion_step"=>$expansionStep,"fleeing_until"=>0,"next_heal"=>0]];
+                $defs["builder"]=["member"=>$faction["members"][1]??$faction["members"][0],"label"=>"BUILDER","tool"=>VanillaBlocks::STONE_BRICKS()->asItem(),
+                    "x"=>$cx+1.5,"z"=>$cz+0.5,"agent"=>["step"=>0,"last_build_tick"=>$this->tick+20,"centre_x"=>(float)$cx,"centre_z"=>(float)$cz,"expansion_step"=>$expansionStep,"fleeing_until"=>0,"next_heal"=>0]];
+            }
+            foreach($defs as $role=>$def){
+                $member=$def["member"];
+                $existing=$this->aiAgents[$id][$role]??null;
+                $npc=is_array($existing)?($existing["npc"]??null):null;
+                $record=$states->record($id,$role);
+                $anchorX=$npc instanceof Human?$npc->getPosition()->x:(float)($record["x"]??$def["x"]);
+                $anchorZ=$npc instanceof Human?$npc->getPosition()->z:(float)($record["z"]??$def["z"]);
+                $inEvent=$role==="scout"&&isset($this->aiEventAssignments[$id]);
+                $tier=\Network\Core\Bots\VisibleAiDirector::tierFor([
+                    "distance"=>$this->nearestPlayerDistance($anchorX,$anchorZ),
+                    "inFight"=>$npc instanceof Human&&(int)($existing["fleeing_until"]??0)>$this->tick,
+                    "inEvent"=>$inEvent,"tps"=>$tps,"fullEntitiesNow"=>$fullNow,
+                ]);
+                if($npc instanceof Human&&!$npc->isClosed()){
+                    if($tier!==\Network\Core\Bots\VisibleAiDirector::TIER_FULL){
+                        // Demote: save exact state, close entity, agent
+                        // continues as the simulated record.
+                        $states->demote($id,$role,$this->agentSnapshot($faction,$role,$existing,$member),$now,
+                            $tier===\Network\Core\Bots\VisibleAiDirector::TIER_CLIENT_ONLY?AiAgentStateService::TIER_CLIENT_ONLY:AiAgentStateService::TIER_SIMULATED);
+                        $npc->close();unset($this->aiAgents[$id][$role]);$fullNow--;
+                        continue;
+                    }
+                    // Expansion moved: retarget the work centre; the
+                    // agent walks there — no convenient teleport.
+                    if(isset($def["agent"]["centre_x"])&&(int)($existing["expansion_step"]??-1)!==$expansionStep){
+                        $existing["centre_x"]=$def["agent"]["centre_x"];$existing["centre_z"]=$def["agent"]["centre_z"];
+                        $existing["expansion_step"]=$expansionStep;$this->aiAgents[$id][$role]=$existing;
+                    }
+                    $states->checkpoint($id,$role,$this->agentSnapshot($faction,$role,$existing,$member),$now);
+                    continue;
                 }
-                if(!isset($this->aiAgents[$id]["builder"]) || $this->aiAgents[$id]["builder"]["npc"]->isClosed()){
-                    $personality=AiFactionPersonality::forFaction($id);
-                    $builderMember=$faction["members"][1]??$faction["members"][0];
-                    $npc=$this->createAiAgent($builderMember["name"]??"Builder",$faction["name"],"BUILDER",new Location($cx+1.5,$this->floorY+1.0,$cz+0.5,$this->world,0.0,0.0),VanillaBlocks::STONE_BRICKS()->asItem(),(int)($builderMember["gear_tier"]??0),(string)$personality["gear_focus"],(string)($builderMember["archetype"]??"tank"));
-                    $this->aiAgents[$id]["builder"]=["npc"=>$npc,"step"=>0,"last_build_tick"=>$this->tick+20,"centre_x"=>(float)$cx,"centre_z"=>(float)$cz,"expansion_step"=>$expansionStep,"fleeing_until"=>0,"next_heal"=>0];
-                }elseif((int)$this->aiAgents[$id]["builder"]["expansion_step"]!==$expansionStep){
-                    $builder=$this->aiAgents[$id]["builder"];
-                    $builder["npc"]->teleport(new Location($cx+1.5,$this->floorY+1.0,$cz+0.5,$this->world,0.0,0.0));
-                    $builder["npc"]->setMotion(new Vector3(0.0,0.0,0.0));
-                    $builder["centre_x"]=(float)$cx;$builder["centre_z"]=(float)$cz;$builder["step"]=0;$builder["last_build_tick"]=$this->tick+20;$builder["expansion_step"]=$expansionStep;
-                    $this->aiAgents[$id]["builder"]=$builder;
+                if($tier!==\Network\Core\Bots\VisibleAiDirector::TIER_FULL){
+                    if($record===null){$states->ensureRecord($id,$role,["member_id"=>(string)($member["id"]??""),"name"=>(string)($member["name"]??$role),"x"=>$anchorX,"y"=>(float)($this->floorY+1),"z"=>$anchorZ,"health"=>null,"max_health"=>null,"gear_tier"=>(int)($member["gear_tier"]??0),"task"=>$role,"task_progress"=>[],"inventory"=>[]],$now);}
+                    continue;
                 }
+                if(!$states->canSpawn($id,$role,$now)){continue;}
+                $spawnX=(float)($record["x"]??$def["x"]);$spawnZ=(float)($record["z"]??$def["z"]);
+                $spawnY=(float)($record["y"]??($this->floorY+1));
+                $snapshot=["member_id"=>(string)($member["id"]??""),"name"=>(string)($member["name"]??$role),
+                    "x"=>$spawnX,"y"=>$spawnY,"z"=>$spawnZ,"gear_tier"=>(int)($member["gear_tier"]??0),"task"=>$role];
+                if(!$states->claimPhysical($id,$role,$snapshot,$now)){continue;}
+                $saved=$states->record($id,$role)??$snapshot;
+                $npc=$this->createAiAgent((string)($member["name"]??$def["label"]),$faction["name"],$def["label"],
+                    new Location((float)$saved["x"],(float)($saved["y"]??($this->floorY+1)),(float)$saved["z"],$this->world,0.0,0.0),
+                    $def["tool"],(int)($member["gear_tier"]??0),(string)$personality["gear_focus"],(string)($member["archetype"]??"attack"));
+                $stats=self::gearTierStats((int)($member["gear_tier"]??0),(string)$personality["gear_focus"]);
+                $npc->setMaxHealth((float)$stats["health"]);
+                $health=$saved["health"]??null;
+                $npc->setHealth($health===null||(float)$health<=0?(float)$stats["health"]:min((float)$stats["health"],(float)$health));
+                $agent=array_merge($def["agent"],is_array($saved["task_progress"]??null)?$saved["task_progress"]:[]);
+                $agent["npc"]=$npc;
+                $this->aiAgents[$id][$role]=$agent;$fullNow++;
             }
         }
     }
@@ -4569,7 +4666,11 @@ final class FactionCampaignService extends Task{
         $this->siegeCharges=[];
         $this->clearArmyChunkLoaders();
         $this->activeSkirmish=[];
-        foreach($this->aiAgents as $roles){foreach($roles as $agent){$npc=$agent["npc"];if($npc instanceof Human && !$npc->isClosed()){$npc->close();}}}
+        foreach($this->aiAgents as $fid=>$roles){foreach($roles as $role=>$agent){$npc=$agent["npc"];if($npc instanceof Human && !$npc->isClosed()){
+            $factionRow=null;foreach($this->factions as $fr){if((string)$fr["id"]===(string)$fid){$factionRow=$fr;break;}}
+            if($factionRow!==null){$this->agentStates()->demote((string)$fid,(string)$role,$this->agentSnapshot($factionRow,(string)$role,$agent,$factionRow["members"][0]??[]),time());}
+            $npc->close();
+        }}}
         $this->aiAgents=[];
         foreach($this->aiRaidParties as $party){foreach(($party["units"]??[]) as $unit){$npc=$unit["npc"]??null;if($npc instanceof Human && !$npc->isClosed()){$npc->close();}}}
         $this->aiRaidParties=[];

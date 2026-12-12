@@ -308,7 +308,7 @@ final class AiProductionService{
      */
     public function recordGather(string $factionId, string $resource, int $amount, string $gatherer, string $location, string $kind, int $now, array $consumed = []) : array{
         $entry = [
-            "kind" => $kind === "physical" ? "physical" : "simulated",
+            "kind" => in_array($kind,["physical","market","crate"],true) ? $kind : "simulated",
             "faction" => $factionId, "resource" => $resource, "amount" => max(0, $amount),
             "gatherer" => $gatherer, "location" => $location, "gatheredAt" => $now,
             "consumed" => $consumed, "deposited" => max(0, $amount),
@@ -384,6 +384,143 @@ final class AiProductionService{
             "iron_ingot" => (int)($directorStock["iron"] ?? 0),
             "gold_ingot" => (int)($directorStock["gold"] ?? 0),
         ];
+    }
+
+
+    // ---- Complete production lifecycle (Stage C) ----
+
+    /**
+     * Legitimate acquisition route for every recipe ingredient.
+     * gather = outpost node (AiPhysicalService::NODE_YIELDS);
+     * process = another recipe here; market = bought with real
+     * funds at a recorded/market price (AH/crate economy — netherite
+     * drops from crates, legendary books from the enchanter/AH,
+     * nether wart from farming/AH). Anything not listed is
+     * UNOBTAINABLE and must be recognised, never silently created.
+     */
+    public const INGREDIENT_SOURCES=[
+        "iron_ore"=>["route"=>"gather","node"=>1],
+        "gold_ore"=>["route"=>"gather","node"=>2],
+        "diamond_ore"=>["route"=>"gather","node"=>3],
+        "wood"=>["route"=>"gather","node"=>4],
+        "stone"=>["route"=>"gather","node"=>6],
+        "coal"=>["route"=>"gather","node"=>0],
+        "iron_ingot"=>["route"=>"process","recipe"=>"smelt_iron"],
+        "gold_ingot"=>["route"=>"process","recipe"=>"smelt_gold"],
+        "diamond"=>["route"=>"process","recipe"=>"cut_diamond"],
+        "diamond_sword"=>["route"=>"process","recipe"=>"forge_sword"],
+        "diamond_chestplate"=>["route"=>"process","recipe"=>"forge_chestplate"],
+        "diamond_helmet"=>["route"=>"process","recipe"=>"forge_helmet"],
+        "godset_chestplate"=>["route"=>"process","recipe"=>"godset_piece"],
+        "strength_potion"=>["route"=>"process","recipe"=>"brew_potion"],
+        "netherite_ingot"=>["route"=>"market","reference_price"=>4000],
+        "enchant_book_legendary"=>["route"=>"market","reference_price"=>6000],
+        "nether_wart"=>["route"=>"market","reference_price"=>150],
+    ];
+
+    /**
+     * Plan a recipe from the faction's actual stockpile: recursive
+     * needs, who should fulfil each step (role by route), what is
+     * missing and how it can legitimately be obtained, and what is
+     * unobtainable. Pure planning — consumes nothing.
+     *
+     * @param array<int,array<string,mixed>> $members
+     * @return array{recipe:string,steps:array,missing:array,unobtainable:array,market_cost:int,feasible:bool}
+     */
+    public function planProduction(string $factionId,string $recipeId,array $members=[]):array{
+        $recipe=self::RECIPES[$recipeId]??null;
+        if($recipe===null){return ["recipe"=>$recipeId,"steps"=>[],"missing"=>[],"unobtainable"=>[$recipeId],"market_cost"=>0,"feasible"=>false];}
+        $stock=$this->stockpile($factionId);
+        $needs=[];$steps=[];$missing=[];$unobtainable=[];$marketCost=0;
+        $expand=function(string $res,int $qty,int $depth)use(&$expand,&$needs,&$steps,&$missing,&$unobtainable,&$marketCost,$stock,$members):void{
+            if($depth>4){$unobtainable[]=$res;return;}
+            $have=(int)($stock[$res]??0)-($needs[$res]??0);
+            $short=$qty-max(0,$have);
+            $needs[$res]=($needs[$res]??0)+$qty;
+            if($short<=0){return;}
+            $source=self::INGREDIENT_SOURCES[$res]??null;
+            if($source===null){$unobtainable[]=$res;$missing[$res]=($missing[$res]??0)+$short;return;}
+            $role=match($source["route"]){ "gather"=>"worker","market"=>"officer",default=>"engineer" };
+            $assignee=null;
+            foreach($members as $m){if((string)($m["role"]??"")===$role||($role==="worker"&&in_array((string)($m["role"]??""),["attacker","defender"],true))){$assignee=(string)($m["id"]??$m["name"]??"");break;}}
+            if($source["route"]==="process"){
+                $sub=self::RECIPES[$source["recipe"]];
+                $runs=(int)ceil($short/max(1,(int)$sub["outputCount"]));
+                foreach($sub["inputs"] as $in=>$need){$expand((string)$in,(int)$need*$runs,$depth+1);}
+                $steps[]=["action"=>"craft","recipe"=>$source["recipe"],"runs"=>$runs,"for"=>$res,"role"=>$role,"assignee"=>$assignee];
+            }elseif($source["route"]==="market"){
+                $cost=$short*(int)$source["reference_price"];$marketCost+=$cost;
+                $missing[$res]=($missing[$res]??0)+$short;
+                $steps[]=["action"=>"buy","resource"=>$res,"count"=>$short,"estimated_cost"=>$cost,"role"=>$role,"assignee"=>$assignee];
+            }else{
+                $missing[$res]=($missing[$res]??0)+$short;
+                $steps[]=["action"=>"gather","resource"=>$res,"count"=>$short,"node"=>$source["node"],"role"=>$role,"assignee"=>$assignee];
+            }
+        };
+        foreach($recipe["inputs"] as $res=>$need){$expand((string)$res,(int)$need,0);}
+        $steps[]=["action"=>"craft","recipe"=>$recipeId,"runs"=>1,"for"=>$recipe["output"],"role"=>"engineer","assignee"=>null];
+        return ["recipe"=>$recipeId,"steps"=>$steps,"missing"=>$missing,"unobtainable"=>array_values(array_unique($unobtainable)),
+            "market_cost"=>$marketCost,"feasible"=>$unobtainable===[]];
+    }
+
+    /**
+     * Buy a market ingredient with real funds (reserve-guarded).
+     * Credits the stockpile exactly once and records provenance.
+     * Refuses gather/process resources — those must be worked for.
+     */
+    public function acquireIngredient(string $factionId,string $resource,int $count,int $unitPrice,int $now):bool{
+        $source=self::INGREDIENT_SOURCES[$resource]??null;
+        if($source===null||$source["route"]!=="market"||$count<1||$unitPrice<1){return false;}
+        if(!$this->spendFunds($factionId,$count*$unitPrice)){return false;}
+        $added=$this->gather($factionId,$resource,$count);
+        if($added<$count){ // stockpile cap: refund the uncredited part
+            $f=$this->state["factions"][$factionId];$f["funds"]=(int)$f["funds"]+($count-$added)*$unitPrice;
+            $this->state["factions"][$factionId]=$f;$this->save();
+            if($added===0){return false;}
+        }
+        $this->recordGather($factionId,$resource,$added,"market","auction-house/enchanter","market",$now,["money"=>$added*$unitPrice]);
+        return true;
+    }
+
+    /**
+     * Execute the lifecycle as far as legitimately possible:
+     * plan -> buy missing market ingredients at given prices ->
+     * process sub-recipes -> craft final -> keep/sell decision ->
+     * reassess. Gatherable shortages stop execution with worker
+     * assignments (never fabricated). Returns a full report.
+     *
+     * @param array<int,array<string,mixed>> $members
+     * @param array<string,int> $marketPrices resource => unit price
+     */
+    public function executeLifecycle(string $factionId,string $recipeId,array $members,array $marketPrices,int $now,float $avgGearTier=0.0,float $targetTier=4.0):array{
+        $plan=$this->planProduction($factionId,$recipeId,$members);
+        $report=["plan"=>$plan,"bought"=>[],"crafted"=>[],"produced"=>null,"decision"=>null,"blocked"=>null,"remaining_needs"=>[]];
+        if(!$plan["feasible"]){$report["blocked"]="unobtainable: ".implode(",",$plan["unobtainable"]);return $report;}
+        foreach($plan["steps"] as $step){
+            if($step["action"]==="gather"){$report["blocked"]="needs_gather";$report["remaining_needs"]=$plan["missing"];return $report;}
+            if($step["action"]==="buy"){
+                $price=(int)($marketPrices[$step["resource"]]??self::INGREDIENT_SOURCES[$step["resource"]]["reference_price"]);
+                if(!$this->acquireIngredient($factionId,(string)$step["resource"],(int)$step["count"],$price,$now)){
+                    $report["blocked"]="cannot_afford:".$step["resource"];$report["remaining_needs"]=$this->planProduction($factionId,$recipeId,$members)["missing"];return $report;
+                }
+                $report["bought"][$step["resource"]]=(int)$step["count"];
+            }
+        }
+        foreach($plan["steps"] as $step){
+            if($step["action"]!=="craft"){continue;}
+            for($i=0;$i<(int)$step["runs"];$i++){
+                $item=$this->produce($factionId,(string)$step["recipe"],$now);
+                if($item===null){$report["blocked"]="craft_failed:".$step["recipe"];$report["remaining_needs"]=$this->planProduction($factionId,$recipeId,$members)["missing"];return $report;}
+                $report["crafted"][]=$item;
+                if($step["recipe"]===$recipeId){$report["produced"]=$item;}
+            }
+        }
+        if($report["produced"]!==null){
+            $held=(int)($this->stockpile($factionId)[$report["produced"]["item"]]??0);
+            $report["decision"]=self::keepOrSell((string)$report["produced"]["item"],$held,$avgGearTier,$targetTier,null,(int)$report["produced"]["baseValue"]);
+        }
+        $report["remaining_needs"]=$this->planProduction($factionId,$recipeId,$members)["missing"];
+        return $report;
     }
 
     public function craftItem(string $factionId, string $recipeId, int $count, int $now) : ?array{
