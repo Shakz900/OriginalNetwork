@@ -40,7 +40,15 @@ final class AiIntelService{
         $decoded=JsonFileStore::readJson($path,1,["reports"]);
         if(is_array($decoded)){$this->state=array_replace($this->state,$decoded);}
     }
+    private int $batchDepth=0;
+    private bool $batchDirty=false;
+    public function beginBatch():void{ $this->batchDepth++; }
+    public function endBatch():void{
+        if($this->batchDepth>0){ $this->batchDepth--; }
+        if($this->batchDepth===0 && $this->batchDirty){ $this->batchDirty=false; $this->save(); }
+    }
     private function save():void{
+        if($this->batchDepth>0){ $this->batchDirty=true; return; }
         JsonFileStore::write($this->path,json_encode($this->state,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));
     }
     /**

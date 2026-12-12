@@ -426,6 +426,10 @@ final class Main extends PluginBase{
             $this->mercenaries = new MercenaryService($this->getDataFolder() . "mercenaries.json");
             $this->mercenaryLive = new MercenaryLiveService();
             $this->aiProduction = new AiProductionService($this->getDataFolder() . "ai_production.json");
+            // Lifecycle authority: equipment registry/provenance, SOTW
+            // phase gates, distribution, combat accounting — shared by
+            // live ticks and the headless simulation.
+            $this->aiLifecycle = new AiLifecycleService($this->getDataFolder() . "ai_lifecycle.json");
             // Realistic game timing (2026-12-12): persistent staggered
             // per-faction schedules + AH pacing + bounded offline
             // progress. Constructing it applies the offline bound, so a
@@ -947,6 +951,7 @@ final class Main extends PluginBase{
     // Raid Status, unified reputation, visible AI, Arcade, spawner stacks) ----
     private ?JackpotService $jackpot = null;
     private ?AiProductionService $aiProduction = null;
+    private ?AiLifecycleService $aiLifecycle = null;
     private ?SpyService $spies = null;
     private ?MercenaryService $mercenaries = null;
     private MercenaryLiveService $mercenaryLive;
@@ -981,6 +986,32 @@ final class Main extends PluginBase{
 
     public function getJackpot() : ?JackpotService{ return $this->jackpot; }
     public function getAiProduction() : ?AiProductionService{ return $this->aiProduction; }
+    public function getAiLifecycle() : ?AiLifecycleService{ return $this->aiLifecycle; }
+    /** Season age in seconds (SOTW phase gates read this). */
+    public function seasonAgeSeconds() : int{
+        $started = (int)($this->history->getSeason()["started"] ?? time());
+        return max(0, time() - $started);
+    }
+    /**
+     * Seed Hoxton as the owner's real player faction on join
+     * (Shaakir 2026-12-12): created in the faction DB with the owner
+     * as leader when absent, so standing diplomacy, player-faction
+     * AI recruitment (/f lff) and ally help bind to a real record.
+     * No-op for other players or when Hoxton already exists / the
+     * owner already has a faction.
+     */
+    public function ensureStandingPlayerFaction(\pocketmine\player\Player $player) : void{
+        $owner = (string)$this->getConfig()->getNested(AiLifecycleService::OWNER_CONFIG_KEY, "");
+        if($owner === "" || strcasecmp($player->getName(), $owner) !== 0){ return; }
+        $db = $this->database;
+        $uuid = $player->getUniqueId()->toString();
+        if($db->getFactionForPlayer($uuid) !== null){ return; }
+        $name = (string)$this->getConfig()->getNested("standing-factions.player-faction", AiLifecycleService::PLAYER_FACTION);
+        if($db->getFactionByName($name) !== null){ return; }
+        $db->createFaction("hoxton", $name, $uuid, time());
+        $player->sendMessage("§6§lHOXTON §r§7— your faction is founded. Allies: §aHomerton, HollyST, Pembury§7. Enemies: §cLondonFields, Amhurst, BethnalGreen, RR, Kingsmead§7. Recruit AI members with §e/f lff§7.");
+        $this->factionDiplomacy?->ensureStandingDiplomacy();
+    }
     public function getAiPhysical() : ?AiPhysicalService{ return $this->aiPhysical; }
     public function getBaseDefence() : ?BaseDefenceRegistry{ return $this->baseDefence; }
     public function getDeception() : ?DeceptionService{ return $this->deception; }
@@ -1167,6 +1198,17 @@ final class Main extends PluginBase{
                 if($recorded === null || $recorded < 1){ continue; }
                 if(!str_starts_with($seller, "faction:") && !AiProductionService::willTradeWith($prodMem->playerMemory($factionId, $seller))){ continue; }
                 if(\Network\Core\Factions\AiFactionPersonality::marketDecision($factionId, $vault, $price, $recorded, $this->socialGraph?->demandIndex($itemName, $now) ?? 0.0) !== "buy"){ continue; }
+                // Need-based buying (lifecycle): underpriced is not
+                // enough — a member must need the slot, planned
+                // production must need the ingredient, or potions
+                // must be short. This stops the Day-2 market drain.
+                $needMembers = [];
+                foreach($this->factionCampaign->getFactions() as $cf){
+                    if((string)($cf["id"] ?? "") === $factionId){ $needMembers = $cf["members"] ?? []; break; }
+                }
+                $need = AiLifecycleService::buyNeed($itemName, $needMembers,
+                    $this->aiLifecycle?->pieces() ?? [], [], 0);
+                if(!$need["need"]){ continue; }
                 $discount = max(0, $recorded - $price);
                 $confidence = min(0.95, 0.5 + ($recorded > 0 ? $discount / $recorded : 0.0));
                 if(\Network\Core\Factions\AiFactionBrain::expectedValue($confidence, $discount, $price) <= 0.0){ continue; }
@@ -1197,6 +1239,15 @@ final class Main extends PluginBase{
         // stockpile above the reserve kept for equipment, defence,
         // upgrades and the faction's current goal. The stockpile is
         // then really debited below; listing consumes real resources.
+        // SOTW phase gate: no AH production-for-sale in the first
+        // hour, and never beyond the phase unsold cap (cap is a hard
+        // maximum, not a target — surplus is decided per item below).
+        if(AiLifecycleService::phaseIndex($this->seasonAgeSeconds()) < 1){ return; }
+        $unsold = 0;
+        foreach($this->auctionHouse?->listings() ?? [] as $existing){
+            if(($existing["seller_uuid"] ?? "") === "faction:" . $factionId){ $unsold++; }
+        }
+        if($unsold >= AiLifecycleService::maxUnsoldListings($this->seasonAgeSeconds())){ return; }
         if(!$this->aiSchedule->listingEligible($factionId, $now)){ return; }
         $reserve = AiScheduleService::reserveFor($factionId, (string)($director->getFactionState($factionId)["goal"] ?? "grind"));
         $stockpile = $director->getStockpile($factionId);
@@ -1261,6 +1312,15 @@ final class Main extends PluginBase{
         // made keep/sell blind to actual progression.
         $avgTier = $this->factionCampaign->averageGearTier($factionId);
         $decision = AiProductionService::keepOrSell($itemName, 0, $avgTier, 4.0, $marketPrice, $value, $demand);
+        // Lifecycle surplus rule: never list equipment a member still
+        // needs for a slot upgrade, whatever the market pays.
+        $ownMembers = [];
+        foreach($this->factionCampaign->getFactions() as $cf){
+            if((string)($cf["id"] ?? "") === $factionId){ $ownMembers = $cf["members"] ?? []; break; }
+        }
+        if(AiLifecycleService::buyNeed($itemName, $ownMembers, $this->aiLifecycle?->pieces() ?? [], [], 99)["need"]){
+            $decision = "keep";
+        }
         if($decision !== "sell"){
             // Kept gear is issued to the weakest member: production
             // becomes real gear progression, not a vanished item.

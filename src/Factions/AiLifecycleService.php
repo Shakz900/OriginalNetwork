@@ -1,0 +1,768 @@
+<?php
+declare(strict_types=1);
+
+namespace Network\Core\Factions;
+
+use Network\Core\Bots\BotGearProgression;
+use Network\Core\Bots\BotRole;
+use Network\Core\Gear\CosmicArmorSetService;
+use Network\Core\Gear\CosmicLoadoutService;
+use Network\Core\Storage\JsonFileStore;
+
+/**
+ * Faction lifecycle authority (Shaakir, 2026-12-12 09:27-09:30 GMT).
+ *
+ * The simulation must represent the game: 20 cosmic AI factions plus
+ * the MAIN named estate factions — Hoxton (Shaakir's player faction)
+ * allied with Homerton, HollyST, Pembury and at war with
+ * LondonFields, Amhurst, BethnalGreen, RR, Kingsmead. The named
+ * factions are primary (prominent in world/reports/leaderboards/
+ * diplomacy/wars/economy); the cosmic 20 are AI factions alongside
+ * them. Neither set replaces the other.
+ *
+ * This service is the single authority both the live director/
+ * campaign/Main tick and the headless simulation use for:
+ *  - SOTW phase gates (what may be manufactured/listed when),
+ *  - individual member records (equipment, kills, deaths, assists,
+ *    gathered, manufactured/received, task, achievements),
+ *  - the equipment registry: every manufactured G-Set/God piece has
+ *    a unique id, exact slot/set/enchants (from the real
+ *    CosmicLoadoutService blueprint + CosmicArmorSetService sets),
+ *    provenance (inputs consumed, crafter, time), owner and status
+ *    (stored/equipped/listed/sold/lost) with a history trail,
+ *  - strategic equipment distribution (best fighter/defender/
+ *    frontline/engineer by context, never a random recruit),
+ *  - need-based AH surplus/buy decisions (the 12/hour cap is a hard
+ *    maximum, never a target; nothing listed that members need),
+ *  - combat accounting from actual participant equipment/skill:
+ *    damage exchanges, kills attributed to the member whose damage
+ *    depleted the victim, assists, potions, equipment lost,
+ *    retreat by personality, territory outcome. Faction totals
+ *    reconcile with member records by construction.
+ *
+ * Nothing here manufactures statistics: pieces exist only when a
+ * production job consumed real inputs over real time; kills exist
+ * only when modelled damage from an actual equipped member depletes
+ * an actual opponent. Gear stage derives from equipped pieces via
+ * BotGearProgression stages — a faction gear_xp number is not a
+ * substitute and is no longer used for progression.
+ */
+final class AiLifecycleService{
+    /** The 20 cosmic AI factions (exact names, Shaakir 09:27). */
+    public const COSMIC_FACTIONS = [
+        "VoidLegion","SolarOrder","NebulaKings","Eclipse","Starfall",
+        "IronComets","NightRaid","AstralWolves","NovaGuard","DarkMatter",
+        "SkyReapers","Obsidian","RiftWalkers","CosmicForge","Frostborn",
+        "CrimsonOrbit","PhantomCore","Celestial","RogueGalaxy","TitanForge",
+    ];
+    /** Starting roster sizes for the cosmic 20 (campaign SIZES). */
+    public const COSMIC_SIZES = [30,28,26,24,22,20,18,16,15,14,13,12,11,10,9,8,7,6,5,4];
+
+    /**
+     * MAIN named estate factions (Shaakir 09:29/09:30): Hoxton is his
+     * player faction; the other eight are AI factions with real
+     * rosters/bases/economy/diplomacy, prominent alongside the 20.
+     * Sizes are main-faction scale. Base ring is closer to spawn than
+     * the cosmic ring so they are the factions a player meets first.
+     *
+     * @var array<string,array{size:int,relation:string,angle:int}>
+     */
+    public const NAMED_AI_FACTIONS = [
+        "Homerton"     => ["size" => 24, "relation" => "ally",  "angle" => 20],
+        "HollyST"      => ["size" => 20, "relation" => "ally",  "angle" => 65],
+        "Pembury"      => ["size" => 18, "relation" => "ally",  "angle" => 110],
+        "LondonFields" => ["size" => 26, "relation" => "enemy", "angle" => 155],
+        "Amhurst"      => ["size" => 22, "relation" => "enemy", "angle" => 200],
+        "BethnalGreen" => ["size" => 24, "relation" => "enemy", "angle" => 245],
+        "RR"           => ["size" => 16, "relation" => "enemy", "angle" => 290],
+        "Kingsmead"    => ["size" => 28, "relation" => "enemy", "angle" => 335],
+    ];
+    public const PLAYER_FACTION = "Hoxton";
+    /** Config key for the player who owns Hoxton (not hardcoded logic). */
+    public const OWNER_CONFIG_KEY = "standing-factions.owner-name";
+
+    public static function factionId(string $name) : string{ return strtolower($name); }
+    public static function isNamedMain(string $factionId) : bool{
+        foreach(self::NAMED_AI_FACTIONS as $name => $_){
+            if(self::factionId($name) === $factionId){ return true; }
+        }
+        return $factionId === self::factionId(self::PLAYER_FACTION);
+    }
+    /** Standing relation of a named AI faction to Hoxton, or null. */
+    public static function standingRelation(string $factionId) : ?string{
+        foreach(self::NAMED_AI_FACTIONS as $name => $def){
+            if(self::factionId($name) === $factionId){ return $def["relation"]; }
+        }
+        return null;
+    }
+    /** @return array<int,string> display names: main named first, then cosmic 20 */
+    public static function allAiFactionNames() : array{
+        return array_merge(array_keys(self::NAMED_AI_FACTIONS), self::COSMIC_FACTIONS);
+    }
+    public static function displayName(string $factionId) : string{
+        foreach(self::allAiFactionNames() as $name){
+            if(self::factionId($name) === $factionId){ return $name; }
+        }
+        return $factionId === self::factionId(self::PLAYER_FACTION) ? self::PLAYER_FACTION : $factionId;
+    }
+
+    // ---- SOTW phase gates ----
+    /**
+     * Progression phases by season age. Targets calibrated to recipe
+     * costs below: a G-Set piece needs a diamond piece (5-8 diamonds)
+     * + 4 diamonds + gold + a legendary book + a 3h craft, so the
+     * first legitimate piece cannot complete before ~6h even for a
+     * rich, organised faction; a full set is days of work.
+     *
+     * @var array<int,array{id:string,until:int,label:string}>
+     */
+    public const PHASES = [
+        ["id" => "sotw_claim",       "until" => 3600,   "label" => "0-1h scout/claim/gather/basic"],
+        ["id" => "processing",       "until" => 10800,  "label" => "1-3h processing/early gear/enchanting"],
+        ["id" => "advanced_gather",  "until" => 21600,  "label" => "3-6h advanced gathering, G-Set ingredients"],
+        ["id" => "first_advanced",   "until" => 43200,  "label" => "6-12h first advanced pieces"],
+        ["id" => "divergence",       "until" => 86400,  "label" => "12-24h meaningful progression"],
+        ["id" => "established",      "until" => 259200, "label" => "days 2-3 competitive advantage"],
+        ["id" => "mature",           "until" => PHP_INT_MAX, "label" => "days 4-7 established factions"],
+    ];
+    public static function phaseIndex(int $seasonAgeSeconds) : int{
+        foreach(self::PHASES as $i => $phase){
+            if($seasonAgeSeconds < $phase["until"]){ return $i; }
+        }
+        return count(self::PHASES) - 1;
+    }
+    public static function phaseId(int $seasonAgeSeconds) : string{
+        return self::PHASES[self::phaseIndex($seasonAgeSeconds)]["id"];
+    }
+    /** Minimum phase index to START a production tier. */
+    public static function minPhaseForTier(string $tier) : int{
+        return match($tier){
+            "leather", "iron" => 0,
+            "diamond" => 1,
+            "enchanted" => 1,
+            "gset" => 2,   // job may start 3-6h; 3h craft => completes 6-12h
+            "god" => 4,    // 12-24h start at earliest, 4h craft + costs
+            default => 0,
+        };
+    }
+    /** AH listings a faction may hold unsold at this phase (cap, not target). */
+    public static function maxUnsoldListings(int $seasonAgeSeconds) : int{
+        return [0, 2, 3, 4, 6, 8, 8][self::phaseIndex($seasonAgeSeconds)];
+    }
+
+    // ---- Equipment catalogue ----
+    public const SLOTS = ["helmet", "chestplate", "leggings", "boots", "weapon"];
+    /** Gear tier value per equipment tier (member stage derivation). */
+    public const TIER_VALUE = ["none" => 0, "leather" => 1, "iron" => 2, "diamond" => 3,
+        "enchanted" => 4, "gset" => 5, "god" => 6];
+    /**
+     * Manufacturing catalogue. Costs are director-stockpile resources
+     * plus market ingredients (bought with real vault money) plus an
+     * enchanter/crafting money fee (explicit sink) plus craft time.
+     * Upgrade tiers consume the previous piece (base_piece) — a piece
+     * is transformed, never duplicated.
+     *
+     * @var array<string,array<string,mixed>>
+     */
+    public const PIECE_CATALOGUE = [
+        "leather" => ["resources" => ["wood" => 2], "market" => [], "money" => 0,
+            "craft_seconds" => 600, "infra" => 0, "base_piece" => null, "value" => 60],
+        "iron" => ["resources" => ["iron" => 6, "wood" => 1], "market" => [], "money" => 25,
+            "craft_seconds" => 900, "infra" => 0, "base_piece" => null, "value" => 350],
+        "diamond" => ["resources" => ["diamonds" => 6, "iron" => 2], "market" => [], "money" => 100,
+            "craft_seconds" => 2700, "infra" => 1, "base_piece" => null, "value" => 1400],
+        "enchanted" => ["resources" => ["gold" => 4], "market" => [], "money" => 500,
+            "craft_seconds" => 3600, "infra" => 1, "base_piece" => "diamond", "value" => 3200],
+        "gset" => ["resources" => ["diamonds" => 4, "gold" => 6],
+            "market" => ["enchant_book_legendary" => 1], "money" => 1000,
+            "craft_seconds" => 10800, "infra" => 2, "base_piece" => "enchanted", "value" => 15000],
+        "god" => ["resources" => ["diamonds" => 4, "gold" => 8],
+            "market" => ["netherite_ingot" => 2, "enchant_book_legendary" => 1], "money" => 2500,
+            "craft_seconds" => 14400, "infra" => 3, "base_piece" => "gset", "value" => 45000],
+    ];
+    /** Slot resource multiplier (chestplate costs more than boots). */
+    public static function slotCostFactor(string $slot) : float{
+        return match($slot){ "chestplate" => 1.3, "leggings" => 1.15, "weapon" => 0.7, default => 1.0 };
+    }
+    /**
+     * Exact cost to manufacture one piece. $archetype is the loadout
+     * archetype (tank/attack/bow/dragon/yeti/...) whose blueprint
+     * enchants the piece will carry at gset/god tier.
+     *
+     * @return array{resources:array<string,int>,market:array<string,int>,money:int,craft_seconds:int,infra:int,base_piece:?string,value:int,min_phase:int}
+     */
+    public static function pieceCost(string $tier, string $slot) : array{
+        $def = self::PIECE_CATALOGUE[$tier] ?? self::PIECE_CATALOGUE["leather"];
+        $factor = self::slotCostFactor($slot);
+        $resources = [];
+        foreach($def["resources"] as $res => $amt){
+            $resources[$res] = max(1, (int)round($amt * $factor));
+        }
+        return ["resources" => $resources, "market" => $def["market"],
+            "money" => (int)round($def["money"] * $factor),
+            "craft_seconds" => (int)round($def["craft_seconds"] * $factor),
+            "infra" => $def["infra"], "base_piece" => $def["base_piece"],
+            "value" => (int)round($def["value"] * $factor),
+            "min_phase" => self::minPhaseForTier($tier)];
+    }
+    /**
+     * Enchants a manufactured piece carries. Below gset: vanilla
+     * protection/sharpness progression. G-Set: the real blueprint
+     * enchants for the archetype slot (first tranche — the rest are
+     * applied by the god upgrade, so a fresh G piece is strong but
+     * not finished). God: full blueprint. Weapon uses weapon enchants.
+     *
+     * @return array<string,int>
+     */
+    public static function pieceEnchants(string $tier, string $slot, string $archetype) : array{
+        if($tier === "leather"){ return []; }
+        if($tier === "iron"){ return $slot === "weapon" ? ["sharpness" => 2] : ["protection" => 1]; }
+        if($tier === "diamond"){ return $slot === "weapon" ? ["sharpness" => 4, "unbreaking" => 3] : ["protection" => 3, "unbreaking" => 3]; }
+        if($tier === "enchanted"){ return $slot === "weapon" ? ["sharpness" => 5, "unbreaking" => 3] : ["protection" => 4, "unbreaking" => 3]; }
+        $blueprint = CosmicLoadoutService::blueprint($archetype);
+        if($blueprint === null){ return ["protection" => 4, "unbreaking" => 3]; }
+        $full = $slot === "weapon" ? $blueprint["weapon_enchants"] : ($blueprint["armor"][$slot] ?? []);
+        if($tier === "god"){ return $full; }
+        // G-Set tranche: core enchants first (overload/enlighted/tank/
+        // valor + slot signature), remainder waits for god upgrade.
+        $core = ["overload", "enlighted", "tank", "valor", "rage", "lifesteal", "teleblock", "snipe"];
+        $out = [];
+        foreach($full as $id => $level){
+            if(in_array($id, $core, true) || count($out) < 4){ $out[$id] = $level; }
+        }
+        return $out;
+    }
+    /** Set id a gset/god piece belongs to (real CosmicArmorSetService set). */
+    public static function pieceSet(string $tier, string $archetype) : ?string{
+        if(!in_array($tier, ["gset", "god"], true)){ return null; }
+        $blueprint = CosmicLoadoutService::blueprint($archetype);
+        return $blueprint["set"] ?? null;
+    }
+    public static function archetypeForMember(array $member) : string{
+        $role = (string)($member["role"] ?? "attacker");
+        $botRole = match($role){
+            "leader", "officer" => BotRole::TANK,
+            "defender" => BotRole::DEFENDER,
+            "archer" => BotRole::ARCHER,
+            "scout" => BotRole::TANK,
+            "engineer" => BotRole::ENGINEER,
+            default => BotRole::ATTACKER,
+        };
+        return BotGearProgression::archetypeForRole($botRole);
+    }
+
+    // ---- Member records ----
+    /**
+     * Normalise a roster member into a full individual record.
+     * Existing fields are preserved; missing progression fields start
+     * at honest zero/empty (never invented history).
+     *
+     * @param array<string,mixed> $member
+     * @return array<string,mixed>
+     */
+    public static function memberRecord(array $member, string $factionId) : array{
+        return $member + [
+            "faction" => $factionId,
+            "equipment" => [],          // slot => piece id (equipped)
+            "previous_equipment" => [], // slot => last piece id replaced/lost
+            "kills" => 0, "deaths" => 0, "assists" => 0,
+            "combat_xp" => 0, "damage_dealt" => 0.0, "damage_taken" => 0.0,
+            "gathered" => [],           // resource => units personally gathered
+            "manufactured" => [],       // piece ids this member crafted
+            "received" => [],           // piece ids issued to this member
+            "task" => "idle", "achievements" => [],
+            "potions" => 0, "recover_until" => 0, "joined_at" => 0,
+        ];
+    }
+    /**
+     * Member gear stage from actually equipped pieces (registry
+     * lookup), mapped onto BotGearProgression stages. No pieces =
+     * starter, whatever any XP number says.
+     *
+     * @param array<string,array<string,mixed>> $piecesById
+     */
+    public static function memberGearStage(array $member, array $piecesById) : string{
+        $values = [];
+        foreach(["helmet", "chestplate", "leggings", "boots"] as $slot){
+            $pieceId = $member["equipment"][$slot] ?? null;
+            $piece = $pieceId !== null ? ($piecesById[$pieceId] ?? null) : null;
+            $values[] = $piece !== null ? (self::TIER_VALUE[(string)$piece["tier"]] ?? 0) : 0;
+        }
+        $avg = array_sum($values) / 4.0;
+        return match(true){
+            $avg >= 5.75 => BotGearProgression::STAGE_GOD,
+            $avg >= 4.75 => BotGearProgression::STAGE_GSET,
+            $avg >= 3.75 => BotGearProgression::STAGE_ENCHANTED,
+            $avg >= 2.75 => BotGearProgression::STAGE_DIAMOND,
+            $avg >= 1.75 => BotGearProgression::STAGE_IRON,
+            default => BotGearProgression::STAGE_STARTER,
+        };
+    }
+    /** Numeric gear tier 0..4 for legacy avg-tier consumers, from equipped pieces. */
+    public static function memberGearTier(array $member, array $piecesById) : float{
+        $score = BotGearProgression::gearScoreForStage(self::memberGearStage($member, $piecesById));
+        return round($score * 4.0, 2);
+    }
+
+    // ---- Equipment registry (persistent) ----
+    /** @var array{version:int,nextId:int,pieces:array<string,array<string,mixed>>,battles:array<int,array<string,mixed>>} */
+    private array $state = ["version" => 1, "nextId" => 1, "pieces" => [], "battles" => []];
+    private ?string $path;
+    /** @var array<string,array<int,string>> faction => piece ids (runtime index) */
+    private array $factionIndex = [];
+    private int $batchDepth = 0;
+    private bool $batchDirty = false;
+
+    /** $path null = in-memory (simulation/tests); live passes a JSON path. */
+    public function __construct(?string $path = null){
+        $this->path = $path;
+        if($path !== null && is_file($path)){
+            $decoded = json_decode((string)file_get_contents($path), true);
+            if(is_array($decoded) && ($decoded["version"] ?? null) === 1 && is_array($decoded["pieces"] ?? null)){
+                $this->state = array_replace($this->state, $decoded);
+                foreach($this->state["pieces"] as $piece){
+                    $this->factionIndex[(string)($piece["faction"] ?? "")][] = (string)$piece["id"];
+                }
+            }else{
+                @copy($path, $path . ".corrupt-" . time() . ".bak");
+            }
+        }
+    }
+    private function save() : void{
+        if($this->path === null){ return; }
+        if($this->batchDepth > 0){ $this->batchDirty = true; return; }
+        JsonFileStore::write($this->path, json_encode($this->state, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+    }
+    public function beginBatch() : void{ $this->batchDepth++; }
+    public function endBatch() : void{
+        if($this->batchDepth > 0){ $this->batchDepth--; }
+        if($this->batchDepth === 0 && $this->batchDirty){ $this->batchDirty = false; $this->save(); }
+    }
+    /** @return array<string,array<string,mixed>> */
+    public function pieces() : array{ return $this->state["pieces"]; }
+    /** @return array<string,mixed>|null */
+    public function piece(string $pieceId) : ?array{ return $this->state["pieces"][$pieceId] ?? null; }
+    /** @return array<int,array<string,mixed>> */
+    public function piecesForFaction(string $factionId) : array{
+        $out = [];
+        foreach($this->factionIndex[$factionId] ?? [] as $pieceId){
+            $piece = $this->state["pieces"][$pieceId] ?? null;
+            if($piece !== null && ($piece["faction"] ?? "") === $factionId){ $out[] = $piece; }
+        }
+        return $out;
+    }
+    /**
+     * Register a manufactured piece. Caller must already have consumed
+     * the inputs (resources/market/money/base piece) — provenance
+     * records exactly what was consumed, by whom, when.
+     *
+     * @param array<string,mixed> $provenance
+     * @return array<string,mixed> the piece record
+     */
+    public function registerPiece(string $factionId, string $tier, string $slot, string $archetype,
+        string $crafterId, int $now, array $provenance) : array{
+        $id = "piece-" . $this->state["nextId"]++;
+        $set = self::pieceSet($tier, $archetype);
+        $setName = $set !== null ? (CosmicArmorSetService::all()[$set]["name"] ?? $set) : null;
+        $piece = [
+            "id" => $id, "faction" => $factionId, "tier" => $tier, "slot" => $slot,
+            "set" => $set, "set_name" => $setName, "archetype" => $archetype,
+            "enchants" => self::pieceEnchants($tier, $slot, $archetype),
+            "value" => self::pieceCost($tier, $slot)["value"],
+            "status" => "stored", "owner" => null, "crafter" => $crafterId,
+            "created_at" => $now, "provenance" => $provenance,
+            "holy_protected" => in_array($tier, ["gset", "god"], true), // White Scroll
+            "history" => [["at" => $now, "event" => "manufactured", "by" => $crafterId]],
+        ];
+        $this->state["pieces"][$id] = $piece;
+        $this->factionIndex[$factionId][] = $id;
+        $this->save();
+        return $piece;
+    }
+    /** Transition a piece's status/owner with history. False if unknown. */
+    public function transitionPiece(string $pieceId, string $status, ?string $owner, int $now, string $event) : bool{
+        if(!isset($this->state["pieces"][$pieceId])){ return false; }
+        $this->state["pieces"][$pieceId]["status"] = $status;
+        $this->state["pieces"][$pieceId]["owner"] = $owner;
+        $this->state["pieces"][$pieceId]["history"][] = ["at" => $now, "event" => $event, "owner" => $owner];
+        $this->save();
+        return true;
+    }
+    /**
+     * Complete-set detection from equipped pieces: 4 armour slots of
+     * the same set at gset tier or better = complete G-Set; all four
+     * at god tier + god weapon = God Set.
+     *
+     * @param array<string,array<string,mixed>> $piecesById
+     * @return array{gset:?string,god:bool}
+     */
+    public static function memberSetStatus(array $member, array $piecesById) : array{
+        $sets = []; $godArmour = 0;
+        foreach(["helmet", "chestplate", "leggings", "boots"] as $slot){
+            $pieceId = $member["equipment"][$slot] ?? null;
+            $piece = $pieceId !== null ? ($piecesById[$pieceId] ?? null) : null;
+            if($piece === null || ($piece["set"] ?? null) === null){ continue; }
+            $sets[(string)$piece["set"]] = ($sets[(string)$piece["set"]] ?? 0) + 1;
+            if(($piece["tier"] ?? "") === "god"){ $godArmour++; }
+        }
+        $gset = null;
+        foreach($sets as $set => $count){ if($count >= 4){ $gset = $set; } }
+        $weaponId = $member["equipment"]["weapon"] ?? null;
+        $weapon = $weaponId !== null ? ($piecesById[$weaponId] ?? null) : null;
+        $god = $gset !== null && $godArmour >= 4 && $weapon !== null && ($weapon["tier"] ?? "") === "god";
+        return ["gset" => $gset, "god" => $god];
+    }
+
+    // ---- Strategic distribution ----
+    /**
+     * Who should receive a piece: role/context fit, skill, proven
+     * kills, current gear gap in that slot, tenure. A first G-Set
+     * goes to the best frontline fighter/defender, not a recruit.
+     * $context: war|defence|siege|peace. Returns member id + reason,
+     * or null when nobody needs it (genuine surplus).
+     *
+     * @param array<int,array<string,mixed>> $members
+     * @param array<string,array<string,mixed>> $piecesById
+     * @return array{member_id:string,score:float,reason:string}|null
+     */
+    public static function distributionChoice(array $members, array $piece, array $piecesById,
+        string $context = "peace", int $now = 0) : ?array{
+        $slot = (string)$piece["slot"];
+        $pieceValue = self::TIER_VALUE[(string)$piece["tier"]] ?? 0;
+        $best = null;
+        foreach($members as $member){
+            if((int)($member["recover_until"] ?? 0) > $now){ continue; }
+            $currentId = $member["equipment"][$slot] ?? null;
+            $current = $currentId !== null ? ($piecesById[$currentId] ?? null) : null;
+            $currentValue = $current !== null ? (self::TIER_VALUE[(string)$current["tier"]] ?? 0) : 0;
+            if($currentValue >= $pieceValue){ continue; } // no upgrade for them
+            $role = (string)($member["role"] ?? "attacker");
+            $roleFit = match($context){
+                "defence" => ["defender" => 30, "engineer" => 22, "leader" => 26, "officer" => 20, "attacker" => 12, "archer" => 14, "scout" => 6][$role] ?? 10,
+                "siege" => ["attacker" => 30, "engineer" => 24, "leader" => 26, "officer" => 20, "defender" => 14, "archer" => 16, "scout" => 6][$role] ?? 10,
+                "war" => ["attacker" => 28, "defender" => 24, "leader" => 26, "officer" => 20, "archer" => 18, "engineer" => 12, "scout" => 8][$role] ?? 10,
+                default => ["leader" => 24, "officer" => 20, "attacker" => 18, "defender" => 18, "archer" => 14, "engineer" => 12, "scout" => 8][$role] ?? 10,
+            };
+            if($slot === "weapon" && $role === "archer"){ $roleFit += 6; }
+            // Set completion: a member already wearing pieces of this
+            // set is first in line for the next piece of it.
+            $setBonus = 0.0;
+            if(($piece["set"] ?? null) !== null){
+                foreach($member["equipment"] ?? [] as $eqId){
+                    $eq = $piecesById[$eqId] ?? null;
+                    if($eq !== null && ($eq["set"] ?? null) === $piece["set"]){ $setBonus += 25.0; }
+                }
+            }
+            $score = $roleFit + $setBonus
+                + (float)($member["skill"] ?? 0.5) * 25.0
+                + min(20.0, (int)($member["kills"] ?? 0) * 1.5)
+                + ($pieceValue - $currentValue) * 4.0
+                + min(8.0, max(0, $now - (int)($member["joined_at"] ?? $now)) / 86400.0);
+            if($best === null || $score > $best["score"]){
+                $best = ["member_id" => (string)$member["id"], "score" => round($score, 2),
+                    "reason" => "$role fit for $context, skill " . ($member["skill"] ?? "?")
+                        . ", kills " . (int)($member["kills"] ?? 0)
+                        . ", slot upgrade +" . ($pieceValue - $currentValue)];
+            }
+        }
+        return $best;
+    }
+    /**
+     * Is a stored piece genuine surplus? Only when no member would be
+     * upgraded by it, the faction holds a spare for the slot beyond
+     * its reserve, and the phase allows listing at all.
+     *
+     * @param array<int,array<string,mixed>> $members
+     * @param array<string,array<string,mixed>> $piecesById
+     */
+    public static function isSurplusPiece(array $members, array $piece, array $piecesById,
+        int $storedSparesForSlot, int $seasonAgeSeconds) : bool{
+        if(self::phaseIndex($seasonAgeSeconds) < 1){ return false; } // no AH in first hour
+        if(self::distributionChoice($members, $piece, $piecesById, "peace") !== null){ return false; }
+        // Keep at least one spare per slot for deaths/replacements;
+        // god pieces are never surplus while any member lacks god tier.
+        $minSpares = in_array((string)$piece["tier"], ["diamond", "enchanted", "gset", "god"], true) ? 2 : 1;
+        if($storedSparesForSlot < $minSpares){ return false; }
+        return true;
+    }
+    /**
+     * Need-based AH buy decision: buy only to fill a real gap —
+     * a member slot upgrade the faction cannot yet manufacture
+     * cheaper, a planned-production ingredient shortage, or potion
+     * shortage before a fight. Price/reserve/personality gates are
+     * the caller's (AiFactionPersonality::marketDecision); this
+     * answers "do we need it at all", which is what stops the
+     * Day-2 drain where factions bought everything underpriced.
+     *
+     * @param array<int,array<string,mixed>> $members
+     * @param array<string,array<string,mixed>> $piecesById
+     * @param array<string,int> $ingredientShortage resource => units still needed
+     * @return array{need:bool,reason:string}
+     */
+    public static function buyNeed(string $itemName, array $members, array $piecesById,
+        array $ingredientShortage = [], int $potionStock = 99) : array{
+        $key = strtolower(str_replace([" ", "-"], "_", $itemName));
+        if(isset($ingredientShortage[$key]) && $ingredientShortage[$key] > 0){
+            return ["need" => true, "reason" => "planned production needs $key"];
+        }
+        if($key === "strength_potion" && $potionStock < count($members)){
+            return ["need" => true, "reason" => "potion stock below roster size"];
+        }
+        $slotTier = [
+            "diamond_helmet" => ["helmet", "diamond"], "diamond_chestplate" => ["chestplate", "diamond"],
+            "diamond_leggings" => ["leggings", "diamond"], "diamond_boots" => ["boots", "diamond"],
+            "diamond_sword" => ["weapon", "diamond"], "iron_helmet" => ["helmet", "iron"],
+            "iron_chestplate" => ["chestplate", "iron"], "iron_sword" => ["weapon", "iron"],
+        ];
+        if(isset($slotTier[$key])){
+            [$slot, $tier] = $slotTier[$key];
+            $piece = ["slot" => $slot, "tier" => $tier];
+            $choice = self::distributionChoice($members, $piece, $piecesById, "peace");
+            if($choice !== null){
+                return ["need" => true, "reason" => "member slot upgrade ($slot)"];
+            }
+            return ["need" => false, "reason" => "no member needs a $slot upgrade"];
+        }
+        return ["need" => false, "reason" => "no identified need for $key"];
+    }
+
+    // ---- Task assignment ----
+    /**
+     * Assign each member a task for this cycle from phase, goal,
+     * role and personality. Not everyone gathers: builders build,
+     * scouts scout, fighters train/defend, engineers craft/repair.
+     * Deterministic rotation by cycle so members rotate duties.
+     *
+     * @param array<int,array<string,mixed>> $members
+     * @param array<string,float> $traits
+     * @return array<string,string> member id => task
+     */
+    public static function assignTasks(array $members, string $goal, array $traits,
+        int $seasonAgeSeconds, int $cycle) : array{
+        $phase = self::phaseIndex($seasonAgeSeconds);
+        $tasks = [];
+        foreach($members as $i => $member){
+            $role = (string)($member["role"] ?? "attacker");
+            $rotate = ($i + $cycle) % 10;
+            $task = match(true){
+                $role === "scout" => $rotate < 7 ? "scout" : "gather",
+                $role === "engineer" => $phase < 1 ? "build" : ($rotate < 6 ? "craft" : "build"),
+                $role === "leader" || $role === "officer" => $rotate < 5 ? "command" : "gather",
+                $goal === "defend" || $goal === "recover" => $rotate < 5 ? "defend" : "gather",
+                $goal === "raid" || $goal === "war" => $rotate < 5 ? "train" : "gather",
+                $phase === 0 => $rotate < 4 ? "build" : ($rotate < 8 ? "gather" : "scout"),
+                default => $rotate < 5 ? "gather" : ($rotate < 7 ? "train" : ($rotate < 9 ? "build" : "defend")),
+            };
+            if((float)($traits["greed"] ?? 0.5) > 0.7 && $task === "train" && $rotate < 6){ $task = "gather"; }
+            $tasks[(string)$member["id"]] = $task;
+        }
+        return $tasks;
+    }
+
+    // ---- Combat accounting ----
+    /**
+     * Resolve a battle from actual participants: equipment stage,
+     * set multipliers (CosmicArmorSetService::splitMultipliers),
+     * skill, role, potions carried. Round-by-round damage exchanges
+     * with focus fire; a kill is recorded only when a member's HP is
+     * depleted, attributed to the attacker whose hit depleted it,
+     * assists to other damagers of that victim. Retreat at the
+     * personality health threshold. Equipment of the dead is lost
+     * (holy-protected god pieces survive, scroll consumed).
+     * Deterministic for a given seed (reproducible, not rerolled).
+     *
+     * Members are mutated in place (kills/deaths/assists/xp/potions/
+     * recover_until/equipment loss applied by caller via result).
+     *
+     * @param array<int,array<string,mixed>> $attackers
+     * @param array<int,array<string,mixed>> $defenders
+     * @param array<string,array<string,mixed>> $piecesById
+     * @param array<string,float> $attackerTraits
+     * @param array<string,float> $defenderTraits
+     * @return array<string,mixed> battle record
+     */
+    public static function resolveBattle(array &$attackers, array &$defenders, array $piecesById,
+        array $attackerTraits, array $defenderTraits, int $now, int $seed,
+        string $attackerFaction = "", string $defenderFaction = "") : array{
+        $mkUnit = static function (array $member, string $side) use ($piecesById) : array{
+            $stage = self::memberGearStage($member, $piecesById);
+            $setStatus = self::memberSetStatus($member, $piecesById);
+            $mult = CosmicArmorSetService::splitMultipliers($setStatus["gset"], [], false, true);
+            $hp = match($stage){
+                BotGearProgression::STAGE_GOD, BotGearProgression::STAGE_GSET => 44.0, // Godly Overload cap
+                BotGearProgression::STAGE_ENCHANTED => 40.0,
+                BotGearProgression::STAGE_DIAMOND => 34.0,
+                BotGearProgression::STAGE_IRON => 27.0,
+                default => 20.0,
+            };
+            $weaponId = $member["equipment"]["weapon"] ?? null;
+            $weapon = $weaponId !== null ? ($piecesById[$weaponId] ?? null) : null;
+            $weaponTier = $weapon !== null ? (self::TIER_VALUE[(string)$weapon["tier"]] ?? 0) : 0;
+            $damage = (2.2 + $weaponTier * 0.8) * (0.75 + (float)($member["skill"] ?? 0.5) * 0.6)
+                * (float)$mult["outgoing"];
+            $armour = 1.0 - min(0.62, BotGearProgression::gearScoreForStage($stage) * 0.55);
+            return ["member" => $member, "side" => $side, "hp" => $hp, "max_hp" => $hp,
+                "damage" => $damage, "armour" => $armour * (float)$mult["incoming"],
+                "alive" => true, "damagers" => [], "potions_used" => 0, "stage" => $stage];
+        };
+        $units = [];
+        foreach($attackers as $m){ $units[] = $mkUnit($m, "attacker"); }
+        foreach($defenders as $m){ $units[] = $mkUnit($m, "defender"); }
+        $retreatAt = [
+            "attacker" => AiFactionPersonality::retreatHealthRatio(
+                self::archetypeFromTraits($attackerTraits)),
+            "defender" => AiFactionPersonality::retreatHealthRatio(
+                self::archetypeFromTraits($defenderTraits)),
+        ];
+        $kills = []; $damageBy = []; $rounds = 0; $retreated = null;
+        $rng = $seed === 0 ? 123456789 : $seed;
+        $nextRand = static function () use (&$rng) : float{
+            $rng = ($rng * 1103515245 + 12345) & 0x7FFFFFFF;
+            return $rng / 0x7FFFFFFF;
+        };
+        while($rounds < 60){
+            $rounds++;
+            $alive = ["attacker" => 0, "defender" => 0];
+            $hpSum = ["attacker" => 0.0, "defender" => 0.0];
+            $hpMax = ["attacker" => 0.0, "defender" => 0.0];
+            foreach($units as $u){
+                $hpMax[$u["side"]] += $u["max_hp"];
+                if($u["alive"]){ $alive[$u["side"]]++; $hpSum[$u["side"]] += max(0.0, $u["hp"]); }
+            }
+            if($alive["attacker"] === 0 || $alive["defender"] === 0){ break; }
+            foreach(["attacker", "defender"] as $side){
+                if($hpMax[$side] > 0 && $hpSum[$side] / $hpMax[$side] < $retreatAt[$side]){
+                    $retreated = $side; break 2;
+                }
+            }
+            foreach($units as $i => $u){
+                if(!$u["alive"]){ continue; }
+                // Potion: drink when hurt and carrying one.
+                if($u["hp"] < $u["max_hp"] * 0.4 && (int)($u["member"]["potions"] ?? 0) > 0){
+                    $units[$i]["member"]["potions"] = (int)$u["member"]["potions"] - 1;
+                    $units[$i]["potions_used"]++;
+                    $units[$i]["hp"] = min($u["max_hp"], $u["hp"] + 16.0);
+                    continue;
+                }
+                // Focus fire: weakest living enemy (archers pick low HP).
+                $target = null; $targetHp = PHP_FLOAT_MAX;
+                foreach($units as $j => $enemy){
+                    if($enemy["side"] === $u["side"] || !$enemy["alive"]){ continue; }
+                    $score = $enemy["hp"] + $nextRand() * 6.0;
+                    if($score < $targetHp){ $targetHp = $score; $target = $j; }
+                }
+                if($target === null){ continue; }
+                $hit = $u["damage"] * 0.5 * (0.8 + $nextRand() * 0.45) * $units[$target]["armour"];
+                $units[$target]["hp"] -= $hit;
+                $units[$target]["damagers"][(string)$u["member"]["id"]] =
+                    ($units[$target]["damagers"][(string)$u["member"]["id"]] ?? 0.0) + $hit;
+                $damageBy[(string)$u["member"]["id"]] = ($damageBy[(string)$u["member"]["id"]] ?? 0.0) + $hit;
+                if($units[$target]["hp"] <= 0 && $units[$target]["alive"]){
+                    $units[$target]["alive"] = false;
+                    $assists = [];
+                    foreach($units[$target]["damagers"] as $damagerId => $dmg){
+                        if($damagerId !== (string)$u["member"]["id"] && $dmg > 1.0){ $assists[] = $damagerId; }
+                    }
+                    $kills[] = ["killer" => (string)$u["member"]["id"],
+                        "killer_faction" => $u["side"] === "attacker" ? $attackerFaction : $defenderFaction,
+                        "victim" => (string)$units[$target]["member"]["id"],
+                        "victim_faction" => $units[$target]["side"] === "attacker" ? $attackerFaction : $defenderFaction,
+                        "assists" => $assists, "round" => $rounds];
+                }
+            }
+        }
+        $aliveCount = ["attacker" => 0, "defender" => 0];
+        foreach($units as $u){ if($u["alive"]){ $aliveCount[$u["side"]]++; } }
+        $winner = $retreated !== null
+            ? ($retreated === "attacker" ? "defender" : "attacker")
+            : ($aliveCount["attacker"] >= $aliveCount["defender"] ? "attacker" : "defender");
+        // Apply outcomes to member records.
+        $byId = [];
+        foreach($units as $u){ $byId[(string)$u["member"]["id"]] = $u; }
+        $apply = static function (array &$members) use ($byId, $kills, $damageBy, $now) : void{
+            foreach($members as &$member){
+                $u = $byId[(string)$member["id"]] ?? null;
+                if($u === null){ continue; }
+                $member["potions"] = (int)($u["member"]["potions"] ?? $member["potions"] ?? 0);
+                $member["damage_dealt"] = (float)($member["damage_dealt"] ?? 0) + (float)($damageBy[(string)$member["id"]] ?? 0);
+                $member["combat_xp"] = (int)($member["combat_xp"] ?? 0) + (int)round((float)($damageBy[(string)$member["id"]] ?? 0));
+                if(!$u["alive"]){
+                    $member["deaths"] = (int)($member["deaths"] ?? 0) + 1;
+                    $member["recover_until"] = $now + 7200;
+                }
+                foreach($kills as $kill){
+                    if($kill["killer"] === (string)$member["id"]){
+                        $member["kills"] = (int)($member["kills"] ?? 0) + 1;
+                        $member["combat_xp"] = (int)$member["combat_xp"] + 25;
+                    }
+                    if(in_array((string)$member["id"], $kill["assists"], true)){
+                        $member["assists"] = (int)($member["assists"] ?? 0) + 1;
+                    }
+                }
+            }
+            unset($member);
+        };
+        $apply($attackers); $apply($defenders);
+        $participants = [];
+        foreach($units as $u){
+            $participants[] = ["member_id" => (string)$u["member"]["id"],
+                "name" => (string)($u["member"]["name"] ?? ""), "side" => $u["side"],
+                "role" => (string)($u["member"]["role"] ?? ""), "stage" => $u["stage"],
+                "survived" => $u["alive"], "potions_used" => $u["potions_used"],
+                "damage" => round((float)($damageBy[(string)$u["member"]["id"]] ?? 0), 1)];
+        }
+        $record = [
+            "at" => $now, "attacker_faction" => $attackerFaction, "defender_faction" => $defenderFaction,
+            "winner" => $winner, "retreated" => $retreated, "rounds" => $rounds,
+            "participants" => $participants, "kills" => $kills,
+            "attacker_kills" => count(array_filter($kills, static fn($k) => $k["killer_faction"] === $attackerFaction)),
+            "defender_kills" => count(array_filter($kills, static fn($k) => $k["killer_faction"] === $defenderFaction)),
+            "potions_used" => array_sum(array_column($participants, "potions_used")),
+            "territory" => $winner === "attacker" ? "attacker gained ground" : "defender held",
+        ];
+        return $record;
+    }
+    /** @param array<string,float> $traits */
+    private static function archetypeFromTraits(array $traits) : string{
+        $aggression = (float)($traits["aggression"] ?? 0.5);
+        $caution = (float)($traits["caution"] ?? 0.5);
+        if($aggression > 0.7){ return "aggressive"; }
+        if($caution > 0.7){ return "defensive"; }
+        if((float)($traits["greed"] ?? 0.5) > 0.75 && $aggression < 0.4){ return "trader"; }
+        return "opportunistic";
+    }
+    public function recordBattle(array $record) : void{
+        $this->state["battles"][] = $record;
+        if(count($this->state["battles"]) > 500){
+            $this->state["battles"] = array_slice($this->state["battles"], -500);
+        }
+        $this->save();
+    }
+    /** @return array<int,array<string,mixed>> */
+    public function battles() : array{ return $this->state["battles"]; }
+
+    /**
+     * Leaderboards from member records: top fighters (kills, then
+     * assists, then damage) and strongest factions (net worth +
+     * equipped gear value + wins).
+     *
+     * @param array<string,array<int,array<string,mixed>>> $membersByFaction
+     * @return array<int,array<string,mixed>>
+     */
+    public static function fighterLeaderboard(array $membersByFaction, int $limit = 20) : array{
+        $rows = [];
+        foreach($membersByFaction as $factionId => $members){
+            foreach($members as $member){
+                $rows[] = ["member_id" => (string)$member["id"], "name" => (string)($member["name"] ?? ""),
+                    "faction" => self::displayName($factionId),
+                    "main_faction" => self::isNamedMain($factionId),
+                    "kills" => (int)($member["kills"] ?? 0), "deaths" => (int)($member["deaths"] ?? 0),
+                    "assists" => (int)($member["assists"] ?? 0),
+                    "kd" => round((int)($member["kills"] ?? 0) / max(1, (int)($member["deaths"] ?? 0)), 2),
+                    "damage" => round((float)($member["damage_dealt"] ?? 0), 1)];
+            }
+        }
+        usort($rows, static fn($a, $b) => [$b["kills"], $b["assists"], $b["damage"]] <=> [$a["kills"], $a["assists"], $a["damage"]]);
+        return array_slice($rows, 0, $limit);
+    }
+}

@@ -42,10 +42,10 @@ final class AiScheduleService{
     /** Base period (seconds) per activity before personality scaling. */
     public const BASE_PERIODS = [
         "director" => 60,     // strategic re-plan / goal / engineer
-        "gather" => 60,       // stockpile gathering cycle
+        "gather" => 1800,     // gathering work block (30m of assigned work)
         "scout" => 300,
         "build" => 600,       // expansion / engineering project
-        "produce" => 300,     // craft a sellable item
+        "produce" => 900,     // production job check (craft time is in the job)
         "list" => 1200,       // per-faction AH listing cooldown
         "buy" => 600,         // AH buying scan
         "jackpot" => 600,     // jackpot ticket buying
@@ -127,7 +127,10 @@ final class AiScheduleService{
             if(!isset($this->state["factions"][$factionId][$activity])){
                 $period = self::periodFor($factionId, $activity);
                 $this->state["factions"][$factionId][$activity] = [
-                    "next_due" => $now + 5 + self::staggerOffset($factionId, $activity, $period),
+                    // Stagger start within 10 minutes even for hourly
+                    // activities: SOTW factions begin work promptly,
+                    // just not all on the same tick.
+                    "next_due" => $now + 5 + self::staggerOffset($factionId, $activity, min($period, 600)),
                     "last_run" => 0, "count" => 0,
                 ];
                 $changed = true;
@@ -272,7 +275,7 @@ final class AiScheduleService{
         if($goal === "raid"){ $scale *= 1.25; }
         if($avgGearTier < 2.0){ $scale *= 1.3; } // still gearing up: keep materials
         $r = static fn(int $base) : int => max(0, (int)round($base * $scale));
-        return ["wood"=>$r(60),"stone"=>$r(80),"iron"=>$r(24),"gold"=>$r(8),"diamonds"=>$r(10)];
+        return ["wood"=>$r(60),"stone"=>$r(80),"iron"=>$r(40),"gold"=>$r(8),"diamonds"=>$r(14)];
     }
 
     /** Genuine surplus above reserve, per resource. */

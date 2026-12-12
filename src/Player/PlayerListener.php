@@ -39,6 +39,9 @@ final class PlayerListener implements Listener{
             $player->sendMessage("§6§lWELCOME BONUS §r§a$1,000 §7has been added to your wallet. Claim your daily starter kit with §e/kit starter§7.");
         }
         $firstJoin = !$player->hasPlayedBefore();
+        // Hoxton: seed the owner's main player faction (standing
+        // diplomacy binds to the real record from first join).
+        $this->plugin->ensureStandingPlayerFaction($player);
 
         // Teleport + titles run a few ticks after join, not inside the join
         // event itself: the player is not reliably spawned yet at event time.

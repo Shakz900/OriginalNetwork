@@ -95,7 +95,11 @@ final class FactionCampaignService extends Task{
     private bool $mapReady=false;
     private int $floorY=4;
     private string $dataPath;
-    private const NAMES=["VoidLegion","SolarOrder","NebulaKings","Eclipse","Starfall","IronComets","NightRaid","AstralWolves","NovaGuard","DarkMatter","SkyReapers","Obsidian","RiftWalkers","CosmicForge","Frostborn","CrimsonOrbit","PhantomCore","Celestial","RogueGalaxy","TitanForge"];
+    // Main named estate factions first (Homerton/HollyST/Pembury allies,
+    // LondonFields/Amhurst/BethnalGreen/RR/Kingsmead enemies of Hoxton),
+    // then the 20 cosmic AI factions. Hoxton itself is the player
+    // faction (seeded in the faction DB for its owner), not an AI roster.
+    private const NAMES=["Homerton","HollyST","Pembury","LondonFields","Amhurst","BethnalGreen","RR","Kingsmead","VoidLegion","SolarOrder","NebulaKings","Eclipse","Starfall","IronComets","NightRaid","AstralWolves","NovaGuard","DarkMatter","SkyReapers","Obsidian","RiftWalkers","CosmicForge","Frostborn","CrimsonOrbit","PhantomCore","Celestial","RogueGalaxy","TitanForge"];
     /** KOTH capture target: +1 progress per tick, so 6000 ticks = 300 s = the 5-minute hold in the broadcast. */
     private const KOTH_CAPTURE_TICKS=6000;
     /**
@@ -123,7 +127,7 @@ final class FactionCampaignService extends Task{
     private const ENVOY_TIER_WEIGHTS=["simple"=>50.0,"unique"=>31.0,"elite"=>25.0,"ultimate"=>18.0,"legendary"=>7.0,"heroic"=>6.55,"godly"=>2.0];
     /** Tiers whose envoy chests are guarded by an Undead Guardian NPC. */
     private const ENVOY_GUARDED_TIERS=["elite","ultimate","legendary","heroic","godly"];
-    private const SIZES=[30,28,26,24,22,20,18,16,15,14,13,12,11,10,9,8,7,6,5,4];
+    private const SIZES=[24,20,18,26,22,24,16,28,30,28,26,24,22,20,18,16,15,14,13,12,11,10,9,8,7,6,5,4];
     private const AGENTS=["Astra","Ravager","Nyx","Orion","Vex","Kairo","Blitz","Rogue","Onyx","Echo","Drift","Zephyr","Jinx","Titan","Nova","Cipher","Frost","Rift","Havoc","Sable","Comet","Reign","Ghost","Pyro","Vortex","Hex","Storm","Lunar","Dusk","Aether","Mako","Zero","Karma","Flare","Rune","Atlas","Cinder","Shade","Pulse","Quake","Spectre","Venom","Raze","Glitch","Archer","Stryker","Wraith","Ember","Volt","Cobalt"];
     public function __construct(private Main $plugin){
         $this->dataPath=$plugin->getDataFolder()."faction_campaign.json";
@@ -132,7 +136,12 @@ final class FactionCampaignService extends Task{
     private function loadRoster():void{
         if(is_file($this->dataPath)){
             $data=json_decode((string)file_get_contents($this->dataPath),true);
-            if(is_array($data)&&isset($data["factions"])&&is_array($data["factions"])&&($data["version"]??0)===2&&count($data["factions"])===20){$this->factions=$data["factions"]; $this->ensureAiProgressionFields(); return;}
+            if(is_array($data)&&isset($data["factions"])&&is_array($data["factions"])&&($data["version"]??0)===2&&count($data["factions"])>=20){
+                $this->factions=$data["factions"];
+                $this->ensureNamedMainFactions();
+                $this->ensureAiProgressionFields();
+                return;
+            }
             @copy($this->dataPath, $this->dataPath . ".corrupt-" . time() . ".bak");
             $this->plugin->getLogger()->warning("AI faction roster save was invalid; regenerating the roster. A backup was retained.");
         }
@@ -147,9 +156,40 @@ final class FactionCampaignService extends Task{
                 $members[]=["id"=>strtolower($name)."_".$m,"name"=>self::AGENTS[$agentIndex % count(self::AGENTS)].($agentIndex>=count(self::AGENTS)?" ".(intdiv($agentIndex,count(self::AGENTS))+1):""),"role"=>$role,"skill"=>round(0.35+(($i*7+$m*11)%60)/100,2),"weapon"=>$role==="archer"?"bow":"sword"];
                 ++$agentIndex;
             }
-            $angle=deg2rad($i*18);
-            $this->factions[]=["id"=>strtolower($name),"name"=>$name,"members"=>$members,"power"=>100+count($members)*18,"vault"=>15000+count($members)*1500 /* Stage D: AI vault scale must reach spy ($25k) / mercenary ($19k+) prices or espionage+hiring are unreachable; 4 members=$21k, 30=$60k */,"wins"=>0,"losses"=>0,"base_breached"=>false,"base_x"=>(int)round(cos($angle)*140),"base_z"=>(int)round(sin($angle)*140)];
+            $main=AiLifecycleService::isNamedMain(strtolower($name));
+            $angle=deg2rad($main ? (AiLifecycleService::NAMED_AI_FACTIONS[$name]["angle"] ?? $i*18) : ($i-8)*18);
+            $radius=$main ? 90 : 140;
+            $this->factions[]=["id"=>strtolower($name),"name"=>$name,"main_faction"=>$main,
+                "standing_relation"=>AiLifecycleService::standingRelation(strtolower($name)),
+                "members"=>$members,"power"=>100+count($members)*18,"vault"=>15000+count($members)*1500 /* Stage D: AI vault scale must reach spy ($25k) / mercenary ($19k+) prices or espionage+hiring are unreachable; 4 members=$21k, 30=$60k */,"wins"=>0,"losses"=>0,"base_breached"=>false,"base_x"=>(int)round(cos($angle)*$radius),"base_z"=>(int)round(sin($angle)*$radius)];
         }
+    }
+    /** Append any missing main named factions to an existing save (migration). */
+    private function ensureNamedMainFactions():void{
+        $have=[];
+        foreach($this->factions as $f){ $have[strtolower((string)($f["name"]??""))]=true; }
+        $missing=[];
+        foreach(AiLifecycleService::NAMED_AI_FACTIONS as $name=>$def){
+            if(!isset($have[strtolower($name)])){ $missing[]=$name; }
+        }
+        if($missing===[]){
+            foreach($this->factions as &$f){
+                $f["main_faction"]=AiLifecycleService::isNamedMain(strtolower((string)($f["name"]??"")));
+                $f["standing_relation"]=AiLifecycleService::standingRelation(strtolower((string)($f["name"]??"")));
+            }
+            unset($f);
+            return;
+        }
+        $before=$this->factions;
+        $this->generateRoster();
+        $generated=$this->factions;
+        $this->factions=$before;
+        foreach($generated as $f){
+            if(in_array((string)$f["name"],$missing,true)){ array_unshift($this->factions,$f); }
+        }
+        // Main factions first in every listing/report.
+        usort($this->factions,static fn($a,$b)=>(($b["main_faction"]??false)<=>($a["main_faction"]??false)));
+        $this->save();
     }
     private function save():void{
         $json=json_encode(["version"=>2,"factions"=>$this->factions],JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR);
@@ -172,6 +212,9 @@ final class FactionCampaignService extends Task{
                 $member["gear_tier"]=max(0,min(4,(int)($member["gear_tier"]??0)));
                 $member["crafted_items"]=max(0,(int)($member["crafted_items"]??0));
                 $member["books_crafted"]=max(0,(int)($member["books_crafted"]??0));
+                // Individual lifecycle record (equipment/kills/deaths/
+                // assists/gathered/manufactured/task/achievements).
+                $member=AiLifecycleService::memberRecord($member,(string)($faction["id"]??""));
 
             }
             unset($member);
@@ -179,83 +222,66 @@ final class FactionCampaignService extends Task{
         unset($faction);
     }
 
+    /**
+     * Gear progression is derived from actually equipped registry
+     * pieces (AiLifecycleService) — members no longer gain free
+     * gear_xp/materials by the minute and tier up from a number.
+     * A tier changes only when a manufactured piece is issued and
+     * equipped (recordProducedGear / lifecycle jobs). Investment
+     * earmarks real vault + stockpile into the gear fund that pays
+     * for market ingredients (legendary books, netherite); it grants
+     * no XP and no equipment by itself. Phase-gated: no gear fund
+     * investment before the processing phase.
+     */
     private function updateAiGearProgression():void{
         $changed=false;
-        $costs=[1=>[120,8],2=>[320,16],3=>[680,28],4=>[1200,45]];
+        $pieces=$this->plugin->getAiLifecycle()?->pieces() ?? [];
         foreach($this->factions as &$faction){
             $factionId=(string)$faction["id"];
-            // Faction level makes members learn faster (director skill bonus).
             $skillBonus=$this->plugin->getAiFactionDirector()->getSkillBonus($factionId);
             $tierChanged=false;
             foreach($faction["members"] as &$member){
-                $skill=min(0.95,(float)($member["skill"]??0.5)+$skillBonus);
-                $member["gear_xp"]+=(int)round(12.0+$skill*10.0);
-                $member["materials"]+=(int)max(1,round(1.0+$skill*2.0));
-                $tier=(int)$member["gear_tier"];
-                $next=$tier+1;
-                if(isset($costs[$next])){
-                    [$xpCost,$materialCost]=$costs[$next];
-                    if($member["gear_xp"] >= $xpCost && $member["materials"] >= $materialCost){
-                        $member["gear_xp"]-=$xpCost;
-                        $member["materials"]-=$materialCost;
-                        $member["gear_tier"]=$next;
-                        ++$member["crafted_items"];
-                        if($next>=2){++$member["books_crafted"];}
-                        $changed=true;$tierChanged=true;
-                        if(($member["role"]??"")==="leader"){
-                            foreach($this->sentries as &$sentry){
-                                if(($sentry["faction"]??"")===$faction["name"] && !$sentry["npc"]->isClosed()){
-                                    $this->equipCaptainProgression($sentry["npc"],$member,$factionId);
-                                }
-                            }
-                            unset($sentry);
-                            if($next>=4){
-                                // A leader finishing a God Set is the visible
-                                // payoff of the whole grind: enchanted cosmic
-                                // gear, not a number in a JSON file.
-                                $this->plugin->getHistory()->record("ai_godset",$factionId,$factionId,$factionId,
-                                    $member["name"]." of ".$faction["name"]." completed a God Set — enchanted cosmic gear, Protection IV / Sharpness V",7);
-                                $this->plugin->getLogger()->info("AI God Set: ".$member["name"]." of ".$faction["name"]." completed a God Set (gear tier 4).");
+                $member=AiLifecycleService::memberRecord($member,$factionId);
+                $derived=(int)round(AiLifecycleService::memberGearTier($member,$pieces));
+                if($derived!==(int)($member["gear_tier"]??0)){
+                    $member["gear_tier"]=$derived;
+                    $changed=true;$tierChanged=true;
+                    if(($member["role"]??"")==="leader"){
+                        foreach($this->sentries as &$sentry){
+                            if(($sentry["faction"]??"")===$faction["name"] && !$sentry["npc"]->isClosed()){
+                                $this->equipCaptainProgression($sentry["npc"],$member,$factionId);
                             }
                         }
-                        $this->plugin->getLogger()->info("AI crafting: ".$member["name"]." of ".$faction["name"]." crafted gear tier ".$next." for ".$member["archetype"].".");
+                        unset($sentry);
+                        $setStatus=AiLifecycleService::memberSetStatus($member,$pieces);
+                        if($setStatus["god"]){
+                            $this->plugin->getHistory()->record("ai_godset",$factionId,$factionId,$factionId,
+                                $member["name"]." of ".$faction["name"]." completed a God Set — manufactured piece by piece, equipped from the registry",7);
+                        }
                     }
                 }
             }
             unset($member);
             if($tierChanged){
-                // Re-dress the visible crew in the faction's new best gear so
-                // progression shows in-game the same tick it happens.
                 $bestTier=0;
                 foreach($faction["members"] as $member){$bestTier=max($bestTier,(int)($member["gear_tier"]??0));}
                 $this->reequipVisibleAgents($factionId,$bestTier);
             }
-            // Economy brain: what is this faction's vault and stockpile for?
-            // Grind more, invest in the next tier, or save/buy a God Set.
-            // Investing spends real persisted resources and buys every member
-            // bonus gear XP — the grind paying off visibly, faster.
-            $avgTier=0.0;$count=0;
-            foreach($faction["members"] as $member){$avgTier+=(float)($member["gear_tier"]??0);++$count;}
-            $avgTier=$count>0?$avgTier/$count:0.0;
+            $avgTier=$this->averageGearTier($factionId);
             $stockpile=$this->plugin->getAiFactionDirector()->getStockpile($factionId);
             $decision=AiFactionBrain::nextGearInvestment((int)($faction["vault"]??0),(int)($stockpile["diamonds"]??0),$avgTier,count($faction["members"]));
-            if($decision==="invest_gear" || $decision==="buy_godset"){
-                // Throttled: at most one investment per faction per 6 minutes,
-                // or every faction would buy its way to God Sets in one hour
-                // and the tiers would mean nothing. Progression should be
-                // visible over days, not finished before lunch.
+            if(($decision==="invest_gear" || $decision==="buy_godset")
+                && AiLifecycleService::phaseIndex($this->plugin->seasonAgeSeconds())>=1){
                 if($this->tick-(int)($this->lastGearInvestment[$factionId]??-100000)<7200){continue;}
                 $cost=AiFactionBrain::gearInvestmentCost($avgTier);
                 $vaultCost=$decision==="buy_godset"?AiFactionBrain::GOD_SET_VAULT_COST:AiFactionBrain::GEAR_INVEST_VAULT_COST;
                 if((int)($faction["vault"]??0)>=$vaultCost && $this->plugin->getAiFactionDirector()->spendResources($factionId,$cost,"gear_investment","gear_investment:".$decision,"consumption","base")){
                     $faction["vault"]-=$vaultCost;
+                    $faction["gear_fund"]=(int)($faction["gear_fund"]??0)+$vaultCost;
                     $this->lastGearInvestment[$factionId]=$this->tick;
-                    $bonus=$decision==="buy_godset"?100:40;
-                    foreach($faction["members"] as &$member){$member["gear_xp"]+=(int)$bonus;}
-                    unset($member);
                     $changed=true;
                     $this->plugin->getHistory()->record("ai_gear_investment",$factionId,$factionId,$factionId,
-                        $faction["name"].($decision==="buy_godset"?" invested in a God Set fund (vault -".$vaultCost.", stockpile spent)":" invested vault and stockpile into gear crafting (vault -".$vaultCost.")")."; members gained +".$bonus." gear XP",4);
+                        $faction["name"]." earmarked $".$vaultCost." + stockpile into its gear fund for market ingredients (skill bonus ".round($skillBonus,2).")",4);
                 }
             }
         }
@@ -604,41 +630,75 @@ final class FactionCampaignService extends Task{
     }
 
     /**
-     * Stage D gear progression from real production: a kept produced
-     * item is issued to the faction's weakest member, converting its
-     * market value into that member's gear_xp/materials (the same
-     * pools updateAiGearProgression spends on tier-ups). Returns the
-     * member name, or null for an unknown faction. Nothing is
-     * granted without a produced item behind it.
+     * A kept produced item becomes a real registry piece and is
+     * issued by strategic distribution (AiLifecycleService::
+     * distributionChoice) to the member it upgrades most valuably —
+     * best fighter/defender/frontline by context, not the weakest
+     * random recruit and not converted into XP. When nobody needs
+     * it, the piece stays in faction storage as a spare.
+     * Returns the recipient name, "storage", or null.
      */
     public function recordProducedGear(string $factionId, string $itemName, int $baseValue) : ?string{
+        $map=[
+            "diamond_helmet"=>["diamond","helmet"],"diamond_chestplate"=>["diamond","chestplate"],
+            "diamond_leggings"=>["diamond","leggings"],"diamond_boots"=>["diamond","boots"],
+            "diamond_sword"=>["diamond","weapon"],"iron_helmet"=>["iron","helmet"],
+            "iron_chestplate"=>["iron","chestplate"],"iron_sword"=>["iron","weapon"],
+            "godset_chestplate"=>["gset","chestplate"],
+        ];
+        if(!isset($map[$itemName])){ return null; }
+        [$tier,$slot]=$map[$itemName];
         foreach($this->factions as &$faction){
             if((string)$faction["id"] !== $factionId){ continue; }
-            $weakest = null; $weakestTier = PHP_INT_MAX;
-            foreach($faction["members"] as $i => $member){
-                $tier = (int)($member["gear_tier"] ?? 0);
-                if($tier < $weakestTier){ $weakestTier = $tier; $weakest = $i; }
+            $lifecycle=$this->plugin->getAiLifecycle();
+            if($lifecycle===null){ unset($faction); return null; }
+            $members=[];
+            foreach($faction["members"] as $member){
+                $members[]=AiLifecycleService::memberRecord($member,$factionId);
             }
-            if($weakest === null){ unset($faction); return null; }
-            $faction["members"][$weakest]["gear_xp"] = (int)($faction["members"][$weakest]["gear_xp"] ?? 0) + max(10, intdiv(max(0,$baseValue), 10));
-            $faction["members"][$weakest]["materials"] = (int)($faction["members"][$weakest]["materials"] ?? 0) + max(1, intdiv(max(0,$baseValue), 200));
-            $faction["members"][$weakest]["crafted_items"] = (int)($faction["members"][$weakest]["crafted_items"] ?? 0) + 1;
-            $name = (string)($faction["members"][$weakest]["name"] ?? "");
-            unset($faction);
-            $this->save();
-            return $name;
+            $faction["members"]=$members;
+            $archetype="attack";
+            $piece=$lifecycle->registerPiece($factionId,$tier,$slot,$archetype,"production",time(),
+                ["item"=>$itemName,"base_value"=>$baseValue,"source"=>"ai_production_recipe"]);
+            $choice=AiLifecycleService::distributionChoice($members,$piece,$lifecycle->pieces(),"peace",time());
+            if($choice===null){
+                unset($faction); $this->save();
+                return "storage";
+            }
+            foreach($faction["members"] as &$member){
+                if((string)$member["id"]!==$choice["member_id"]){ continue; }
+                $previous=$member["equipment"][$slot]??null;
+                if($previous!==null){
+                    $member["previous_equipment"][$slot]=$previous;
+                    $lifecycle->transitionPiece((string)$previous,"stored",null,time(),"replaced_by_upgrade");
+                }
+                $member["equipment"][$slot]=$piece["id"];
+                $member["received"][]=$piece["id"];
+                $member["gear_tier"]=(int)round(AiLifecycleService::memberGearTier($member,$lifecycle->pieces()));
+                $lifecycle->transitionPiece($piece["id"],"equipped",(string)$member["id"],time(),
+                    "issued: ".$choice["reason"]);
+                $name=(string)($member["name"]??"");
+                unset($member); unset($faction); $this->save();
+                return $name;
+            }
+            unset($member); unset($faction); $this->save();
+            return "storage";
         }
         return null;
     }
 
-    /** Average member gear tier for a faction (real roster, 0 if unknown). */
+    /** Average member gear tier from actually equipped registry pieces. */
     public function averageGearTier(string $factionId) : float{
+        $pieces=$this->plugin->getAiLifecycle()?->pieces() ?? [];
         foreach($this->factions as $faction){
             if((string)$faction["id"] !== $factionId){ continue; }
             $members = $faction["members"] ?? [];
             if($members === []){ return 0.0; }
             $sum = 0.0;
-            foreach($members as $member){ $sum += (float)($member["gear_tier"] ?? 0); }
+            foreach($members as $member){
+                $member=AiLifecycleService::memberRecord($member,$factionId);
+                $sum += AiLifecycleService::memberGearTier($member,$pieces);
+            }
             return $sum / count($members);
         }
         return 0.0;
@@ -696,7 +756,7 @@ final class FactionCampaignService extends Task{
             $this->spawnFactionSentries();
             try{$this->plugin->getSpawnNpcs()->spawnSpawnNpcs($this->world, $this->world->getSafeSpawn());}catch(\Throwable $e){$this->plugin->getLogger()->warning("Spawn NPCs failed: ".$e->getMessage());}
             $this->mapReady=true;
-            $this->plugin->getLogger()->info("Faction map ready: 20 original bases, 298 persistent AI agents and loot vaults.");
+            $this->plugin->getLogger()->info("Faction map ready: 8 main named bases + 20 cosmic bases, 476 persistent AI agents and loot vaults.");
         }catch(\Throwable $exception){
             $this->mapBuildStarted=false;
             $this->plugin->getLogger()->error("Faction map build failed: ".$exception->getMessage());
@@ -820,10 +880,10 @@ final class FactionCampaignService extends Task{
     public function smokeTest():void{
         if(!$this->mapReady||$this->world===null){throw new RuntimeException("Faction map is not ready");}
         $summary=$this->getSummary();
-        if($summary["factions"]!==20||$summary["agents"]!==298||$summary["largest"]!==30){
+        if($summary["factions"]!==28||$summary["agents"]!==476||$summary["largest"]!==30){
             throw new RuntimeException("Faction roster size validation failed");
         }
-        if(count($this->sentries)!==20){
+        if(count($this->sentries)!==28){
             throw new RuntimeException("Expected one active faction captain sentry per base");
         }
         $spawn=$this->world->getSpawnLocation();

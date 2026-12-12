@@ -105,9 +105,20 @@ final class FactionDiplomacyService implements Listener{
         foreach($pairs as [$factionName, $otherName, $type]){
             $faction = $db->getFactionByName($factionName);
             $other = $db->getFactionByName($otherName);
-            if($faction === null || $other === null){ continue; }
+            // Named main factions are real AI factions in the campaign
+            // roster even when no player has created a DB faction with
+            // that name — standing diplomacy binds to those records.
             $factionId = (string)($faction["faction_id"] ?? "");
             $otherId = (string)($other["faction_id"] ?? "");
+            foreach($this->plugin->getFactionCampaign()->getFactions() as $aiFaction){
+                if($factionId === "" && strcasecmp((string)($aiFaction["name"] ?? ""), $factionName) === 0){
+                    $factionId = (string)$aiFaction["id"];
+                }
+                if($otherId === "" && strcasecmp((string)($aiFaction["name"] ?? ""), $otherName) === 0){
+                    $otherId = (string)$aiFaction["id"];
+                }
+            }
+            if($factionId === "" || $otherId === ""){ continue; }
             if($factionId === "" || $otherId === "" || $factionId === $otherId){ continue; }
             $key = $this->key($factionId, $otherId);
             $current = $this->state["relations"][$key] ?? null;

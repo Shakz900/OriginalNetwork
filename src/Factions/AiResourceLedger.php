@@ -27,7 +27,7 @@ use Network\Core\Storage\JsonFileStore;
  */
 final class AiResourceLedger{
     public const RESOURCES = ["wood","stone","iron","gold","diamonds"];
-    public const CAPS = ["wood"=>500,"stone"=>500,"iron"=>200,"gold"=>100,"diamonds"=>20];
+    public const CAPS = ["wood"=>2000,"stone"=>2000,"iron"=>600,"gold"=>200,"diamonds"=>200];
     private const MAX_ENTRIES = 4000;
 
     /** @var array{version:int,opening:array<string,array<string,int>>,balances:array<string,array<string,int>>,totals:array<string,array<string,int>>,chain_breaks:array<string,int>,entries:array<int,array<string,mixed>>} */
@@ -83,7 +83,7 @@ final class AiResourceLedger{
             "chain_ok"=>$chainOk,"at"=>$now ?? time(),
         ];
         $this->state["entries"][] = $entry;
-        if(count($this->state["entries"]) > self::MAX_ENTRIES){
+        if(count($this->state["entries"]) > self::MAX_ENTRIES * 2){
             $this->state["entries"] = array_slice($this->state["entries"], -self::MAX_ENTRIES);
         }
         $this->state["balances"][$factionId][$resource] = $balanceAfter;
@@ -134,11 +134,22 @@ final class AiResourceLedger{
      * @param array<string,float> $traits
      * @return array{actions:array<int,array{actor:string,resource:string,amount:int,location:string}>,consumed:array<string,int>,tools_paid:bool}
      */
-    public static function simulatedGatherPlan(array $members, array $stockpile, string $goal, array $traits) : array{
+    /**
+     * @param array{season_age?:int,assigned_ids?:array<int,string>,cycle?:int,faction_id?:string} $options
+     *        Lifecycle options: SOTW phase gates scarce resources,
+     *        only task-assigned members gather, diamond/gold finds are
+     *        deterministic per member+cycle (reproducible mining luck,
+     *        never rerolled). Without options the legacy plan applies.
+     */
+    public static function simulatedGatherPlan(array $members, array $stockpile, string $goal, array $traits, array $options = []) : array{
+        $seasonAge = isset($options["season_age"]) ? (int)$options["season_age"] : null;
+        $assigned = $options["assigned_ids"] ?? null;
+        $cycle = (int)($options["cycle"] ?? 0);
         $workers = [];
         foreach($members as $m){
             $role = (string)($m["role"] ?? "attacker");
-            if(in_array($role,["attacker","defender","archer","engineer"],true)){ $workers[] = $m; }
+            if($assigned !== null && !in_array((string)($m["id"] ?? ""), $assigned, true)){ continue; }
+            if(in_array($role,["attacker","defender","archer","engineer","leader","officer","scout"],true)){ $workers[] = $m; }
         }
         if($workers === []){ return ["actions"=>[],"consumed"=>[],"tools_paid"=>false]; }
         $allCapped = true;
@@ -170,8 +181,24 @@ final class AiResourceLedger{
             $best = null; $bestScore = -1.0;
             foreach(self::RESOURCES as $res){
                 if($projected[$res] >= self::CAPS[$res]){ continue; }
-                if($res === "gold" && ($skill < 0.68 || $goldTaken >= 2)){ continue; }
-                if($res === "diamonds" && ($skill < 0.78 || $diamondTaken >= 1)){ continue; }
+                if($res === "gold" && ($skill < 0.60 || $goldTaken >= 2)){ continue; }
+                $diamondCap = ($seasonAge !== null && $seasonAge >= 10800 && count($workers) >= 6) ? 2 : 1;
+                if($res === "diamonds" && ($skill < 0.70 || $diamondTaken >= $diamondCap)){ continue; }
+                if($seasonAge !== null){
+                    // SOTW pacing: first hour is wood/stone/iron basics;
+                    // gold from processing phase, diamonds are advanced
+                    // gathering (3h+) and a find is luck+skill, not a
+                    // guaranteed unit per cycle.
+                    if($res === "diamonds" && $seasonAge < 3600){ continue; }
+                    if($res === "gold" && $seasonAge < 3600){ continue; }
+                    if($res === "diamonds" || $res === "gold"){
+                        $findRoll = (crc32((string)($options["faction_id"] ?? "") . "|" . (string)($m["id"] ?? "") . "|" . $res . "|" . $cycle) & 0xFF) / 255.0;
+                        $findChance = $res === "diamonds"
+                            ? (0.18 + $skill * 0.30) * ($seasonAge < 10800 ? 0.55 : 1.0)
+                            : 0.25 + $skill * 0.30;
+                        if($findRoll > $findChance){ continue; }
+                    }
+                }
                 $deficit = max(0, (int)($reserve[$res] ?? 0) - $projected[$res]);
                 $headroom = (self::CAPS[$res] - $projected[$res]) / self::CAPS[$res];
                 $affinity = match(true){
@@ -185,7 +212,12 @@ final class AiResourceLedger{
                 if($score > $bestScore){ $bestScore = $score; $best = $res; }
             }
             if($best === null){ continue; }
-            $amount = match($best){
+            $amount = $seasonAge !== null ? match($best){
+                "wood","stone" => $skill >= 0.65 ? 5 : 3,
+                "iron" => $skill >= 0.45 ? 2 : 1,
+                "diamonds","gold" => $skill >= 0.85 ? 2 : 1,
+                default => 1,
+            } : match($best){
                 "wood","stone" => $skill >= 0.65 ? 2 : 1,
                 "iron" => $skill >= 0.45 ? 1 : 0,
                 default => 1,
@@ -198,7 +230,8 @@ final class AiResourceLedger{
             if($best === "gold"){ $goldTaken++; }
             if($best === "diamonds"){ $diamondTaken++; }
             $actions[] = [
-                "actor"=>(string)($m["name"] ?? $m["id"] ?? "worker"),
+                "actor"=>$seasonAge !== null ? (string)($m["id"] ?? $m["name"] ?? "worker")
+                    : (string)($m["name"] ?? $m["id"] ?? "worker"),
                 "resource"=>$best,"amount"=>$amount,
                 "location"=>match($best){"wood"=>"forest_outpost","stone"=>"stone_outpost","iron"=>"iron_outpost","gold"=>"gold_outpost",default=>"diamond_outpost"},
             ];

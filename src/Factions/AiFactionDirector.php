@@ -121,7 +121,14 @@ final class AiFactionDirector{
                 // consumed from stock, every unit ledger-recorded
                 // with actor/location/kind. No unexplained increments;
                 // same caps as physical gathering.
-                $plan=AiResourceLedger::simulatedGatherPlan($members,$this->getStockpile($id),(string)($data["goal"]??"grind"),AiFactionPersonality::traits($id));
+                $seasonAge=$this->plugin->seasonAgeSeconds();
+                $tasks=AiLifecycleService::assignTasks($members,(string)($data["goal"]??"grind"),
+                    AiFactionPersonality::traits($id),$seasonAge,(int)($data["gather_cycle"]??0));
+                $data["gather_cycle"]=(int)($data["gather_cycle"]??0)+1;
+                $assigned=[];
+                foreach($tasks as $memberId=>$task){ if($task==="gather"){ $assigned[]=$memberId; } }
+                $plan=AiResourceLedger::simulatedGatherPlan($members,$this->getStockpile($id),(string)($data["goal"]??"grind"),AiFactionPersonality::traits($id),
+                    ["season_age"=>$seasonAge,"assigned_ids"=>$assigned,"cycle"=>(int)$data["gather_cycle"],"faction_id"=>$id]);
                 if($plan["consumed"]!==[]){
                     $this->spendResources($id,$plan["consumed"],"tool_maintenance","tool_upkeep","consumption","base",$now);
                 }
@@ -358,7 +365,35 @@ final class AiFactionDirector{
         $this->state["relations"][$this->relationKey($a,$b)]=$entry;
     }
 
+    /**
+     * Standing relations among the MAIN named factions: Hoxton's
+     * allies are allied with each other, its enemies are hostile to
+     * the allies and hold a standing grudge against Hoxton itself
+     * (they hunt/raid the player faction). Marked standing: never
+     * lapses, never betrayed/abandoned by re-evaluation.
+     */
+    private function seedStandingDiplomacy():void{
+        $allies=[];$enemies=[];
+        foreach(AiLifecycleService::NAMED_AI_FACTIONS as $name=>$def){
+            if($def["relation"]==="ally"){ $allies[]=strtolower($name); }else{ $enemies[]=strtolower($name); }
+        }
+        foreach($allies as $a){
+            foreach($allies as $b){
+                if($a>=$b){ continue; }
+                $this->state["relations"][$this->relationKey($a,$b)]=
+                    ["type"=>"ally","since"=>time(),"reason"=>"standing: Hoxton allies","standing"=>true];
+            }
+            foreach($enemies as $e){
+                $this->state["relations"][$this->relationKey($a,$e)]=
+                    ["type"=>"enemy","since"=>time(),"reason"=>"standing: Hoxton ally vs enemy","standing"=>true];
+            }
+        }
+        foreach($enemies as $e){
+            if($this->getGrudge($e,"hoxton")<40){ $this->addGrudge($e,"hoxton",40); }
+        }
+    }
     private function seedDiplomacy():void{
+        $this->seedStandingDiplomacy();
         $factions=$this->plugin->getFactionCampaign()->getFactions();
         foreach($factions as $i=>$a){
             foreach($factions as $j=>$b){
@@ -379,7 +414,7 @@ final class AiFactionDirector{
         // war between the pair.
         foreach($this->state["relations"] as $rkey=>$relation){
             $type=(string)($relation["type"]??"neutral");
-            if($type==="neutral"){continue;}
+            if($type==="neutral"||!empty($relation["standing"])){continue;}
             $since=(int)($relation["since"]??$now);
             $pair=explode("|",(string)$rkey,2);
             $atWar=isset($this->state["active_wars"][$pair[0]."|".$pair[1]]) || isset($this->state["active_wars"][$pair[1]."|".$pair[0]]);
@@ -410,6 +445,7 @@ final class AiFactionDirector{
             foreach($factions as $b){
                 $aid=(string)$a["id"];$bid=(string)$b["id"];
                 if($aid===$bid||$this->getRelation($aid,$bid)!=="ally"){continue;}
+                if(!empty($this->state["relations"][$this->relationKey($aid,$bid)]["standing"])){continue;}
                 $shared=count(array_intersect($enemySets[$aid]??[],$enemySets[$bid]??[]));
                 $opinion=$graph!==null?$graph->opinionOf($aid,$bid,$now):0.0;
                 $allyEst=$this->plugin->getAiIntel()->estimateStrength($aid,$bid,$now);

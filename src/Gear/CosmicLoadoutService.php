@@ -172,8 +172,16 @@ final class CosmicLoadoutService{
         "vampire" => "elite", "virus" => "unique",
     ];
 
-    /** @return Item[] */
-    public static function createLoadout(string $archetype): array{
+    /**
+     * Pure blueprint for an archetype: set id, per-slot enchant maps
+     * (clamped to catalogue maxima) and weapon enchants. This is the
+     * single source the AI lifecycle manufacturing system reads, so a
+     * manufactured G-Set/God piece carries exactly the enchants the
+     * live loadout item would — no parallel fake enchant list.
+     *
+     * @return array{name:string,set:string,color:int,mask:string,armor:array<string,array<string,int>>,weapon_enchants:array<string,int>}|null
+     */
+    public static function blueprint(string $archetype): ?array{
         $id = strtolower(trim($archetype));
         $aliases = [
             "yeti" => ["base"=>"tank","set"=>"yeti","color"=>0x55CFE8,"name"=>"Yeti Medic","weapon"=>["blessed"=>4,"lifesteal"=>5,"vampire"=>3,"rage"=>3]],
@@ -191,7 +199,7 @@ final class CosmicLoadoutService{
             $profile["weapon_enchants"]=$alias["weapon"];
         }elseif(isset(self::ARCHETYPES[$id])){
             $profile=self::ARCHETYPES[$id];
-        }else{return [];}
+        }else{return null;}
         $profile["armor"]["helmet"]["celestial"]=1;
         $profile["armor"]["helmet"]["unbreakable"]=3;
         $profile["armor"]["chestplate"]["guardian"]=5;
@@ -204,6 +212,19 @@ final class CosmicLoadoutService{
         $profile["armor"]["boots"]["phoenix"]=3;
         $profileName=$profileName??$profile["name"];
         $profile["weapon_enchants"]=array_merge(["rage"=>6,"lifesteal"=>5,"execute"=>7,"vampire"=>3,"disarmor"=>8,"trap"=>3,"featherweight"=>3,"divine_immolation"=>4,"frostbite"=>5,"plague"=>4,"stormcaller"=>3,"executioner"=>4,"blood_pact"=>3,"second_wind"=>3,"phoenix"=>2,"berserker"=>4,"vampiric"=>5],$profile["weapon_enchants"]??[]);
+        $profileName=$profileName??$profile["name"];
+        foreach($profile["armor"] as $slot=>$enchants){ $profile["armor"][$slot]=self::clampLevels($enchants); }
+        $profile["weapon_enchants"]=self::clampLevels($profile["weapon_enchants"]);
+        return ["name"=>$profileName,"set"=>$profile["set"],"color"=>$profile["color"],
+            "mask"=>$profile["mask"],"armor"=>$profile["armor"],
+            "weapon_enchants"=>$profile["weapon_enchants"]];
+    }
+
+    /** @return Item[] */
+    public static function createLoadout(string $archetype): array{
+        $id = strtolower(trim($archetype));
+        $profile = self::blueprint($archetype);
+        if($profile === null){ return []; }
         $pieces = [];
         foreach(["helmet","chestplate","leggings","boots"] as $slot){
             $pieces[] = self::armorPiece($slot, $profile["color"], $profile["set"], $profile["armor"][$slot], $profile["mask"]);
