@@ -172,9 +172,9 @@ check($weights[0] === 30.0 && $weights[1] === 20.0, "lucky: adjusted weights dou
 $fiftyFivePct = static fn(int $max) : int => (int)floor($max * 0.55);
 $noLucky = CrateCatalog::roll("cosmic", $fiftyFivePct, 0);
 check(count($noLucky) === 3, "lucky: cosmic crate still rolls 3 rewards without Lucky");
-check(($noLucky[0]["kind"] ?? "") === "item" && ($noLucky[0]["item"] ?? "") === "netherite_ingot", "lucky: without Lucky the 55% pick lands on netherite (weight 15, cursor 50-65)");
+check(($noLucky[0]["kind"] ?? "") === "item" && ($noLucky[0]["item"] ?? "") === "phantom_chestplate", "lucky: without Lucky the 55% pick lands on Phantom Chestplate (weight 15, cursor 50-65)");
 $lucky = CrateCatalog::roll("cosmic", $fiftyFivePct, 10);
-check(($lucky[0]["kind"] ?? "") === "item" && ($lucky[0]["item"] ?? "") === "diamond", "lucky: with Lucky X the same 55% pick lands on diamond instead (rare weights doubled, boundaries shift)");
+check(($lucky[0]["kind"] ?? "") === "item" && ($lucky[0]["item"] ?? "") === "book_voucher_legendary", "lucky: with Lucky X the same 55% pick lands on Legendary book voucher instead (rare weights doubled, boundaries shift)");
 $spaceRoll = CrateCatalog::roll("space", $fiftyFivePct, 0);
 check(count($spaceRoll) === 2 && ($spaceRoll[0]["kind"] ?? "") === "xp", "lucky: space crate rolls 2 rewards; the 55% pick lands on XP without Lucky");
 check(CrateCatalog::roll("lootbox", $fiftyFivePct, 0) !== [], "lucky: lootbox rolls with Lucky 0");

@@ -92,7 +92,7 @@ final class AiPhysicalService{
         ],
         "sentry_garrison" => [
             "maxLevel" => 2,
-            "cost" => ["iron" => 40, "gold" => 10],
+            "cost" => ["iron" => 40, "stone" => 60],
             "effect" => "+1 derp defender per level (AiPhysicalService::derpDefendersWanted, consumed by DerpService::updateVisibility)",
         ],
         "workshop" => [
@@ -111,10 +111,10 @@ final class AiPhysicalService{
      * then physicalGather() here for the production credit + history.
      */
     public const NODE_YIELDS = [
-        0 => ["resource" => "coal", "amount" => 2, "directorResource" => "stone", "label" => "Coal Ore"],
-        1 => ["resource" => "iron_ore", "amount" => 1, "directorResource" => "iron", "label" => "Iron Ore"],
-        2 => ["resource" => "gold_ore", "amount" => 1, "directorResource" => "gold", "label" => "Gold Ore"],
-        3 => ["resource" => "diamond_ore", "amount" => 1, "directorResource" => "diamonds", "label" => "Diamond Ore"],
+        0 => ["resource" => "stone", "amount" => 2, "directorResource" => "stone", "label" => "Stone"],
+        1 => ["resource" => "iron", "amount" => 1, "directorResource" => "iron", "label" => "Iron Ore"],
+        2 => ["resource" => "stone", "amount" => 2, "directorResource" => "stone", "label" => "Stone"],
+        3 => ["resource" => "stone", "amount" => 2, "directorResource" => "stone", "label" => "Stone"],
         4 => ["resource" => "wood", "amount" => 3, "directorResource" => "wood", "label" => "Oak Log"],
         5 => ["resource" => "wood", "amount" => 3, "directorResource" => "wood", "label" => "Oak Log"],
         6 => ["resource" => "stone", "amount" => 2, "directorResource" => "stone", "label" => "Stone"],
@@ -184,8 +184,9 @@ final class AiPhysicalService{
     public function physicalGather(string $factionId, string $memberId, int $nodeIndex, string $location, bool $blockBroken, bool $isVisible, int $now) : ?array{
         $node = self::NODE_YIELDS[$nodeIndex] ?? null;
         if($node === null || !$isVisible || !$blockBroken){ return null; }
-        $added = $this->production->gather($factionId, (string)$node["resource"], (int)$node["amount"]);
-        return $this->production->recordGather($factionId, (string)$node["resource"], $added, $memberId, $location, "physical", $now, ["tool_wear"=>1]);
+        // Base material only: the director stockpile credit is the
+        // live layer's (minePhysicalNode); here we record provenance.
+        return $this->production->recordGather($factionId, (string)$node["resource"], (int)$node["amount"], $memberId, $location, "physical", $now, ["tool_wear"=>1]);
     }
 
     /**
@@ -195,8 +196,7 @@ final class AiPhysicalService{
      * paths are auditable apart.
      */
     public function simulatedGather(string $factionId, string $resource, int $amount, string $location, int $now) : array{
-        $added = $this->production->gather($factionId, $resource, $amount);
-        return $this->production->recordGather($factionId, $resource, $added, "simulation", $location, "simulated", $now, ["tool_wear"=>1]);
+        return $this->production->recordGather($factionId, $resource, $amount, "simulation", $location, "simulated", $now, ["tool_wear"=>1]);
     }
 
     /** Deterministic node pick for one visible gatherer (seeded by member index + tick). */
@@ -204,12 +204,9 @@ final class AiPhysicalService{
         return abs($seed) % count(self::NODE_YIELDS);
     }
 
-    /** Visible-agent crafting: routes through the real crafting path (consumption + history). */
+    /** Crafting retired: AI members build on cosmic set pieces at the Enchanter, they do not forge vanilla gear. */
     public function craftBy(string $factionId, string $memberId, string $recipeId, int $count, int $now) : ?array{
-        $produced = $this->production->craftItem($factionId, $recipeId, $count, $now);
-        if($produced === null){ return null; }
-        foreach($produced as &$item){ $item["craftedBy"] = $memberId; }
-        return $produced;
+        return null;
     }
 
     // ---- Base upgrades ----

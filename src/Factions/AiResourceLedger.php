@@ -8,8 +8,11 @@ use Network\Core\Storage\JsonFileStore;
 /**
  * Resource provenance ledger (Stage B, critical audit §5).
  *
- * The director stockpile (wood/stone/iron/gold/diamonds) is the single
- * authority for AI faction materials. Before this, the gather tick
+ * The director stockpile (wood/stone/iron — base-building materials
+ * only, bounded) is the single authority for AI faction materials.
+ * Gold/diamonds are retired: they are not progression and not AH
+ * content (Shaakir 2026-12-12); legacy balances are migrated out
+ * with a ledger record, never converted into cosmic wealth. Before this, the gather tick
  * incremented it by roster size x skill with no record of who produced
  * what, where, or what was consumed — invisible, unaccountable
  * generation. Every stockpile mutation now records an entry here:
@@ -26,8 +29,10 @@ use Network\Core\Storage\JsonFileStore;
  * and reserve rules as physical work — see simulatedGatherPlan().
  */
 final class AiResourceLedger{
-    public const RESOURCES = ["wood","stone","iron","gold","diamonds"];
-    public const CAPS = ["wood"=>2000,"stone"=>2000,"iron"=>600,"gold"=>200,"diamonds"=>200];
+    public const RESOURCES = ["wood","stone","iron"];
+    public const CAPS = ["wood"=>400,"stone"=>600,"iron"=>120];
+    /** Legacy resources retired by the cosmic progression rework. */
+    public const RETIRED = ["gold","diamonds"];
     private const MAX_ENTRIES = 4000;
 
     /** @var array{version:int,opening:array<string,array<string,int>>,balances:array<string,array<string,int>>,totals:array<string,array<string,int>>,chain_breaks:array<string,int>,entries:array<int,array<string,mixed>>} */
@@ -122,120 +127,43 @@ final class AiResourceLedger{
     }
 
     /**
-     * Simulated gather plan (Stage B): named workers assigned to the
-     * resource the faction most needs (deficit vs reserve/cap, role
-     * affinity, goal), each yielding by skill, with tool-material
-     * consumption. Same caps as physical gathering; if the faction
-     * cannot pay tool upkeep from stock, yields halve (worn tools)
-     * instead of tools appearing from nowhere.
+     * Base-material plan: ONLY builders/engineers assigned to a real
+     * base project top up wood/stone/iron toward the project reserve,
+     * in small bounded amounts. This is not an economy: materials
+     * are never sold, never listed, and gathering stops at reserve.
+     * Without assigned builders or a deficit, the plan is empty —
+     * members grind spawners / contest envoys instead.
      *
      * @param array<int,array<string,mixed>> $members effective roster
      * @param array<string,int> $stockpile current director stockpile
      * @param array<string,float> $traits
+     * @param array{assigned_ids?:array<int,string>,reserve?:array<string,int>} $options
      * @return array{actions:array<int,array{actor:string,resource:string,amount:int,location:string}>,consumed:array<string,int>,tools_paid:bool}
      */
-    /**
-     * @param array{season_age?:int,assigned_ids?:array<int,string>,cycle?:int,faction_id?:string} $options
-     *        Lifecycle options: SOTW phase gates scarce resources,
-     *        only task-assigned members gather, diamond/gold finds are
-     *        deterministic per member+cycle (reproducible mining luck,
-     *        never rerolled). Without options the legacy plan applies.
-     */
-    public static function simulatedGatherPlan(array $members, array $stockpile, string $goal, array $traits, array $options = []) : array{
-        $seasonAge = isset($options["season_age"]) ? (int)$options["season_age"] : null;
+    public static function baseMaterialPlan(array $members, array $stockpile, string $goal, array $traits, array $options = []) : array{
         $assigned = $options["assigned_ids"] ?? null;
-        $cycle = (int)($options["cycle"] ?? 0);
-        $workers = [];
-        foreach($members as $m){
-            $role = (string)($m["role"] ?? "attacker");
-            if($assigned !== null && !in_array((string)($m["id"] ?? ""), $assigned, true)){ continue; }
-            if(in_array($role,["attacker","defender","archer","engineer","leader","officer","scout"],true)){ $workers[] = $m; }
+        if($assigned === null || $assigned === []){
+            return ["actions"=>[],"consumed"=>[],"tools_paid"=>false];
         }
-        if($workers === []){ return ["actions"=>[],"consumed"=>[],"tools_paid"=>false]; }
-        $allCapped = true;
-        foreach(self::RESOURCES as $res){ if((int)($stockpile[$res] ?? 0) < self::CAPS[$res]){ $allCapped = false; break; } }
-        if($allCapped){ return ["actions"=>[],"consumed"=>[],"tools_paid"=>false]; }
-        // Tool upkeep: 1 wood + 1 stone per 12 workers per cycle.
-        $toolUnits = max(1,(int)ceil(count($workers)/12));
-        $consumed = ["wood"=>$toolUnits,"stone"=>$toolUnits];
-        $toolsPaid = (int)($stockpile["wood"] ?? 0) >= $toolUnits && (int)($stockpile["stone"] ?? 0) >= $toolUnits;
-        if(!$toolsPaid){ $consumed = []; }
-        $reserve = AiScheduleService::reserveFor("plan", $goal);
-        // Need score per resource: deficit under reserve weighs most,
-        // then headroom under cap; goal tilts (defend->stone/wood,
-        // raid/gear_up->iron/diamonds, grind->balanced).
+        $reserve = $options["reserve"] ?? AiScheduleService::reserveFor("plan", $goal);
         $projected = [];
-        foreach(self::RESOURCES as $res){ $projected[$res] = (int)($stockpile[$res] ?? 0) - (int)($consumed[$res] ?? 0); }
-        $goalTilt = match($goal){
-            "defend","recover" => ["wood"=>1.3,"stone"=>1.5,"iron"=>1.0,"gold"=>0.6,"diamonds"=>0.6],
-            "raid","gear_up" => ["wood"=>0.8,"stone"=>0.9,"iron"=>1.4,"gold"=>1.1,"diamonds"=>1.4],
-            default => ["wood"=>1.0,"stone"=>1.0,"iron"=>1.0,"gold"=>0.8,"diamonds"=>0.8],
-        };
+        foreach(self::RESOURCES as $res){ $projected[$res] = (int)($stockpile[$res] ?? 0); }
         $actions = [];
-        // Highest skill first: scarce resources go to those who can get them.
-        usort($workers, static fn($a,$b) => (float)($b["skill"] ?? 0.5) <=> (float)($a["skill"] ?? 0.5));
-        $goldTaken = 0; $diamondTaken = 0;
-        foreach($workers as $m){
-            $skill = (float)($m["skill"] ?? 0.5);
-            $role = (string)($m["role"] ?? "attacker");
-            $best = null; $bestScore = -1.0;
+        foreach($members as $m){
+            if(!in_array((string)($m["id"] ?? ""), $assigned, true)){ continue; }
+            $best = null; $bestDeficit = 0;
             foreach(self::RESOURCES as $res){
-                if($projected[$res] >= self::CAPS[$res]){ continue; }
-                if($res === "gold" && ($skill < 0.60 || $goldTaken >= 2)){ continue; }
-                $diamondCap = ($seasonAge !== null && $seasonAge >= 10800 && count($workers) >= 6) ? 2 : 1;
-                if($res === "diamonds" && ($skill < 0.70 || $diamondTaken >= $diamondCap)){ continue; }
-                if($seasonAge !== null){
-                    // SOTW pacing: first hour is wood/stone/iron basics;
-                    // gold from processing phase, diamonds are advanced
-                    // gathering (3h+) and a find is luck+skill, not a
-                    // guaranteed unit per cycle.
-                    if($res === "diamonds" && $seasonAge < 3600){ continue; }
-                    if($res === "gold" && $seasonAge < 3600){ continue; }
-                    if($res === "diamonds" || $res === "gold"){
-                        $findRoll = (crc32((string)($options["faction_id"] ?? "") . "|" . (string)($m["id"] ?? "") . "|" . $res . "|" . $cycle) & 0xFF) / 255.0;
-                        $findChance = $res === "diamonds"
-                            ? (0.18 + $skill * 0.30) * ($seasonAge < 10800 ? 0.55 : 1.0)
-                            : 0.25 + $skill * 0.30;
-                        if($findRoll > $findChance){ continue; }
-                    }
-                }
-                $deficit = max(0, (int)($reserve[$res] ?? 0) - $projected[$res]);
-                $headroom = (self::CAPS[$res] - $projected[$res]) / self::CAPS[$res];
-                $affinity = match(true){
-                    $role === "engineer" && in_array($res,["stone","wood"],true) => 1.3,
-                    $role === "archer" && $res === "wood" => 1.15,
-                    $role === "defender" && $res === "stone" => 1.15,
-                    default => 1.0,
-                };
-                $score = ($deficit * 2.0 + $headroom * 20.0) * $goalTilt[$res] * $affinity
-                    * (0.8 + (float)($traits["greed"] ?? 0.5) * 0.2);
-                if($score > $bestScore){ $bestScore = $score; $best = $res; }
+                $deficit = min(self::CAPS[$res], (int)($reserve[$res] ?? 0)) - $projected[$res];
+                if($deficit > $bestDeficit){ $bestDeficit = $deficit; $best = $res; }
             }
             if($best === null){ continue; }
-            $amount = $seasonAge !== null ? match($best){
-                "wood","stone" => $skill >= 0.65 ? 5 : 3,
-                "iron" => $skill >= 0.45 ? 2 : 1,
-                "diamonds","gold" => $skill >= 0.85 ? 2 : 1,
-                default => 1,
-            } : match($best){
-                "wood","stone" => $skill >= 0.65 ? 2 : 1,
-                "iron" => $skill >= 0.45 ? 1 : 0,
-                default => 1,
-            };
-            if(!$toolsPaid){ $amount = intdiv($amount, 2); }
-            if($amount <= 0){ continue; }
-            $amount = min($amount, self::CAPS[$best] - $projected[$best]);
+            $skill = (float)($m["skill"] ?? 0.5);
+            $amount = min($bestDeficit, $best === "iron" ? 2 : ($skill >= 0.65 ? 6 : 4));
             if($amount <= 0){ continue; }
             $projected[$best] += $amount;
-            if($best === "gold"){ $goldTaken++; }
-            if($best === "diamonds"){ $diamondTaken++; }
-            $actions[] = [
-                "actor"=>$seasonAge !== null ? (string)($m["id"] ?? $m["name"] ?? "worker")
-                    : (string)($m["name"] ?? $m["id"] ?? "worker"),
-                "resource"=>$best,"amount"=>$amount,
-                "location"=>match($best){"wood"=>"forest_outpost","stone"=>"stone_outpost","iron"=>"iron_outpost","gold"=>"gold_outpost",default=>"diamond_outpost"},
-            ];
+            $actions[] = ["actor"=>(string)($m["id"] ?? $m["name"] ?? "builder"),
+                "resource"=>$best,"amount"=>$amount,"location"=>"base_project"];
         }
-        return ["actions"=>$actions,"consumed"=>$consumed,"tools_paid"=>$toolsPaid];
+        return ["actions"=>$actions,"consumed"=>[],"tools_paid"=>true];
     }
 }

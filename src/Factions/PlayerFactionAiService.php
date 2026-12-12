@@ -501,7 +501,7 @@ final class PlayerFactionAiService{
             $physicalWork = $entity !== null && !$entity->isClosed() && $entity->isAlive()
                 && $leader instanceof Player && $leader->isConnected()
                 && $entity->getWorld() === $leader->getWorld();
-            $resources = ["diamond_ore", "iron_ore", "gold_ore"];
+            $resources = ["stone", "iron_ore", "wood"]; // base materials only, never sold
             $resource = $resources[abs(crc32($uuid . "|" . (int)($now / 60))) % count($resources)];
             if($physicalWork){
                 $node = AiPhysicalService::pickNodeForGather(abs(crc32($uuid)) + (int)($now / 60));
@@ -518,81 +518,9 @@ final class PlayerFactionAiService{
                 $this->state["members"][$uuid]["task"] = self::roleActivityFor($member, $now);
                 if(($member["location"] ?? "") === ""){ $this->state["members"][$uuid]["location"] = "at base"; }
             }
-            // Craft: godset pieces first (what the leader needs), then
-            // weapons/armour. Godset + weapons are DELIVERED to the
-            // leader; the rest is sold on /ah for the faction bank.
-            $produced = null; $recipeUsed = "";
-            foreach(["godset_piece", "forge_chestplate", "forge_sword", "forge_helmet"] as $recipe){
-                $produced = $physical->craftBy($factionId, $uuid, $recipe, 1, $now);
-                if($produced !== null){ $recipeUsed = $recipe; break; }
-            }
-            if($produced === null){ continue; }
-            // craftBy() returns a LIST of single-item records (see
-            // AiProductionService::craftItem); the first is this run's.
-            $record = $produced[0] ?? null;
-            if(!is_array($record)){ continue; }
-            $stats["produced"]++;
-            $itemName = (string)($record["item"] ?? "");
-            if($itemName === ""){ continue; }
-            $keep = in_array($recipeUsed, ["godset_piece", "forge_sword", "forge_chestplate"], true);
-            if($keep){
-                // Kept gear goes into the FACTION GEAR CHEST (the shared
-                // storage at /f home — the leader takes it from /f chest
-                // or the real chest block). Only when the chest is full
-                // does it fall back to the delivery queue (/f ai collect).
-                $item = self::itemForProduced($itemName, 1);
-                // Gear memory: the set is registered with the enchants
-                // its maker chose for its role, and the item carries the
-                // gearSetId NBT tag so real fights in it are recorded
-                // against it (KillFeedListener). The maker's role picks
-                // the archetype: attacker→damage, defender/engineer→tank,
-                // archer/scout→ranger.
-                $productionId = (string)($record["productionId"] ?? "");
-                $role = match((string)($member["role"] ?? "attacker")){
-                    "defender", "engineer" => "tank",
-                    "archer", "scout" => "ranger",
-                    default => "damage",
-                };
-                $memory = $plugin->getGearMemory();
-                if($productionId !== "" && $memory !== null){
-                    $memory->registerSet($productionId, GearMemoryService::recommendedEnchants($role), (string)($member["name"] ?? ""), $now, (int)($member["gearTier"] ?? 1));
-                }
-                if($item !== null && $productionId !== ""){
-                    $tag = $item->getNamedTag();
-                    $tag->setString("gearSetId", $productionId);
-                }
-                $chest = $plugin->getFactionGearChest();
-                if($item !== null && $chest !== null && $chest->deposit($factionId, $item)){
-                    $chest->ensureChestBlock($plugin, $factionId);
-                    $stats["delivered"]++;
-                    // Faction-chat sale: the maker announces the set with
-                    // real data (role, enchants, fight record so far) and
-                    // offers it to the faction first. The chat-intent
-                    // layer (AiChatService) handles the leader's reply.
-                    $this->announceMadeSet($plugin, $factionId, (string)($member["name"] ?? ""), $itemName, $role, $productionId, $now);
-                }else{
-                    $this->state["deliveries"][$factionId][] = ["item" => $itemName, "count" => 1, "by" => (string)($member["name"] ?? ""), "at" => $now, "productionId" => $productionId];
-                    $stats["delivered"]++;
-                }
-            }else{
-                $item = self::itemForProduced($itemName, 1);
-                if($item !== null){
-                    $value = (int)($record["baseValue"] ?? 0);
-                    $faction = $plugin->getDatabase()->getFactionById($factionId);
-                    $listedId = $plugin->getAuctionHouse()->listForFaction($factionId, (string)($faction["name"] ?? $factionId), $item, max(1, (int)round($value * 1.5)));
-                    if($listedId !== null){
-                        $stats["listed"]++;
-                    }else{
-                        // AH pacing/cap denied the listing: the crafted
-                        // item is kept, never vaporised.
-                        $chest = $plugin->getFactionGearChest();
-                        if($chest === null || !$chest->deposit($factionId, $item)){
-                            $this->state["deliveries"][$factionId][] = ["item" => $itemName, "count" => 1, "by" => (string)($member["name"] ?? ""), "at" => $now, "productionId" => (string)($record["productionId"] ?? "")];
-                        }
-                        $stats["delivered"]++;
-                    }
-                }
-            }
+            // No manufacturing: equipment comes from envoys/loot/
+            // lootboxes/events/AH (CosmicProgressionService); the climb
+            // below is spawner XP -> Enchanter books on cosmic pieces.
             // Playstyle shaping (2026-12-11 personalities steer) + the
             // climb: banked XP buys real books at the Enchanter's price,
             // applied with the same lottery players get. Savers never

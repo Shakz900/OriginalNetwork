@@ -25,6 +25,13 @@ use Network\Core\Factions\DerpRules;
 require_once __DIR__ . '/../src/Storage/JsonFileStore.php';
 require_once __DIR__ . '/../src/Bots/BotRole.php';
 require_once __DIR__ . '/../src/Factions/DerpRules.php';
+require_once __DIR__ . '/..//src/Gear/CosmicArmorSetService.php';
+require_once __DIR__ . '/..//src/Enchantments/CosmicEnchantService.php';
+require_once __DIR__ . '/..//src/Enchantments/CosmicEnchantApplyOutcome.php';
+require_once __DIR__ . '/..//src/Enchantments/CosmicEnchantItemCodec.php';
+require_once __DIR__ . '/..//src/Enchantments/EnchantmentKnowledge.php';
+require_once __DIR__ . '/..//src/Factions/FactionSpawnerService.php';
+require_once __DIR__ . '/../src/Factions/CosmicProgressionService.php';
 require_once __DIR__ . '/../src/Factions/AiProductionService.php';
 require_once __DIR__ . '/../src/Factions/AiPhysicalService.php';
 
@@ -69,10 +76,10 @@ check(BotRole::ENGINEER !== BotRole::ATTACKER, "Engineer is distinct from Attack
 $prod->setFactionState("voidlegion", 10000, ["iron_ore" => 0]);
 $entry = $phys->physicalGather("voidlegion", "voidlegion_3", 1, "outpost 1 node 1 (iron ore)", true, true, $now);
 check($entry !== null, "visible gather returns a history entry when the block was really broken");
-check($entry["resource"] === "iron_ore" && $entry["amount"] === 1, "visible gather yields the node's real resource/amount");
+check($entry["resource"] === "iron" && $entry["amount"] === 1, "visible gather yields base material only (iron for base/defence, never sold)");
 check($entry["kind"] === "physical" && $entry["gatherer"] === "voidlegion_3", "gather history records kind=physical and the gatherer");
 check($entry["location"] === "outpost 1 node 1 (iron ore)" && $entry["gatheredAt"] === $now, "gather history records location and time");
-check(($prod->stockpile("voidlegion")["iron_ore"] ?? 0) === 1, "visible gather credits the real production stockpile");
+check(($prod->stockpile("voidlegion")["iron_ore"] ?? 0) === 0, "visible gather records provenance; director owns base-material credit, no vanilla stockpile");
 check(count($prod->gatherLog()) === 1 && $prod->gatherLog()[0]["kind"] === "physical", "production gather log holds the physical entry");
 
 // Far-away agents do NOT physically gather.
@@ -89,43 +96,20 @@ check(count($prod->gatherLog()) === 1, "refused gather records nothing");
 check($phys->physicalGather("voidlegion", "voidlegion_3", 99, "nowhere", true, true, $now) === null, "invalid node index is refused");
 
 // Simulated gather: same stockpile, kind recorded apart.
-$sim = $phys->simulatedGather("voidlegion", "iron_ore", 5, "director tick growth", $now);
-check($sim["kind"] === "simulated" && $sim["amount"] === 5, "simulated gather records kind=simulated");
-check(($prod->stockpile("voidlegion")["iron_ore"] ?? 0) === 6, "simulated gather credits the same real stockpile");
+$sim = $phys->simulatedGather("voidlegion", "stone", 5, "base project", $now);
+check($sim["kind"] === "simulated" && $sim["amount"] === 5, "simulated base-material record kind=simulated");
+check(($prod->stockpile("voidlegion")["stone"] ?? 0) === 0, "base materials never enter cosmic stockpile/economy");
 check(count($prod->gatherLog()) === 2, "gather log distinguishes physical from simulated entries");
 
-// ---- Crafting: real consumption, real items, clean failure ----
+// ---- Crafting retired: no vanilla manufacturing ----
 [$prod, $phys] = makeServices($tmp . "/craft");
-$prod->setFactionState("solarorder", 10000, ["iron_ore" => 8]);
-$crafted = $prod->craftItem("solarorder", "smelt_iron", 2, $now);
-check($crafted !== null && count($crafted) === 2, "craftItem produces the requested count");
-check($crafted[0]["item"] === "iron_ingot" && $crafted[0]["count"] === 4, "crafted item is the recipe output");
-check($crafted[0]["productionId"] !== $crafted[1]["productionId"], "each crafted item has a unique production id");
-check(($prod->stockpile("solarorder")["iron_ore"] ?? -1) === 0, "crafting consumes the real inputs (8 iron_ore for 2 runs)");
-check(($prod->stockpile("solarorder")["iron_ingot"] ?? 0) === 8, "crafting produces real items in the stockpile");
-check(count($prod->productionLog()) === 2, "each crafted item has a production-history entry");
-
-// Clean failure: insufficient inputs => nothing consumed, nothing produced.
-$prod->setFactionState("solarorder", 10000, ["iron_ore" => 3, "iron_ingot" => 8]);
-$failed = $prod->craftItem("solarorder", "smelt_iron", 1, $now);
-check($failed === null, "crafting with insufficient inputs fails");
-check(($prod->stockpile("solarorder")["iron_ore"] ?? -1) === 3, "failed craft consumes nothing");
-check(($prod->stockpile("solarorder")["iron_ingot"] ?? -1) === 8, "failed craft produces nothing");
-check(count($prod->productionLog()) === 2, "failed craft writes no history");
-check($prod->craftItem("solarorder", "no_such_recipe", 1, $now) === null, "unknown recipe fails cleanly");
-check($prod->craftItem("solarorder", "smelt_iron", 0, $now) === null, "count 0 fails cleanly");
-
-// Rate cap: 12 runs/hour; a 13th run (or a batch crossing it) fails cleanly.
-$prod->setFactionState("nebula", 10000, ["iron_ore" => 100]);
-$twelve = $prod->craftItem("nebula", "smelt_iron", 12, $now);
-check($twelve !== null && count($twelve) === 12, "12 runs inside one hour are allowed");
-check($prod->craftItem("nebula", "smelt_iron", 1, $now) === null, "13th run inside the hour is refused by the rate cap");
-check(($prod->stockpile("nebula")["iron_ore"] ?? -1) === 52, "refused 13th run consumes nothing");
-
-// Visible-agent crafting routes through the same real path.
-$prod->setFactionState("solarorder", 10000, ["iron_ore" => 8, "iron_ingot" => 8]);
-$by = $phys->craftBy("solarorder", "solarorder_2", "smelt_iron", 1, $now);
-check($by !== null && $by[0]["craftedBy"] === "solarorder_2", "craftBy attributes the craft to the visible agent");
+$prod->setFactionState("solarorder", 10000, ["white_scroll" => 1]);
+check($prod->craftItem("solarorder", "smelt_iron", 2, $now) === null
+    && $prod->craftItem("solarorder", "forge_chestplate", 1, $now) === null
+    && $phys->craftBy("solarorder", "solarorder_2", "smelt_iron", 1, $now) === null,
+    "crafting retired: smelting/forging iron armour fails closed everywhere");
+check(($prod->stockpile("solarorder")["white_scroll"] ?? 0) === 1,
+    "failed craft consumes nothing");
 
 // ---- Base upgrades: real cost, real consumed effect ----
 [$prod, $phys] = makeServices($tmp . "/upgrades");
@@ -144,7 +128,7 @@ check($phys->wallRings("eclipse") === 8, "wall rings track the level");
 $poor = $phys->upgradeBase("eclipse", "sentry_garrison", ["iron" => 10, "gold" => 0], $now);
 check($poor["ok"] === false && $poor["reason"] === "insufficient_resources", "upgrade with insufficient resources fails");
 check($poor["resources"]["iron"] === 10, "failed upgrade deducts nothing");
-$rich = $phys->upgradeBase("eclipse", "sentry_garrison", ["wood" => 0, "stone" => 0, "iron" => 200, "gold" => 100, "diamonds" => 0], $now);
+$rich = $phys->upgradeBase("eclipse", "sentry_garrison", ["wood" => 0, "stone" => 200, "iron" => 200], $now);
 check($rich["ok"] === true && $phys->derpDefendersWanted("eclipse") === DerpRules::DEFENDERS_PER_DERP + 1, "sentry_garrison raises the derp defender count the derp code consumes");
 $maxed = $phys->upgradeBase("eclipse", "sentry_garrison", $rich["resources"], $now);
 check($maxed["ok"] === true && $maxed["level"] === 2, "sentry_garrison second level buys (iron 80 = 2x level-1)");

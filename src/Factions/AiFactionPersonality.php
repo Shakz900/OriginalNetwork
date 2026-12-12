@@ -204,10 +204,11 @@ final class AiFactionPersonality{
             "buy_threshold" => round(0.82 + $t["greed"] * 0.18 + $t["aggression"] * 0.22 - $t["caution"] * 0.12, 3),
             // Share of free funds risked on jackpot per draw.
             "jackpot_share" => round(max(0.0, $t["risk_appetite"] * 0.18 - $t["economic_discipline"] * 0.08), 3),
+            // Cosmic acquisition priorities (no manufacturing).
             "recipe_order" => match($archetype){
-                "aggressive", "raider" => ["forge_sword", "forge_chestplate", "forge_helmet"],
-                "defensive" => ["forge_chestplate", "forge_helmet", "forge_sword"],
-                default => ["forge_chestplate", "forge_sword", "forge_helmet"],
+                "aggressive", "raider" => ["cosmic_weapon", "cosmic_chestplate", "enchant_book_legendary"],
+                "defensive" => ["cosmic_chestplate", "white_scroll", "cosmic_helmet"],
+                default => ["cosmic_chestplate", "enchant_book_ultimate", "cosmic_weapon"],
             },
             // Budget split of spendable funds (sums to 1.0).
             "budget" => self::budgetSplit($t, $archetype),

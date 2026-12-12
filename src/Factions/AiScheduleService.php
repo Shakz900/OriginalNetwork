@@ -275,7 +275,7 @@ final class AiScheduleService{
         if($goal === "raid"){ $scale *= 1.25; }
         if($avgGearTier < 2.0){ $scale *= 1.3; } // still gearing up: keep materials
         $r = static fn(int $base) : int => max(0, (int)round($base * $scale));
-        return ["wood"=>$r(60),"stone"=>$r(80),"iron"=>$r(40),"gold"=>$r(8),"diamonds"=>$r(14)];
+        return ["wood"=>$r(60),"stone"=>$r(80),"iron"=>$r(24)]; // base-building reserve only
     }
 
     /** Genuine surplus above reserve, per resource. */

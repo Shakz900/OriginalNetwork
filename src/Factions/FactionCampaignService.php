@@ -198,6 +198,16 @@ final class FactionCampaignService extends Task{
     private function ensureAiProgressionFields():void{
         foreach($this->factions as &$faction){
             $faction["ai_expansion_level"]=max(0,min(4,(int)($faction["ai_expansion_level"]??0)));
+            // Cosmic progression state: consumable cosmic inventory,
+            // installed spawner room, base level, event/warzone stats.
+            $faction["cosmic_inventory"]=is_array($faction["cosmic_inventory"]??null)?$faction["cosmic_inventory"]:[];
+            if(!isset($faction["spawners"]) || !is_array($faction["spawners"])){
+                // The built base vault already contains a spawner
+                // chamber; two starter spawners are installed there.
+                $faction["spawners"]=[["type"=>"zombie","level"=>1],["type"=>"skeleton","level"=>1]];
+            }
+            $faction["base_level"]=max(1,min(4,(int)($faction["base_level"]??1)));
+            $faction["cosmic_stats"]=is_array($faction["cosmic_stats"]??null)?$faction["cosmic_stats"]:[];
             foreach($faction["members"] as &$member){
                 $role=(string)($member["role"]??"attacker");
                 $archetype=match($role){
@@ -207,8 +217,8 @@ final class FactionCampaignService extends Task{
                     default => "attack"
                 };
                 $member["archetype"]=(string)($member["archetype"]??$archetype);
-                $member["gear_xp"]=max(0,(int)($member["gear_xp"]??0));
-                $member["materials"]=max(0,(int)($member["materials"]??0));
+                $member["gear_xp"]=0; // retired: XP is member xp from spawners
+                $member["materials"]=0; // retired vanilla material counter
                 $member["gear_tier"]=max(0,min(4,(int)($member["gear_tier"]??0)));
                 $member["crafted_items"]=max(0,(int)($member["crafted_items"]??0));
                 $member["books_crafted"]=max(0,(int)($member["books_crafted"]??0));
@@ -226,12 +236,8 @@ final class FactionCampaignService extends Task{
      * Gear progression is derived from actually equipped registry
      * pieces (AiLifecycleService) — members no longer gain free
      * gear_xp/materials by the minute and tier up from a number.
-     * A tier changes only when a manufactured piece is issued and
-     * equipped (recordProducedGear / lifecycle jobs). Investment
-     * earmarks real vault + stockpile into the gear fund that pays
-     * for market ingredients (legendary books, netherite); it grants
-     * no XP and no equipment by itself. Phase-gated: no gear fund
-     * investment before the processing phase.
+     * A tier changes only when an acquired cosmic piece is issued
+     * and equipped, or enchants are applied to it at the Enchanter.
      */
     private function updateAiGearProgression():void{
         $changed=false;
@@ -266,23 +272,6 @@ final class FactionCampaignService extends Task{
                 $bestTier=0;
                 foreach($faction["members"] as $member){$bestTier=max($bestTier,(int)($member["gear_tier"]??0));}
                 $this->reequipVisibleAgents($factionId,$bestTier);
-            }
-            $avgTier=$this->averageGearTier($factionId);
-            $stockpile=$this->plugin->getAiFactionDirector()->getStockpile($factionId);
-            $decision=AiFactionBrain::nextGearInvestment((int)($faction["vault"]??0),(int)($stockpile["diamonds"]??0),$avgTier,count($faction["members"]));
-            if(($decision==="invest_gear" || $decision==="buy_godset")
-                && AiLifecycleService::phaseIndex($this->plugin->seasonAgeSeconds())>=1){
-                if($this->tick-(int)($this->lastGearInvestment[$factionId]??-100000)<7200){continue;}
-                $cost=AiFactionBrain::gearInvestmentCost($avgTier);
-                $vaultCost=$decision==="buy_godset"?AiFactionBrain::GOD_SET_VAULT_COST:AiFactionBrain::GEAR_INVEST_VAULT_COST;
-                if((int)($faction["vault"]??0)>=$vaultCost && $this->plugin->getAiFactionDirector()->spendResources($factionId,$cost,"gear_investment","gear_investment:".$decision,"consumption","base")){
-                    $faction["vault"]-=$vaultCost;
-                    $faction["gear_fund"]=(int)($faction["gear_fund"]??0)+$vaultCost;
-                    $this->lastGearInvestment[$factionId]=$this->tick;
-                    $changed=true;
-                    $this->plugin->getHistory()->record("ai_gear_investment",$factionId,$factionId,$factionId,
-                        $faction["name"]." earmarked $".$vaultCost." + stockpile into its gear fund for market ingredients (skill bonus ".round($skillBonus,2).")",4);
-                }
             }
         }
         unset($faction);
@@ -347,10 +336,12 @@ final class FactionCampaignService extends Task{
                 return;
             }
         }
-        $helmets=[VanillaItems::LEATHER_CAP(),VanillaItems::IRON_HELMET(),VanillaItems::DIAMOND_HELMET(),VanillaItems::DIAMOND_HELMET()];
-        $chest=[VanillaItems::LEATHER_TUNIC(),VanillaItems::IRON_CHESTPLATE(),VanillaItems::DIAMOND_CHESTPLATE(),VanillaItems::DIAMOND_CHESTPLATE()];
-        $legs=[VanillaItems::LEATHER_PANTS(),VanillaItems::IRON_LEGGINGS(),VanillaItems::DIAMOND_LEGGINGS(),VanillaItems::DIAMOND_LEGGINGS()];
-        $boots=[VanillaItems::LEATHER_BOOTS(),VanillaItems::IRON_BOOTS(),VanillaItems::DIAMOND_BOOTS(),VanillaItems::DIAMOND_BOOTS()];
+        // No vanilla armour ladder: agents wear their equipped
+        // cosmic set pieces (registry), or nothing yet while gearing.
+        $helmets=[VanillaItems::AIR(),VanillaItems::AIR(),VanillaItems::AIR(),VanillaItems::AIR()];
+        $chest=[VanillaItems::AIR(),VanillaItems::AIR(),VanillaItems::AIR(),VanillaItems::AIR()];
+        $legs=[VanillaItems::AIR(),VanillaItems::AIR(),VanillaItems::AIR(),VanillaItems::AIR()];
+        $boots=[VanillaItems::AIR(),VanillaItems::AIR(),VanillaItems::AIR(),VanillaItems::AIR()];
         $npc->getArmorInventory()->setHelmet($helmets[$tier]);
         $npc->getArmorInventory()->setChestplate($chest[$tier]);
         $npc->getArmorInventory()->setLeggings($legs[$tier]);
@@ -630,61 +621,257 @@ final class FactionCampaignService extends Task{
     }
 
     /**
-     * A kept produced item becomes a real registry piece and is
-     * issued by strategic distribution (AiLifecycleService::
-     * distributionChoice) to the member it upgrades most valuably —
-     * best fighter/defender/frontline by context, not the weakest
-     * random recruit and not converted into XP. When nobody needs
-     * it, the piece stays in faction storage as a spare.
-     * Returns the recipient name, "storage", or null.
+     * Grant cosmic loot descriptors to a faction: set pieces enter
+     * the lifecycle registry with provenance and are issued
+     * strategically (or stored as spares); consumables enter cosmic
+     * inventory; spawners install in the spawner room up to base
+     * capacity, extras stay in inventory as surplus. Single live
+     * entry point for envoy/boss/event/lootbox/AH acquisition.
+     *
+     * @param array<int,array<string,mixed>> $descriptors
+     * @return array{pieces:array<int,array<string,mixed>>,items:array<string,int>}
      */
-    public function recordProducedGear(string $factionId, string $itemName, int $baseValue) : ?string{
-        $map=[
-            "diamond_helmet"=>["diamond","helmet"],"diamond_chestplate"=>["diamond","chestplate"],
-            "diamond_leggings"=>["diamond","leggings"],"diamond_boots"=>["diamond","boots"],
-            "diamond_sword"=>["diamond","weapon"],"iron_helmet"=>["iron","helmet"],
-            "iron_chestplate"=>["iron","chestplate"],"iron_sword"=>["iron","weapon"],
-            "godset_chestplate"=>["gset","chestplate"],
-        ];
-        if(!isset($map[$itemName])){ return null; }
-        [$tier,$slot]=$map[$itemName];
+    public function grantCosmicLoot(string $factionId, array $descriptors, string $source,
+        string $acquiredBy, int $now) : array{
+        $summary=["pieces"=>[],"items"=>[]];
+        $lifecycle=$this->plugin->getAiLifecycle();
         foreach($this->factions as &$faction){
-            if((string)$faction["id"] !== $factionId){ continue; }
-            $lifecycle=$this->plugin->getAiLifecycle();
-            if($lifecycle===null){ unset($faction); return null; }
+            if((string)$faction["id"]!==$factionId){ continue; }
+            $faction["cosmic_inventory"]=is_array($faction["cosmic_inventory"]??null)?$faction["cosmic_inventory"]:[];
+            $faction["spawners"]=is_array($faction["spawners"]??null)?$faction["spawners"]:[];
             $members=[];
             foreach($faction["members"] as $member){
                 $members[]=AiLifecycleService::memberRecord($member,$factionId);
             }
             $faction["members"]=$members;
-            $archetype="attack";
-            $piece=$lifecycle->registerPiece($factionId,$tier,$slot,$archetype,"production",time(),
-                ["item"=>$itemName,"base_value"=>$baseValue,"source"=>"ai_production_recipe"]);
-            $choice=AiLifecycleService::distributionChoice($members,$piece,$lifecycle->pieces(),"peace",time());
-            if($choice===null){
-                unset($faction); $this->save();
-                return "storage";
-            }
-            foreach($faction["members"] as &$member){
-                if((string)$member["id"]!==$choice["member_id"]){ continue; }
-                $previous=$member["equipment"][$slot]??null;
-                if($previous!==null){
-                    $member["previous_equipment"][$slot]=$previous;
-                    $lifecycle->transitionPiece((string)$previous,"stored",null,time(),"replaced_by_upgrade");
+            foreach($descriptors as $descriptor){
+                if(($descriptor["kind"]??"")==="piece" && $lifecycle!==null){
+                    $piece=$lifecycle->registerAcquiredPiece($factionId,$descriptor,$source,
+                        $acquiredBy,$now,["source"=>$source]);
+                    $choice=AiLifecycleService::distributionChoice($faction["members"],$piece,
+                        $lifecycle->pieces(),"peace",$now);
+                    if($choice!==null){
+                        foreach($faction["members"] as &$member){
+                            if((string)$member["id"]!==$choice["member_id"]){ continue; }
+                            $slot=(string)$piece["slot"];
+                            $previous=$member["equipment"][$slot]??null;
+                            if($previous!==null){
+                                $member["previous_equipment"][$slot]=$previous;
+                                $lifecycle->transitionPiece((string)$previous,"stored",null,$now,"replaced_by_cosmic_piece");
+                            }
+                            $member["equipment"][$slot]=$piece["id"];
+                            $member["received"][]=$piece["id"];
+                            $member["gear_tier"]=(int)round(AiLifecycleService::memberGearTier($member,$lifecycle->pieces()));
+                            $lifecycle->transitionPiece($piece["id"],"equipped",(string)$member["id"],$now,
+                                "issued: ".$choice["reason"]);
+                            $piece["issued_to"]=(string)($member["name"]??"");
+                        }
+                        unset($member);
+                    }
+                    $summary["pieces"][]=$piece;
+                    continue;
                 }
-                $member["equipment"][$slot]=$piece["id"];
-                $member["received"][]=$piece["id"];
-                $member["gear_tier"]=(int)round(AiLifecycleService::memberGearTier($member,$lifecycle->pieces()));
-                $lifecycle->transitionPiece($piece["id"],"equipped",(string)$member["id"],time(),
-                    "issued: ".$choice["reason"]);
-                $name=(string)($member["name"]??"");
-                unset($member); unset($faction); $this->save();
-                return $name;
+                $item=(string)($descriptor["item"]??"");
+                if($item==="" || !CosmicProgressionService::isCosmicMarketItem($item)){ continue; }
+                $count=max(1,(int)($descriptor["count"]??1));
+                if(str_starts_with($item,"spawner_")){
+                    $capacity=2+((int)($faction["base_level"]??1))*2;
+                    for($i=0;$i<$count;$i++){
+                        if(count($faction["spawners"])<$capacity){
+                            $faction["spawners"][]=["type"=>substr($item,8),"level"=>1];
+                        }else{
+                            $faction["cosmic_inventory"][$item]=(int)($faction["cosmic_inventory"][$item]??0)+1;
+                        }
+                    }
+                }else{
+                    $faction["cosmic_inventory"][$item]=(int)($faction["cosmic_inventory"][$item]??0)+$count;
+                }
+                $summary["items"][$item]=($summary["items"][$item]??0)+$count;
             }
-            unset($member); unset($faction); $this->save();
-            return "storage";
+            $faction["cosmic_stats"]["loot_".$source]=(int)($faction["cosmic_stats"]["loot_".$source]??0)+1;
+            unset($faction);
+            $this->save();
+            return $summary;
         }
-        return null;
+        unset($faction);
+        return $summary;
+    }
+
+    /** Cosmic consumable inventory of a faction (item key => count). */
+    public function cosmicInventory(string $factionId) : array{
+        foreach($this->factions as $faction){
+            if((string)$faction["id"]===$factionId){
+                return is_array($faction["cosmic_inventory"]??null)?$faction["cosmic_inventory"]:[];
+            }
+        }
+        return [];
+    }
+
+    /** Take one cosmic item from inventory (AH listing / use). False when absent. */
+    public function takeCosmicItem(string $factionId, string $itemKey) : bool{
+        foreach($this->factions as &$faction){
+            if((string)$faction["id"]!==$factionId){ continue; }
+            $have=(int)($faction["cosmic_inventory"][$itemKey]??0);
+            if($have<1){ unset($faction); return false; }
+            $faction["cosmic_inventory"][$itemKey]=$have-1;
+            if($faction["cosmic_inventory"][$itemKey]<=0){ unset($faction["cosmic_inventory"][$itemKey]); }
+            unset($faction); $this->save(); return true;
+        }
+        unset($faction);
+        return false;
+    }
+
+    /** Return one cosmic item to inventory (expired AH listing / refund). */
+    public function returnCosmicItem(string $factionId, string $itemKey) : void{
+        foreach($this->factions as &$faction){
+            if((string)$faction["id"]!==$factionId){ continue; }
+            $faction["cosmic_inventory"][$itemKey]=(int)($faction["cosmic_inventory"][$itemKey]??0)+1;
+            unset($faction); $this->save(); return;
+        }
+        unset($faction);
+    }
+
+    /**
+     * One cosmic progression cycle for a faction (live = simulation):
+     * assigned grinders earn XP/souls from installed spawners, then
+     * members with XP buy Enchanter books (published prices), redeem
+     * them (real rates) and apply them to their cosmic pieces;
+     * lootbox items in inventory are opened; white scrolls protect
+     * G/God pieces. Bounded per cycle — no catch-up burst.
+     *
+     * @param array<string,array{tier:string,max_level:int,slot:string,name:string}> $definitions
+     * @return array<string,int> activity summary
+     */
+    public function tickCosmicProgression(string $factionId, int $now, int $seasonAge, array $definitions) : array{
+        $summary=["xp_ground"=>0,"xp_spent"=>0,"books_bought"=>0,"books_applied"=>0,"lootboxes_opened"=>0];
+        $lifecycle=$this->plugin->getAiLifecycle();
+        if($lifecycle===null){ return $summary; }
+        $phase=AiLifecycleService::phaseIndex($seasonAge);
+        foreach($this->factions as &$faction){
+            if((string)$faction["id"]!==$factionId){ continue; }
+            $members=[];
+            foreach($faction["members"] as $member){
+                $members[]=AiLifecycleService::memberRecord($member,$factionId);
+            }
+            $faction["members"]=$members;
+            $traits=AiFactionPersonality::traits($factionId);
+            $tasks=AiLifecycleService::assignTasks($faction["members"],
+                (string)($this->plugin->getAiFactionDirector()->getFactionState($factionId)["goal"]??"grind"),
+                $traits,$seasonAge,intdiv($now,300));
+            $spawners=is_array($faction["spawners"]??null)?$faction["spawners"]:[];
+            $grinderCount=max(1,count(array_filter($tasks,static fn($t)=>$t==="grind")));
+            foreach($faction["members"] as &$member){
+                $task=$tasks[(string)$member["id"]]??"idle";
+                $member["task"]=$task;
+                $member["mood"]=AiSocialInitiativeService::driftMood($member,$task,$traits,
+                    crc32($factionId.$member["id"].intdiv($now,900)));
+                if($task!=="grind"){ continue; }
+                $grind=CosmicProgressionService::spawnerGrind($spawners,
+                    (float)($member["skill"]??0.5),1800,
+                    crc32($factionId.$member["id"].intdiv($now,1800)),$grinderCount);
+                $member["xp"]=(int)($member["xp"]??0)+$grind["xp"];
+                $member["xp_ground"]=(int)($member["xp_ground"]??0)+$grind["xp"];
+                $member["souls"]=(int)($member["souls"]??0)+$grind["souls"];
+                $member["mob_kills"]=(int)($member["mob_kills"]??0)+$grind["kills"];
+                $summary["xp_ground"]+=$grind["xp"];
+            }
+            unset($member);
+            foreach(["lootbox","mystery_lootbox","godly_cosmic_chest"] as $box){
+                if((int)($faction["cosmic_inventory"][$box]??0)>=1){
+                    $faction["cosmic_inventory"][$box]--;
+                    if($faction["cosmic_inventory"][$box]<=0){ unset($faction["cosmic_inventory"][$box]); }
+                    $summary["lootboxes_opened"]++;
+                    $loot=CosmicProgressionService::lootRoll("lootbox","legendary",
+                        crc32($factionId."lootbox".$now),$phase);
+                    unset($faction);
+                    $this->save();
+                    $this->grantCosmicLoot($factionId,$loot,"lootbox","lootbox_open",$now);
+                    foreach($this->factions as &$again){
+                        if((string)$again["id"]===$factionId){ $faction=&$again; break; }
+                    }
+                    unset($again);
+                    break;
+                }
+            }
+            $applied=0;
+            foreach($faction["members"] as &$member){
+                if($applied>=3){ break; }
+                $pieces=$lifecycle->pieces();
+                $target=null;
+                foreach(["chestplate","helmet","leggings","boots","weapon"] as $slot){
+                    $pieceId=$member["equipment"][$slot]??null;
+                    $piece=$pieceId!==null?($pieces[$pieceId]??null):null;
+                    if($piece!==null && ($piece["tier"]??"")!=="god"){ $target=$piece; break; }
+                }
+                if($target===null){ continue; }
+                $tier=null;
+                foreach(array_keys($faction["cosmic_inventory"]??[]) as $itemKey){
+                    if(str_starts_with((string)$itemKey,"book_voucher_")){
+                        $tier=substr((string)$itemKey,13);
+                        $faction["cosmic_inventory"][$itemKey]--;
+                        if($faction["cosmic_inventory"][$itemKey]<=0){ unset($faction["cosmic_inventory"][$itemKey]); }
+                        break;
+                    }
+                }
+                if($tier===null){
+                    $tier=CosmicProgressionService::chooseBookTier((int)($member["xp"]??0),
+                        is_array($target["enchants"]??null)?$target["enchants"]:[],$phase);
+                    if($tier===null){ continue; }
+                    $cost=CosmicProgressionService::bookCostXp($tier);
+                    if((int)($member["xp"]??0)<$cost){ continue; }
+                    $member["xp"]-=$cost;
+                    $member["xp_spent"]=(int)($member["xp_spent"]??0)+$cost;
+                    $summary["xp_spent"]+=$cost;
+                }
+                $member["books_bought"]=(int)($member["books_bought"]??0)+1;
+                $summary["books_bought"]++;
+                $book=CosmicProgressionService::redeemBook($tier,$definitions,
+                    crc32($factionId.$member["id"].$now.$applied));
+                if($book===null){ continue; }
+                $protected=!empty($target["holy_protected"]);
+                if(!$protected && in_array((string)($target["tier"]??""),["gset","god"],true)
+                    && (int)($faction["cosmic_inventory"]["white_scroll"]??0)>=1){
+                    $faction["cosmic_inventory"]["white_scroll"]--;
+                    if($faction["cosmic_inventory"]["white_scroll"]<=0){ unset($faction["cosmic_inventory"]["white_scroll"]); }
+                    $lifecycle->setPieceProtected((string)$target["id"],true,$now);
+                    $protected=true;
+                }
+                $outcome=CosmicProgressionService::applyBook(
+                    is_array($target["enchants"]??null)?$target["enchants"]:[],$book,
+                    (string)$target["slot"],(string)($target["weapon_kind"]??"sword"),
+                    $protected,crc32($target["id"].$now.$applied));
+                if($outcome["outcome"]==="applied"){
+                    $lifecycle->updatePieceEnchants((string)$target["id"],$outcome["enchants"],$now,
+                        "enchant_applied:".$book["id"]."_".$book["level"]."_by_".$member["id"]);
+                    $member["books_applied"]=(int)($member["books_applied"]??0)+1;
+                    $summary["books_applied"]++;
+                    $applied++;
+                }elseif($outcome["outcome"]==="destroyed"){
+                    $slot=(string)$target["slot"];
+                    unset($member["equipment"][$slot]);
+                    $member["previous_equipment"][$slot]=$target["id"];
+                    $lifecycle->transitionPiece((string)$target["id"],"lost",null,$now,"destroyed_by_book");
+                    $member["books_failed"]=(int)($member["books_failed"]??0)+1;
+                }elseif($outcome["outcome"]==="protected"){
+                    $lifecycle->setPieceProtected((string)$target["id"],false,$now);
+                    $member["books_failed"]=(int)($member["books_failed"]??0)+1;
+                }else{
+                    if($outcome["outcome"]==="incompatible"){
+                        $key="enchant_book_".$tier;
+                        $faction["cosmic_inventory"][$key]=(int)($faction["cosmic_inventory"][$key]??0)+1;
+                    }else{
+                        $member["books_failed"]=(int)($member["books_failed"]??0)+1;
+                    }
+                }
+                $member["gear_tier"]=(int)round(AiLifecycleService::memberGearTier($member,$lifecycle->pieces()));
+            }
+            unset($member);
+            unset($faction);
+            $this->save();
+            return $summary;
+        }
+        unset($faction);
+        return $summary;
     }
 
     /** Average member gear tier from actually equipped registry pieces. */
@@ -2938,24 +3125,43 @@ final class FactionCampaignService extends Task{
         $envoy=$agent["envoy"]??null;
         if(!is_array($envoy) || $this->world===null){unset($agent["envoy"]);return;}
         $x=(int)$envoy["x"];$y=(int)$envoy["y"];$z=(int)$envoy["z"];
-        $claimed=false;
+        $claimed=false;$loot=[];
         $tile=$this->world->getTileAt($x,$y,$z);
-        if($tile instanceof Chest && str_contains($tile->getName(),"Warzone Envoy Drop")){
+        if($tile instanceof Chest && (str_contains($tile->getName(),"Warzone Envoy Drop")
+            || str_contains($tile->getName(),"Heroic Envoy Drop"))){
             $claimed=true;
+            // Collect the actual chest contents exactly once: clear
+            // the physical inventory before granting descriptors.
+            $tile->getInventory()->clearAll();
         }
         foreach($this->envoyChests as $i=>$entry){
-            if((int)($entry["x"]??-1)===$x && (int)($entry["z"]??-1)===$z){unset($this->envoyChests[$i]);}
+            if((int)($entry["x"]??-1)===$x && (int)($entry["z"]??-1)===$z){
+                $loot=is_array($entry["loot"]??null)?$entry["loot"]:[];
+                unset($this->envoyChests[$i]);
+            }
         }
         $this->envoyChests=array_values($this->envoyChests);
         unset($agent["envoy"]);
         if(!$claimed){return;}
         $this->world->setBlockAt($x,$y,$z,VanillaBlocks::AIR());
+        if($loot===[]){
+            $loot=CosmicProgressionService::lootRoll("envoy",(string)($envoy["tier"]??"simple"),
+                crc32($factionId.$x.$z.$this->tick),
+                AiLifecycleService::phaseIndex($this->plugin->seasonAgeSeconds()));
+        }
+        $granted=$this->grantCosmicLoot($factionId,$loot,"envoy","envoy_scout",time());
+        $lootNames=[];
+        foreach($granted["pieces"] as $piece){ $lootNames[]=(string)$piece["name"]; }
+        foreach(array_keys($granted["items"]) as $itemKey){
+            $lootNames[]=CosmicProgressionService::itemLabel((string)$itemKey);
+        }
         $factionName=$factionId;
         foreach($this->factions as $f){if((string)$f["id"]===$factionId){$factionName=(string)$f["name"];break;}}
         $this->plugin->getFactionTerritory()->addPoints("ai:".$factionId,150,"Envoy contested: ".(string)($envoy["tier"]??"simple")." chest looted");
         $this->plugin->getAiFactionDirector()->addFactionXp($factionId,30,"envoy contested");
         $this->plugin->getHistory()->record("ai_envoy_loot",$factionId,$factionId,$factionId,
-            $factionName." looted a ".(string)($envoy["tier"]??"simple")." Envoy chest before the players got to it",5);
+            $factionName." looted a ".(string)($envoy["tier"]??"simple")." Envoy chest"
+            .($lootNames!==[]?" — ".implode(", ",$lootNames):""),5);
         $this->announceAiChat($factionId,$factionName,"event_contest","","Envoy");
     }
 
@@ -3071,17 +3277,19 @@ final class FactionCampaignService extends Task{
                 $guardian->getInventory()->setItem(0,VanillaItems::DIAMOND_SWORD());
                 $guardian->spawnToAll();
             }
-            $this->envoyChests[]=["x"=>$x,"y"=>$y,"z"=>$z,"expires"=>$this->tick+36000,"tier"=>$tier,"guardian"=>$guardian];
+            // Cosmic loot only: specialty set pieces, book vouchers,
+            // scrolls/orbs/soul gems — the same descriptors an AI
+            // claim grants through the registry, so player and AI
+            // chests hold identical progression content.
+            $loot=CosmicProgressionService::lootRoll("envoy",$tier,
+                crc32("envoy".$x.$z.$this->tick.$i),
+                AiLifecycleService::phaseIndex($this->plugin->seasonAgeSeconds()));
+            $this->envoyChests[]=["x"=>$x,"y"=>$y,"z"=>$z,"expires"=>$this->tick+36000,"tier"=>$tier,"guardian"=>$guardian,"loot"=>$loot];
             $inventory=$tile->getInventory();
             $inventory->clearAll();
-            $inventory->addItem(
-                VanillaItems::DIAMOND()->setCount(random_int(2,8)),
-                VanillaItems::GOLDEN_APPLE()->setCount(random_int(1,3)),
-                \Network\Core\Enchantments\CosmicEnchantItemCodec::makeVoucher($tier),
-                \Network\Core\Enchantments\CosmicEnchantItemCodec::makeWhiteScroll()
-            );
-            if(random_int(1,4)===1){
-                $inventory->addItem(\Network\Core\Enchantments\CosmicEnchantItemCodec::makeEnchantmentOrb());
+            foreach($loot as $descriptor){
+                $item=\Network\Core\Gear\CosmicItemFactory::fromDescriptor($descriptor);
+                if($item!==null){ $inventory->addItem($item); }
             }
             // Envoy shrine (visual only): timber corner posts and a tier-coloured glass cap, so the
             // drop and its tier (wiki: Simple to Godly) are visible from across the Warzone.
@@ -3345,9 +3553,17 @@ final class FactionCampaignService extends Task{
         $x = (int)$best["x"]; $y = (int)$best["y"]; $z = (int)$best["z"];
         $claimed = false;
         $tile = $this->world->getTileAt($x, $y, $z);
-        if($tile instanceof Chest && str_contains($tile->getName(), "Warzone Envoy Drop")){ $claimed = true; }
+        if($tile instanceof Chest && (str_contains($tile->getName(), "Warzone Envoy Drop")
+            || str_contains($tile->getName(), "Heroic Envoy Drop"))){
+            $claimed = true;
+            $tile->getInventory()->clearAll();
+        }
+        $loot = [];
         foreach($this->envoyChests as $i => $entry){
-            if((int)($entry["x"] ?? -1) === $x && (int)($entry["z"] ?? -1) === $z){ unset($this->envoyChests[$i]); }
+            if((int)($entry["x"] ?? -1) === $x && (int)($entry["z"] ?? -1) === $z){
+                $loot = is_array($entry["loot"] ?? null) ? $entry["loot"] : [];
+                unset($this->envoyChests[$i]);
+            }
         }
         $this->envoyChests = array_values($this->envoyChests);
         if(!$claimed){ return null; }
@@ -3355,7 +3571,13 @@ final class FactionCampaignService extends Task{
         $this->plugin->getFactionTerritory()->addPoints("player:" . $factionId, 150, "Envoy contested: " . (string)($best["tier"] ?? "simple") . " chest looted by " . $memberName);
         $this->plugin->getAiFactionDirector()->addFactionXp($factionId, 30, "envoy contested");
         $this->plugin->getHistory()->record("ai_envoy_loot", $factionId, $factionId, $factionId, $memberName . " looted a " . (string)($best["tier"] ?? "simple") . " Envoy chest before the players got to it", 5);
-        return ["tier" => (string)($best["tier"] ?? "simple"), "x" => $x, "y" => $y, "z" => $z];
+        if($loot === []){
+            $loot = CosmicProgressionService::lootRoll("envoy", (string)($best["tier"] ?? "simple"),
+                crc32($factionId . $x . $z . $this->tick),
+                AiLifecycleService::phaseIndex($this->plugin->seasonAgeSeconds()));
+        }
+        $this->grantCosmicLoot($factionId, $loot, "envoy", $memberName, time());
+        return ["tier" => (string)($best["tier"] ?? "simple"), "x" => $x, "y" => $y, "z" => $z, "loot" => $loot];
     }
     /** Leading team's capture progress, 0-1 (progress / 6000 ticks). 0 when no KOTH is active. */
     public function getKothProgress():float{
@@ -3539,17 +3761,18 @@ final class FactionCampaignService extends Task{
             $this->plugin->getFactionWars()->addScore($factionId,150,"KOTH victory");
         }
         $player->getXpManager()->addXp(500);
-        $rewards=[
-            VanillaItems::DIAMOND()->setCount(8),
-            VanillaItems::GOLDEN_APPLE()->setCount(4),
-            \Network\Core\Enchantments\CosmicEnchantItemCodec::makeVoucher("legendary")
-        ];
+        $rewards=[];
+        foreach(CosmicProgressionService::lootRoll("event","legendary",crc32("koth".$this->tick),
+            AiLifecycleService::phaseIndex($this->plugin->seasonAgeSeconds())) as $descriptor){
+            $item=\Network\Core\Gear\CosmicItemFactory::fromDescriptor($descriptor);
+            if($item!==null){ $rewards[]=$item; }
+        }
         foreach($rewards as $reward){
             foreach($player->getInventory()->addItem($reward) as $leftover){
                 $player->getWorld()->dropItem($player->getPosition(),$leftover);
             }
         }
-        $message="§6§lKOTH CAPTURED! §r§f".$player->getName()." §eclaimed the central hill and won 500 XP, 8 diamonds, 4 golden apples and a Legendary book voucher!";
+        $message="§6§lKOTH CAPTURED! §r§f".$player->getName()." §eclaimed the central hill and won 500 XP and cosmic KOTH loot (set piece chance, Legendary book voucher, scrolls)!";
         $this->plugin->getServer()->broadcastMessage($message);
         $this->plugin->getLogger()->info("KOTH captured by ".$player->getName().".");
         $this->plugin->getHistory()->record("koth",$player->getUniqueId()->toString(),"","",$player->getName()." captured the central hill",8);
@@ -3625,6 +3848,10 @@ final class FactionCampaignService extends Task{
         $this->plugin->getFactionTerritory()->addPoints("ai:".$factionId,2000,"KOTH victory");
         $name=$factionId;
         foreach($this->factions as $f){if((string)$f["id"]===$factionId){$name=(string)$f["name"];break;}}
+        $this->grantCosmicLoot($factionId,
+            CosmicProgressionService::lootRoll("event","legendary",crc32("koth".$factionId.$this->tick),
+                AiLifecycleService::phaseIndex($this->plugin->seasonAgeSeconds())),
+            "event","koth_capture",time());
         $this->plugin->getServer()->broadcastMessage("§6§lKOTH CAPTURED! §r§f".$name." §eclaimed the central hill — the AI factions took it while you were away!");
         $this->plugin->getLogger()->info("KOTH captured by AI faction ".$name.".");
         $this->plugin->getHistory()->record("koth",$factionId,"","",$name." captured the central hill",8);
@@ -3804,13 +4031,20 @@ final class FactionCampaignService extends Task{
         $name=(string)($this->activeBoss["name"]??"Warzone Boss");
         $voucher=(string)($this->activeBoss["voucher"]??"legendary");
         $points=(int)($this->activeBoss["points"]??750);
-        $extraDiamonds=(int)($this->activeBoss["extra_diamonds"]??0);
         $this->activeBoss=null;
         $world=$boss->getWorld();
         $pos=$boss->getPosition();
-        $world->dropItem($pos,\Network\Core\Enchantments\CosmicEnchantItemCodec::makeVoucher($voucher));
-        $world->dropItem($pos,VanillaItems::DIAMOND()->setCount(16+$extraDiamonds));
-        $world->dropItem($pos,VanillaItems::GOLDEN_APPLE()->setCount(8));
+        // Boss loot is cosmic progression: set piece chance, book
+        // voucher, scrolls/orbs/soul gems — never vanilla resources.
+        $bossLoot=CosmicProgressionService::lootRoll("event",$voucher,
+            crc32($name.$this->tick),
+            AiLifecycleService::phaseIndex($this->plugin->seasonAgeSeconds()));
+        if($killer!==null){
+            foreach($bossLoot as $descriptor){
+                $item=\Network\Core\Gear\CosmicItemFactory::fromDescriptor($descriptor);
+                if($item!==null){ $world->dropItem($pos,$item); }
+            }
+        }
         if($killer!==null){
             $faction=$this->plugin->getDatabase()->getFactionForPlayer($killer->getUniqueId()->toString());
             if($faction!==null){$this->plugin->getFactionTerritory()->addPoints((string)$faction["faction_id"],$points,"Boss kill: ".$name);}
@@ -3838,6 +4072,7 @@ final class FactionCampaignService extends Task{
                 }
             }
             if($bestFaction!==null){
+                $this->grantCosmicLoot($bestFaction,$bossLoot,"event","boss_kill",time());
                 $this->plugin->getFactionTerritory()->addPoints("ai:".$bestFaction,$points,"Boss kill: ".$name);
                 $this->plugin->getAiFactionDirector()->addFactionXp($bestFaction,50,"boss kill: ".$name);
                 $factionName=$bestFaction;

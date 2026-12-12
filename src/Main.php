@@ -1207,8 +1207,14 @@ final class Main extends PluginBase{
                 foreach($this->factionCampaign->getFactions() as $cf){
                     if((string)($cf["id"] ?? "") === $factionId){ $needMembers = $cf["members"] ?? []; break; }
                 }
+                $inventory = $this->factionCampaign->cosmicInventory($factionId);
+                $shortage = [];
+                foreach(["white_scroll" => 2, "black_scroll" => 1, "enchantment_orb" => 1,
+                    "soul_gem" => 1, "lootbox" => 1] as $key => $want){
+                    $shortage[$key] = max(0, $want - (int)($inventory[$key] ?? 0));
+                }
                 $need = AiLifecycleService::buyNeed($itemName, $needMembers,
-                    $this->aiLifecycle?->pieces() ?? [], [], 0);
+                    $this->aiLifecycle?->pieces() ?? [], $shortage, 99);
                 if(!$need["need"]){ continue; }
                 $discount = max(0, $recorded - $price);
                 $confidence = min(0.95, 0.5 + ($recorded > 0 ? $discount / $recorded : 0.0));
@@ -1219,136 +1225,96 @@ final class Main extends PluginBase{
                 break;
             }
         }
-        // Production (Checkpoint 2.1 duplication fix): the director
-        // stockpile is the single source of truth and is DEBITED for
-        // every produced item. The old sync overwrote the production
-        // stockpile from the director every minute with ore multipliers
-        // and double-counted diamonds/iron, never debiting the director
-        // — the same resources re-minted AH gear indefinitely (only the
-        // 12/hour rate cap bounded it). Now: pick a recipe whose mapped
-        // director costs are affordable, debit the director, sync the
-        // exact 1:1 view, produce, refund the debit if produce fails.
-        $prod = $this->aiProduction;
-        if($prod === null){ return; }
-        $director = $this->aiFactionDirector;
-        if($director === null){ return; }
-        // Realistic timing + genuine surplus (2026-12-12): production
-        // for sale only happens on this faction's staggered produce
-        // slot, only when an AH listing slot is actually available
-        // (per-faction cooldown + global rate limit — peeked here so
-        // we never craft an item we cannot list), and only from
-        // stockpile above the reserve kept for equipment, defence,
-        // upgrades and the faction's current goal. The stockpile is
-        // then really debited below; listing consumes real resources.
-        // SOTW phase gate: no AH production-for-sale in the first
-        // hour, and never beyond the phase unsold cap (cap is a hard
-        // maximum, not a target — surplus is decided per item below).
+        // Cosmic progression (Shaakir 2026-12-12): spawner grinding
+        // -> XP -> Enchanter books -> applied to cosmic set pieces,
+        // plus lootbox opening. This replaces vanilla production
+        // entirely — no iron armour, no resource farming for sale.
+        if($this->aiSchedule->claim($factionId, "produce", $now)){
+            $definitions = [];
+            foreach($this->enchantments->all() as $definition){
+                $definitions[(string)$definition["id"]] = [
+                    "tier" => (string)($definition["tier"] ?? "elite"),
+                    "max_level" => (int)($definition["max_level"] ?? 3),
+                    "slot" => (string)($definition["slot"] ?? "any"),
+                    "name" => (string)($definition["name"] ?? $definition["id"]),
+                ];
+            }
+            $this->factionCampaign->tickCosmicProgression($factionId, $now,
+                $this->seasonAgeSeconds(), $definitions);
+        }
+        // Surplus cosmic AH listing: only genuine surplus (duplicate
+        // scrolls/books/spawners/lootboxes beyond reserves, stored
+        // spare set pieces no member needs), phase-gated, unsold cap
+        // is a hard maximum never a target, pacing gate in AH.
         if(AiLifecycleService::phaseIndex($this->seasonAgeSeconds()) < 1){ return; }
+        $ah = $this->auctionHouse;
+        if($ah === null){ return; }
         $unsold = 0;
-        foreach($this->auctionHouse?->listings() ?? [] as $existing){
+        foreach($ah->listings() as $existing){
             if(($existing["seller_uuid"] ?? "") === "faction:" . $factionId){ $unsold++; }
         }
         if($unsold >= AiLifecycleService::maxUnsoldListings($this->seasonAgeSeconds())){ return; }
         if(!$this->aiSchedule->listingEligible($factionId, $now)){ return; }
-        $reserve = AiScheduleService::reserveFor($factionId, (string)($director->getFactionState($factionId)["goal"] ?? "grind"));
-        $stockpile = $director->getStockpile($factionId);
-        // Recipe choice by expected margin under LIVE demand (player
-        // purchases steer production), personality order as tiebreak.
-        // Only surplus-affordable recipes compete; a negative-margin
-        // recipe is not run for sale at all.
-        $recipeChosen = null; $costsChosen = null; $bestScore = null;
-        $recordedPrices = []; $demandByItem = [];
-        foreach(AiProductionService::RECIPES as $r){
-            $out = (string)$r["output"];
-            $rp = $this->socialGraph?->recordedPrice($out);
-            if($rp !== null){ $recordedPrices[\Network\Core\Factions\SocialGraphService::marketKey($out)] = $rp; }
-            $demandByItem[\Network\Core\Factions\SocialGraphService::marketKey($out)] = $this->socialGraph?->demandIndex($out, $now) ?? 0.0;
-        }
-        foreach(\Network\Core\Factions\AiFactionPersonality::economicProfile($factionId)["recipe_order"] as $recipe){
-            $costs = AiProductionService::directorCosts($recipe);
-            if($costs === null){ continue; }
-            if(!AiScheduleService::canSpendSurplus($stockpile, $costs, $reserve)){ continue; }
-            $score = AiProductionService::recipeMarginScore($recipe, $recordedPrices, $demandByItem);
-            if($score <= 0){ continue; }
-            if($bestScore === null || $score > $bestScore + 1.0){
-                $bestScore = $score; $recipeChosen = $recipe; $costsChosen = $costs;
-            }
-        }
-        if($recipeChosen === null || $costsChosen === null){ return; }
-        if(!$this->aiSchedule->claim($factionId, "produce", $now)){ return; }
-        $produced = null;
-        foreach([$recipeChosen] as $recipe){
-            $costs = $costsChosen;
-            if(!$director->spendResources($factionId, $costs, "production", "produce_for_sale:".$recipe, "consumption", "base", $now)){ continue; }
-            // Production stockpile holds ONLY the just-debited inputs,
-            // exactly once, for produce() to consume. The director keeps
-            // the remainder — nothing exists in both places.
-            $prod->setFactionState($factionId, $vault, [
-                "diamond" => (int)($costs["diamonds"] ?? 0),
-                "iron_ingot" => (int)($costs["iron"] ?? 0),
-                "gold_ingot" => (int)($costs["gold"] ?? 0),
-            ]);
-            $produced = $prod->produce($factionId, $recipe, $now);
-            if($produced === null){
-                $director->creditResources($factionId, $costs, "production", "produce_failed_refund:".$recipe, "transfer", "base", $now);
-                return;
-            }
-            break;
-        }
-        if($produced === null){ return; }
-        $itemName = (string)($produced["item"] ?? "");
-        $value = (int)($produced["baseValue"] ?? 0);
-        // Market price is the RECORDED price when the living-world graph
-        // has one (a rich buy inflates it; production shifts toward what
-        // is now valuable). Otherwise the 1.5x base-value default.
-        $recordedPrice = $this->socialGraph?->recordedPrice($itemName);
-        $demand = $this->socialGraph?->demandIndex($itemName, $now) ?? 0.0;
-        // Demand adjustment OR personality markup, never both stacked
-        // (stacking priced AI listings ~25% over recorded and no
-        // player/AI buyer would touch them).
-        $baseAsk = $recordedPrice ?? (int)round($value * \Network\Core\Factions\AiFactionPersonality::economicProfile($factionId)["sell_markup"]);
-        $marketPrice = $this->socialGraph !== null
-            ? $this->socialGraph->demandAdjustedPrice($itemName, $baseAsk, $now) : $baseAsk;
-        // Real roster gear tier (Stage D) — was hardcoded 2.0, which
-        // made keep/sell blind to actual progression.
-        $avgTier = $this->factionCampaign->averageGearTier($factionId);
-        $decision = AiProductionService::keepOrSell($itemName, 0, $avgTier, 4.0, $marketPrice, $value, $demand);
-        // Lifecycle surplus rule: never list equipment a member still
-        // needs for a slot upgrade, whatever the market pays.
         $ownMembers = [];
         foreach($this->factionCampaign->getFactions() as $cf){
             if((string)($cf["id"] ?? "") === $factionId){ $ownMembers = $cf["members"] ?? []; break; }
         }
-        if(AiLifecycleService::buyNeed($itemName, $ownMembers, $this->aiLifecycle?->pieces() ?? [], [], 99)["need"]){
-            $decision = "keep";
+        $pieces = $this->aiLifecycle?->pieces() ?? [];
+        $inventory = $this->factionCampaign->cosmicInventory($factionId);
+        $reserves = ["white_scroll" => 2, "black_scroll" => 1, "enchantment_orb" => 1,
+            "soul_gem" => 1, "lootbox" => 0, "mystery_lootbox" => 0];
+        $candidateKey = null; $candidatePiece = null;
+        foreach($inventory as $itemKey => $count){
+            $itemKey = (string)$itemKey;
+            $reserve = $reserves[$itemKey] ?? (str_starts_with($itemKey, "spawner_") ? 0 : 1);
+            if((int)$count <= $reserve){ continue; }
+            if(AiLifecycleService::buyNeed($itemKey, $ownMembers, $pieces, [], 99)["need"]){ continue; }
+            $candidateKey = $itemKey;
+            break;
         }
-        if($decision !== "sell"){
-            // Kept gear is issued to the weakest member: production
-            // becomes real gear progression, not a vanished item.
-            $this->factionCampaign->recordProducedGear($factionId, $itemName, $value);
+        if($candidateKey === null){
+            foreach($pieces as $piece){
+                if(($piece["faction_id"] ?? "") !== $factionId){ continue; }
+                if(($piece["status"] ?? "") !== "stored"){ continue; }
+                if(AiLifecycleService::buyNeed((string)$piece["name"], $ownMembers, $pieces, [], 99)["need"]){ continue; }
+                $candidatePiece = $piece;
+                break;
+            }
+        }
+        if($candidateKey === null && $candidatePiece === null){ return; }
+        if($candidatePiece !== null){
+            $item = \Network\Core\Gear\CosmicItemFactory::pieceItem(
+                isset($candidatePiece["set"]) && is_string($candidatePiece["set"]) ? $candidatePiece["set"] : null,
+                (string)$candidatePiece["slot"],
+                isset($candidatePiece["weapon_kind"]) && is_string($candidatePiece["weapon_kind"])
+                    ? $candidatePiece["weapon_kind"] : null,
+                is_array($candidatePiece["enchants"] ?? null) ? $candidatePiece["enchants"] : []);
+            $value = (int)($candidatePiece["value"] ?? 5000);
+            $label = (string)$candidatePiece["name"];
+        }else{
+            $item = \Network\Core\Gear\CosmicItemFactory::fromKey((string)$candidateKey);
+            $value = \Network\Core\Factions\CosmicProgressionService::itemValue((string)$candidateKey);
+            $label = \Network\Core\Factions\CosmicProgressionService::itemLabel((string)$candidateKey);
+        }
+        if($item === null || $value < 1){ return; }
+        $recordedPrice = $this->socialGraph?->recordedPrice($label);
+        $baseAsk = $recordedPrice ?? (int)round($value
+            * \Network\Core\Factions\AiFactionPersonality::economicProfile($factionId)["sell_markup"]);
+        $marketPrice = $this->socialGraph !== null
+            ? $this->socialGraph->demandAdjustedPrice($label, $baseAsk, $now) : $baseAsk;
+        // Consume the surplus exactly once; refund if listing refused.
+        if($candidatePiece !== null){
+            $this->aiLifecycle?->transitionPiece((string)$candidatePiece["id"], "listed", null, $now, "ah_surplus_listing");
+        }elseif(!$this->factionCampaign->takeCosmicItem($factionId, (string)$candidateKey)){
             return;
         }
-        $item = self::aiProductionItem($itemName, (int)($produced["count"] ?? 1));
-        if($item === null){ return; }
-        $ah = $this->auctionHouse;
-        if($ah === null){ return; }
-        $ah->listForFaction($factionId, $factionName, $item, $marketPrice);
-    }
-
-    /** Map a production output name to a real item, or null (not listable). */
-    private static function aiProductionItem(string $name, int $count) : ?\pocketmine\item\Item{
-        $item = match($name){
-            "iron_ingot" => \pocketmine\item\VanillaItems::IRON_INGOT(),
-            "gold_ingot" => \pocketmine\item\VanillaItems::GOLD_INGOT(),
-            "diamond" => \pocketmine\item\VanillaItems::DIAMOND(),
-            "diamond_sword" => \pocketmine\item\VanillaItems::DIAMOND_SWORD(),
-            "diamond_chestplate" => \pocketmine\item\VanillaItems::DIAMOND_CHESTPLATE(),
-            "diamond_helmet" => \pocketmine\item\VanillaItems::DIAMOND_HELMET(),
-            "strength_potion" => \pocketmine\item\VanillaItems::POTION()->setType(\pocketmine\item\PotionType::STRENGTH()),
-            default => null,
-        };
-        if($item === null){ return null; }
-        return $item->setCount(max(1, $count));
+        if($ah->listForFaction($factionId, $factionName, $item, max(1, $marketPrice)) === null){
+            if($candidatePiece !== null){
+                $this->aiLifecycle?->transitionPiece((string)$candidatePiece["id"], "stored", null, $now, "ah_listing_refused");
+            }else{
+                $this->factionCampaign->returnCosmicItem($factionId, (string)$candidateKey);
+            }
+        }
     }
 
     public function getCrates() : CrateService{ return $this->crates; }

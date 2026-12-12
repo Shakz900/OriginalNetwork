@@ -7,6 +7,14 @@ $root = dirname(__DIR__);
 require_once $root . "/src/Storage/JsonFileStore.php";
 require_once $root . "/src/Factions/AiFactionPersonality.php";
 require_once $root . "/src/Factions/AiScheduleService.php";
+require_once $root . "/tests/stubs/PocketMineTaskStub.php";
+require_once $root . "/src/Gear/CosmicArmorSetService.php";
+require_once $root . "/src/Enchantments/CosmicEnchantService.php";
+require_once $root . "/src/Enchantments/CosmicEnchantApplyOutcome.php";
+require_once $root . "/src/Enchantments/CosmicEnchantItemCodec.php";
+require_once $root . "/src/Enchantments/EnchantmentKnowledge.php";
+require_once $root . "/src/Factions/FactionSpawnerService.php";
+require_once $root . "/src/Factions/CosmicProgressionService.php";
 require_once $root . "/src/Factions/AiProductionService.php";
 require_once $root . "/src/Bots/BotRole.php";
 require_once $root . "/src/Factions/AiPhysicalService.php";
@@ -118,38 +126,35 @@ $tampered = $stock; $tampered["wood"] += 50;
 check(!$ledger2->reconcile("fac-a",$tampered)["ok"], "stageB ledger: unexplained increment breaks reconciliation (detected, not hidden)");
 @unlink($ltmp); @unlink($ltmp.".bak");
 
-// Simulated gather plan: named workers, need-driven, tool upkeep, caps.
+// Base-material plan: builders only, bounded top-up, never sold.
 $roster = [];
 for($i=0;$i<12;$i++){ $roster[] = ["id"=>"w$i","name"=>"Worker$i","role"=>["attacker","defender","archer","engineer"][$i%4],"skill"=>0.4+($i%6)*0.1]; }
-$plan = AiResourceLedger::simulatedGatherPlan($roster, ["wood"=>200,"stone"=>200,"iron"=>0,"gold"=>0,"diamonds"=>0], "gear_up", ["greed"=>0.5]);
-check($plan["actions"] !== [] && $plan["tools_paid"] && ($plan["consumed"]["wood"]??0) >= 1,
-    "stageB gather plan: workers assigned with tool upkeep consumed from stock");
-$actors = array_column($plan["actions"],"actor");
-check(count($actors) === count(array_unique($actors)), "stageB gather plan: every action has a named worker, no aggregate increment");
-$ironActions = array_filter($plan["actions"], static fn($a)=>$a["resource"]==="iron");
-check(count($ironActions) >= 2, "stageB gather plan: need-driven — iron deficit attracts workers when gearing up");
-$planBroke = AiResourceLedger::simulatedGatherPlan($roster, ["wood"=>0,"stone"=>0,"iron"=>0,"gold"=>0,"diamonds"=>0], "grind", ["greed"=>0.5]);
-check(!$planBroke["tools_paid"] && $planBroke["consumed"] === [],
-    "stageB gather plan: no tools in stock = no tool consumption invented, yields halved");
-$planCapped = AiResourceLedger::simulatedGatherPlan($roster, AiResourceLedger::CAPS, "grind", ["greed"=>0.5]);
-check($planCapped["actions"] === [], "stageB gather plan: full stockpile gathers nothing (same caps as physical)");
+$builders = ["w3","w7","w11"];
+$plan = AiResourceLedger::baseMaterialPlan($roster, ["wood"=>0,"stone"=>0,"iron"=>0], "grind", ["greed"=>0.5], ["assigned_ids"=>$builders]);
+check($plan["actions"] !== []
+    && array_filter($plan["actions"], static fn($a)=>!in_array($a["actor"], $builders, true)) === [],
+    "stageB base materials: only assigned builders top up base reserve");
+$planNone = AiResourceLedger::baseMaterialPlan($roster, ["wood"=>0,"stone"=>0,"iron"=>0], "grind", ["greed"=>0.5]);
+check($planNone["actions"] === [], "stageB base materials: no assigned builders = no gathering");
+$planCapped = AiResourceLedger::baseMaterialPlan($roster, AiResourceLedger::CAPS, "grind", ["greed"=>0.5], ["assigned_ids"=>$builders]);
+check($planCapped["actions"] === [], "stageB base materials: full reserve gathers nothing");
 
-// Production stockpile reconciliation: gather -> craft -> sync -> restart.
+// Cosmic stockpile reconciliation: cosmic items only, no manufacturing.
 $ptmp = sys_get_temp_dir() . "/on-stageb-prod-" . getmypid() . ".json"; @unlink($ptmp); @unlink($ptmp.".bak");
 $prod = new AiProductionService($ptmp);
-$prod->setFactionState("fac-a", 50000, ["iron_ore"=>8,"diamond"=>4]);
-$prod->gather("fac-a","iron_ore",4);
-$made = $prod->produce("fac-a","smelt_iron",$t0);
-check($made !== null && $prod->reconcileStockpile("fac-a")["ok"],
-    "stageB production: stockpile reconciles after sync+gather+craft consumption/output");
+$prod->setFactionState("fac-a", 50000, ["white_scroll"=>2]);
+check($prod->gather("fac-a","iron_ore",4) === 0
+    && $prod->produce("fac-a","smelt_iron",$t0) === null
+    && $prod->reconcileStockpile("fac-a")["ok"],
+    "stageB cosmic: vanilla gathering/manufacturing retired, stockpile reconciles");
 $prod2 = new AiProductionService($ptmp);
-check($prod2->reconcileStockpile("fac-a")["ok"], "stageB production: reconciliation survives restart");
+check($prod2->reconcileStockpile("fac-a")["ok"], "stageB cosmic: reconciliation survives restart");
 @unlink($ptmp); @unlink($ptmp.".bak");
 
-// Director wiring: no unexplained increments remain in gather path.
-check(!str_contains($directorSrc, '$data["wood"]+=') && str_contains($directorSrc, "simulatedGatherPlan")
+// Director wiring: base materials accountable, no aggregate increments.
+check(!str_contains($directorSrc, '$data["wood"]+=') && str_contains($directorSrc, "baseMaterialPlan")
     && str_contains($directorSrc, "AiResourceLedger"),
-    "stageB ledger: director gather uses accountable plan + ledger, aggregate increments removed");
+    "stageB ledger: director base materials use accountable plan + ledger");
 
 // --- AH supply (Stage B §6) ---
 require_once $root . "/src/Economy/AuctionHouseService.php";

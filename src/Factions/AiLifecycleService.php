@@ -6,7 +6,6 @@ namespace Network\Core\Factions;
 use Network\Core\Bots\BotGearProgression;
 use Network\Core\Bots\BotRole;
 use Network\Core\Gear\CosmicArmorSetService;
-use Network\Core\Gear\CosmicLoadoutService;
 use Network\Core\Storage\JsonFileStore;
 
 /**
@@ -22,14 +21,16 @@ use Network\Core\Storage\JsonFileStore;
  *
  * This service is the single authority both the live director/
  * campaign/Main tick and the headless simulation use for:
- *  - SOTW phase gates (what may be manufactured/listed when),
+ *  - SOTW phase gates (what may be built/listed when),
  *  - individual member records (equipment, kills, deaths, assists,
- *    gathered, manufactured/received, task, achievements),
- *  - the equipment registry: every manufactured G-Set/God piece has
- *    a unique id, exact slot/set/enchants (from the real
- *    CosmicLoadoutService blueprint + CosmicArmorSetService sets),
- *    provenance (inputs consumed, crafter, time), owner and status
- *    (stored/equipped/listed/sold/lost) with a history trail,
+ *    XP ground/spent, books, received pieces, task, achievements),
+ *  - the equipment registry: every cosmic set piece has a unique id,
+ *    exact slot/set/enchants, provenance (envoy/loot/lootbox/event/
+ *    AH/trade source, time), owner and status
+ *    (stored/equipped/listed/sold/lost/retired) with a history trail.
+ *    Pieces are ACQUIRED, never manufactured from vanilla resources;
+ *    G-Set/God tier is derived from enchants actually applied to the
+ *    cosmic piece (CosmicProgressionService::derivedTier),
  *  - strategic equipment distribution (best fighter/defender/
  *    frontline/engineer by context, never a random recruit),
  *  - need-based AH surplus/buy decisions (the 12/hour cap is a hard
@@ -41,7 +42,7 @@ use Network\Core\Storage\JsonFileStore;
  *    reconcile with member records by construction.
  *
  * Nothing here manufactures statistics: pieces exist only when a
- * production job consumed real inputs over real time; kills exist
+ * real acquisition source granted them; kills exist
  * only when modelled damage from an actual equipped member depletes
  * an actual opponent. Gear stage derives from equipped pieces via
  * BotGearProgression stages — a faction gear_xp number is not a
@@ -108,18 +109,19 @@ final class AiLifecycleService{
 
     // ---- SOTW phase gates ----
     /**
-     * Progression phases by season age. Targets calibrated to recipe
-     * costs below: a G-Set piece needs a diamond piece (5-8 diamonds)
-     * + 4 diamonds + gold + a legendary book + a 3h craft, so the
-     * first legitimate piece cannot complete before ~6h even for a
-     * rich, organised faction; a full set is days of work.
+     * Progression phases by season age. Targets calibrated to the
+     * cosmic loop: a G-Set piece needs a specialty set piece from
+     * envoy/loot/lootbox/event/AH plus hours of spawner XP spent at
+     * the Enchanter on books that actually apply, so the first
+     * legitimate G piece cannot complete before ~6h even for a rich,
+     * organised faction; a full God set is days of work.
      *
      * @var array<int,array{id:string,until:int,label:string}>
      */
     public const PHASES = [
-        ["id" => "sotw_claim",       "until" => 3600,   "label" => "0-1h scout/claim/gather/basic"],
-        ["id" => "processing",       "until" => 10800,  "label" => "1-3h processing/early gear/enchanting"],
-        ["id" => "advanced_gather",  "until" => 21600,  "label" => "3-6h advanced gathering, G-Set ingredients"],
+        ["id" => "sotw_claim",       "until" => 3600,   "label" => "0-1h scout/claim/base/first envoys"],
+        ["id" => "processing",       "until" => 10800,  "label" => "1-3h spawner XP/enchanter/early cosmic sets"],
+        ["id" => "advanced_gather",  "until" => 21600,  "label" => "3-6h envoys/bosses, legendary books, set building"],
         ["id" => "first_advanced",   "until" => 43200,  "label" => "6-12h first advanced pieces"],
         ["id" => "divergence",       "until" => 86400,  "label" => "12-24h meaningful progression"],
         ["id" => "established",      "until" => 259200, "label" => "days 2-3 competitive advantage"],
@@ -134,14 +136,12 @@ final class AiLifecycleService{
     public static function phaseId(int $seasonAgeSeconds) : string{
         return self::PHASES[self::phaseIndex($seasonAgeSeconds)]["id"];
     }
-    /** Minimum phase index to START a production tier. */
+    /** Minimum phase index at which a derived tier may first appear. */
     public static function minPhaseForTier(string $tier) : int{
         return match($tier){
-            "leather", "iron" => 0,
-            "diamond" => 1,
-            "enchanted" => 1,
-            "gset" => 2,   // job may start 3-6h; 3h craft => completes 6-12h
-            "god" => 4,    // 12-24h start at earliest, 4h craft + costs
+            "cosmic", "enchanted" => 0,
+            "gset" => 2,   // 3-6h at earliest: piece + XP + applied books
+            "god" => 4,    // 12-24h at earliest
             default => 0,
         };
     }
@@ -150,94 +150,28 @@ final class AiLifecycleService{
         return [0, 2, 3, 4, 6, 8, 8][self::phaseIndex($seasonAgeSeconds)];
     }
 
-    // ---- Equipment catalogue ----
+    // ---- Equipment model: cosmic sets, built up with enchants ----
     public const SLOTS = ["helmet", "chestplate", "leggings", "boots", "weapon"];
-    /** Gear tier value per equipment tier (member stage derivation). */
-    public const TIER_VALUE = ["none" => 0, "leather" => 1, "iron" => 2, "diamond" => 3,
-        "enchanted" => 4, "gset" => 5, "god" => 6];
     /**
-     * Manufacturing catalogue. Costs are director-stockpile resources
-     * plus market ingredients (bought with real vault money) plus an
-     * enchanter/crafting money fee (explicit sink) plus craft time.
-     * Upgrade tiers consume the previous piece (base_piece) — a piece
-     * is transformed, never duplicated.
-     *
-     * @var array<string,array<string,mixed>>
+     * Gear tier value per DERIVED tier. A bare specialty set piece is
+     * already real progression; enchants applied to it raise it to
+     * enchanted, then G-Set, then God. Legacy vanilla tiers keep
+     * values only so old saves can be read and retired honestly.
      */
-    public const PIECE_CATALOGUE = [
-        "leather" => ["resources" => ["wood" => 2], "market" => [], "money" => 0,
-            "craft_seconds" => 600, "infra" => 0, "base_piece" => null, "value" => 60],
-        "iron" => ["resources" => ["iron" => 6, "wood" => 1], "market" => [], "money" => 25,
-            "craft_seconds" => 900, "infra" => 0, "base_piece" => null, "value" => 350],
-        "diamond" => ["resources" => ["diamonds" => 6, "iron" => 2], "market" => [], "money" => 100,
-            "craft_seconds" => 2700, "infra" => 1, "base_piece" => null, "value" => 1400],
-        "enchanted" => ["resources" => ["gold" => 4], "market" => [], "money" => 500,
-            "craft_seconds" => 3600, "infra" => 1, "base_piece" => "diamond", "value" => 3200],
-        "gset" => ["resources" => ["diamonds" => 4, "gold" => 6],
-            "market" => ["enchant_book_legendary" => 1], "money" => 1000,
-            "craft_seconds" => 10800, "infra" => 2, "base_piece" => "enchanted", "value" => 15000],
-        "god" => ["resources" => ["diamonds" => 4, "gold" => 8],
-            "market" => ["netherite_ingot" => 2, "enchant_book_legendary" => 1], "money" => 2500,
-            "craft_seconds" => 14400, "infra" => 3, "base_piece" => "gset", "value" => 45000],
-    ];
-    /** Slot resource multiplier (chestplate costs more than boots). */
-    public static function slotCostFactor(string $slot) : float{
-        return match($slot){ "chestplate" => 1.3, "leggings" => 1.15, "weapon" => 0.7, default => 1.0 };
+    public const TIER_VALUE = ["none" => 0, "legacy" => 0,
+        "leather" => 1, "iron" => 2, "diamond" => 3,
+        "cosmic" => 3, "enchanted" => 4, "gset" => 5, "god" => 6];
+    /** Tiers that exist in the cosmic model (everything else is legacy). */
+    public const COSMIC_TIERS = ["cosmic", "enchanted", "gset", "god"];
+
+    /** Reference value of a piece in its current state. */
+    public static function pieceValue(array $piece) : int{
+        return CosmicProgressionService::pieceValue(
+            isset($piece["set"]) && is_string($piece["set"]) ? $piece["set"] : null,
+            (string)($piece["slot"] ?? "chestplate"),
+            is_array($piece["enchants"] ?? null) ? $piece["enchants"] : []);
     }
-    /**
-     * Exact cost to manufacture one piece. $archetype is the loadout
-     * archetype (tank/attack/bow/dragon/yeti/...) whose blueprint
-     * enchants the piece will carry at gset/god tier.
-     *
-     * @return array{resources:array<string,int>,market:array<string,int>,money:int,craft_seconds:int,infra:int,base_piece:?string,value:int,min_phase:int}
-     */
-    public static function pieceCost(string $tier, string $slot) : array{
-        $def = self::PIECE_CATALOGUE[$tier] ?? self::PIECE_CATALOGUE["leather"];
-        $factor = self::slotCostFactor($slot);
-        $resources = [];
-        foreach($def["resources"] as $res => $amt){
-            $resources[$res] = max(1, (int)round($amt * $factor));
-        }
-        return ["resources" => $resources, "market" => $def["market"],
-            "money" => (int)round($def["money"] * $factor),
-            "craft_seconds" => (int)round($def["craft_seconds"] * $factor),
-            "infra" => $def["infra"], "base_piece" => $def["base_piece"],
-            "value" => (int)round($def["value"] * $factor),
-            "min_phase" => self::minPhaseForTier($tier)];
-    }
-    /**
-     * Enchants a manufactured piece carries. Below gset: vanilla
-     * protection/sharpness progression. G-Set: the real blueprint
-     * enchants for the archetype slot (first tranche — the rest are
-     * applied by the god upgrade, so a fresh G piece is strong but
-     * not finished). God: full blueprint. Weapon uses weapon enchants.
-     *
-     * @return array<string,int>
-     */
-    public static function pieceEnchants(string $tier, string $slot, string $archetype) : array{
-        if($tier === "leather"){ return []; }
-        if($tier === "iron"){ return $slot === "weapon" ? ["sharpness" => 2] : ["protection" => 1]; }
-        if($tier === "diamond"){ return $slot === "weapon" ? ["sharpness" => 4, "unbreaking" => 3] : ["protection" => 3, "unbreaking" => 3]; }
-        if($tier === "enchanted"){ return $slot === "weapon" ? ["sharpness" => 5, "unbreaking" => 3] : ["protection" => 4, "unbreaking" => 3]; }
-        $blueprint = CosmicLoadoutService::blueprint($archetype);
-        if($blueprint === null){ return ["protection" => 4, "unbreaking" => 3]; }
-        $full = $slot === "weapon" ? $blueprint["weapon_enchants"] : ($blueprint["armor"][$slot] ?? []);
-        if($tier === "god"){ return $full; }
-        // G-Set tranche: core enchants first (overload/enlighted/tank/
-        // valor + slot signature), remainder waits for god upgrade.
-        $core = ["overload", "enlighted", "tank", "valor", "rage", "lifesteal", "teleblock", "snipe"];
-        $out = [];
-        foreach($full as $id => $level){
-            if(in_array($id, $core, true) || count($out) < 4){ $out[$id] = $level; }
-        }
-        return $out;
-    }
-    /** Set id a gset/god piece belongs to (real CosmicArmorSetService set). */
-    public static function pieceSet(string $tier, string $archetype) : ?string{
-        if(!in_array($tier, ["gset", "god"], true)){ return null; }
-        $blueprint = CosmicLoadoutService::blueprint($archetype);
-        return $blueprint["set"] ?? null;
-    }
+
     public static function archetypeForMember(array $member) : string{
         $role = (string)($member["role"] ?? "attacker");
         $botRole = match($role){
@@ -267,8 +201,13 @@ final class AiLifecycleService{
             "previous_equipment" => [], // slot => last piece id replaced/lost
             "kills" => 0, "deaths" => 0, "assists" => 0,
             "combat_xp" => 0, "damage_dealt" => 0.0, "damage_taken" => 0.0,
-            "gathered" => [],           // resource => units personally gathered
-            "manufactured" => [],       // piece ids this member crafted
+            "xp" => 0,                  // spendable Enchanter XP (spawner-ground)
+            "xp_ground" => 0, "xp_spent" => 0, "souls" => 0,
+            "mob_kills" => 0, "books_bought" => 0, "books_applied" => 0,
+            "books_failed" => 0, "envoy_chests" => 0, "boss_kills" => 0,
+            "warzone_seconds" => 0, "mood" => "steady", "idle_seconds" => 0,
+            "gathered" => [],           // legacy/base-material record only
+            "manufactured" => [],       // legacy field; nothing is manufactured now
             "received" => [],           // piece ids issued to this member
             "task" => "idle", "achievements" => [],
             "potions" => 0, "recover_until" => 0, "joined_at" => 0,
@@ -293,8 +232,8 @@ final class AiLifecycleService{
             $avg >= 5.75 => BotGearProgression::STAGE_GOD,
             $avg >= 4.75 => BotGearProgression::STAGE_GSET,
             $avg >= 3.75 => BotGearProgression::STAGE_ENCHANTED,
-            $avg >= 2.75 => BotGearProgression::STAGE_DIAMOND,
-            $avg >= 1.75 => BotGearProgression::STAGE_IRON,
+            $avg >= 2.75 => BotGearProgression::STAGE_DIAMOND, // bare cosmic set
+            $avg >= 1.75 => BotGearProgression::STAGE_IRON,    // partial cosmic set
             default => BotGearProgression::STAGE_STARTER,
         };
     }
@@ -320,6 +259,7 @@ final class AiLifecycleService{
             $decoded = json_decode((string)file_get_contents($path), true);
             if(is_array($decoded) && ($decoded["version"] ?? null) === 1 && is_array($decoded["pieces"] ?? null)){
                 $this->state = array_replace($this->state, $decoded);
+                $this->migrateLegacyPieces();
                 foreach($this->state["pieces"] as $piece){
                     $this->factionIndex[(string)($piece["faction"] ?? "")][] = (string)$piece["id"];
                 }
@@ -352,33 +292,135 @@ final class AiLifecycleService{
         return $out;
     }
     /**
-     * Register a manufactured piece. Caller must already have consumed
-     * the inputs (resources/market/money/base piece) — provenance
-     * records exactly what was consumed, by whom, when.
+     * Honest migration of pre-cosmic saves (2026-12-12): pieces that
+     * were manufactured from vanilla resources (leather/iron/diamond
+     * tiers, or gset/god pieces with no acquisition source) are
+     * RETIRED — not silently converted into cosmic wealth. Their
+     * history records why; factions re-acquire real specialty set
+     * pieces from envoys/loot/lootboxes/events/AH. Pieces already
+     * carrying a legitimate acquisition source are kept and their
+     * tier re-derived from applied enchants.
+     */
+    private function migrateLegacyPieces() : void{
+        $changed = false;
+        foreach($this->state["pieces"] as $id => &$piece){
+            $source = (string)($piece["provenance"]["source"] ?? $piece["source"] ?? "");
+            $legit = in_array($source, CosmicProgressionService::SOURCES, true)
+                && isset($piece["set"]);
+            if($legit){
+                $piece["tier"] = CosmicProgressionService::derivedTier(
+                    is_array($piece["enchants"] ?? null) ? $piece["enchants"] : [],
+                    (string)($piece["slot"] ?? "chestplate"),
+                    (string)($piece["weapon_kind"] ?? "sword"));
+                $piece["value"] = self::pieceValue($piece);
+                continue;
+            }
+            if(($piece["status"] ?? "") === "retired"){ continue; }
+            $piece["legacy_tier"] = (string)($piece["tier"] ?? "unknown");
+            $piece["tier"] = "legacy";
+            $piece["status"] = "retired";
+            $piece["owner"] = null;
+            $piece["value"] = 0;
+            $piece["history"][] = ["at" => time(), "event" => "retired_legacy_manufactured",
+                "owner" => null];
+            $changed = true;
+        }
+        unset($piece);
+        if($changed){ $this->save(); }
+    }
+
+    /**
+     * Register a cosmic piece a faction just ACQUIRED. $descriptor is
+     * a CosmicProgressionService loot piece (set/slot/weapon_kind);
+     * $source must be a legitimate acquisition route. The piece
+     * starts bare (tier cosmic, no enchants) unless $enchants carries
+     * enchants already on it (AH/trade/loot of a built piece).
      *
+     * @param array<string,mixed> $descriptor
      * @param array<string,mixed> $provenance
+     * @param array<string,int> $enchants
      * @return array<string,mixed> the piece record
      */
-    public function registerPiece(string $factionId, string $tier, string $slot, string $archetype,
-        string $crafterId, int $now, array $provenance) : array{
+    public function registerAcquiredPiece(string $factionId, array $descriptor, string $source,
+        string $acquiredBy, int $now, array $provenance = [], array $enchants = []) : array{
         $id = "piece-" . $this->state["nextId"]++;
-        $set = self::pieceSet($tier, $archetype);
-        $setName = $set !== null ? (CosmicArmorSetService::all()[$set]["name"] ?? $set) : null;
+        $set = isset($descriptor["set"]) && is_string($descriptor["set"]) ? $descriptor["set"] : null;
+        $slot = (string)($descriptor["slot"] ?? "chestplate");
+        $weaponKind = isset($descriptor["weapon_kind"]) && is_string($descriptor["weapon_kind"])
+            ? $descriptor["weapon_kind"] : null;
         $piece = [
-            "id" => $id, "faction" => $factionId, "tier" => $tier, "slot" => $slot,
-            "set" => $set, "set_name" => $setName, "archetype" => $archetype,
-            "enchants" => self::pieceEnchants($tier, $slot, $archetype),
-            "value" => self::pieceCost($tier, $slot)["value"],
-            "status" => "stored", "owner" => null, "crafter" => $crafterId,
-            "created_at" => $now, "provenance" => $provenance,
-            "holy_protected" => in_array($tier, ["gset", "god"], true), // White Scroll
-            "history" => [["at" => $now, "event" => "manufactured", "by" => $crafterId]],
+            "id" => $id, "faction" => $factionId, "faction_id" => $factionId,
+            "name" => CosmicProgressionService::setName($set) . " " . ucfirst($slot),
+            "slot" => $slot,
+            "set" => $set, "set_name" => CosmicProgressionService::setName($set),
+            "weapon_kind" => $weaponKind, "enchants" => $enchants,
+            "tier" => CosmicProgressionService::derivedTier($enchants, $slot, $weaponKind ?? "sword"),
+            "status" => "stored", "owner" => null, "acquired_by" => $acquiredBy,
+            "source" => $source, "created_at" => $now,
+            "provenance" => $provenance + ["source" => $source, "acquired_by" => $acquiredBy, "at" => $now],
+            "holy_protected" => false,
+            "history" => [["at" => $now, "event" => "acquired_" . $source, "by" => $acquiredBy]],
         ];
+        $piece["value"] = self::pieceValue($piece);
         $this->state["pieces"][$id] = $piece;
         $this->factionIndex[$factionId][] = $id;
         $this->save();
         return $piece;
     }
+
+    /**
+     * Record enchants applied to a piece (Enchanter book outcome).
+     * Tier and value re-derive from what is now on the piece; returns
+     * the updated piece or null when unknown/retired.
+     *
+     * @param array<string,int> $enchants full enchant map after application
+     * @return array<string,mixed>|null
+     */
+    public function updatePieceEnchants(string $pieceId, array $enchants, int $now, string $event) : ?array{
+        if(!isset($this->state["pieces"][$pieceId])){ return null; }
+        $piece = &$this->state["pieces"][$pieceId];
+        if(($piece["status"] ?? "") === "retired"){ unset($piece); return null; }
+        $piece["enchants"] = $enchants;
+        $piece["tier"] = CosmicProgressionService::derivedTier($enchants,
+            (string)$piece["slot"], (string)($piece["weapon_kind"] ?? "sword"));
+        $piece["value"] = self::pieceValue($piece);
+        $piece["history"][] = ["at" => $now, "event" => $event, "owner" => $piece["owner"] ?? null];
+        $out = $piece;
+        unset($piece);
+        $this->save();
+        return $out;
+    }
+
+    /** Mark/unmark white-scroll protection on a piece. */
+    public function setPieceProtected(string $pieceId, bool $protected, int $now) : bool{
+        if(!isset($this->state["pieces"][$pieceId])){ return false; }
+        $this->state["pieces"][$pieceId]["holy_protected"] = $protected;
+        $this->state["pieces"][$pieceId]["history"][] = ["at" => $now,
+            "event" => $protected ? "white_scroll_applied" : "white_scroll_consumed", "owner" => null];
+        $this->save();
+        return true;
+    }
+
+    /**
+     * Transfer a piece to another faction (AH sale, trade, sell-back,
+     * looted in war). Provenance chain is preserved and extended —
+     * a taken G-Set keeps its identity and history.
+     */
+    public function transferPiece(string $pieceId, string $toFaction, string $status,
+        ?string $owner, int $now, string $event) : bool{
+        if(!isset($this->state["pieces"][$pieceId])){ return false; }
+        $from = (string)($this->state["pieces"][$pieceId]["faction"] ?? "");
+        $this->state["pieces"][$pieceId]["faction"] = $toFaction;
+        $this->state["pieces"][$pieceId]["faction_id"] = $toFaction;
+        $this->state["pieces"][$pieceId]["status"] = $status;
+        $this->state["pieces"][$pieceId]["owner"] = $owner;
+        $this->state["pieces"][$pieceId]["history"][] = ["at" => $now,
+            "event" => $event, "from" => $from, "to" => $toFaction];
+        $this->factionIndex[$toFaction][] = $pieceId;
+        $this->save();
+        return true;
+    }
+
     /** Transition a piece's status/owner with history. False if unknown. */
     public function transitionPiece(string $pieceId, string $status, ?string $owner, int $now, string $event) : bool{
         if(!isset($this->state["pieces"][$pieceId])){ return false; }
@@ -389,28 +431,42 @@ final class AiLifecycleService{
         return true;
     }
     /**
-     * Complete-set detection from equipped pieces: 4 armour slots of
-     * the same set at gset tier or better = complete G-Set; all four
-     * at god tier + god weapon = God Set.
+     * Set status from equipped pieces: cosmic_set = 4 armour slots of
+     * the same specialty set (the set bonus is live); gset = that set
+     * with every piece built to G-Set tier or better through applied
+     * enchants; god = every piece God tier plus a God weapon.
      *
      * @param array<string,array<string,mixed>> $piecesById
-     * @return array{gset:?string,god:bool}
+     * @return array{cosmic_set:?string,gset:?string,god:bool,set_pieces:int}
      */
     public static function memberSetStatus(array $member, array $piecesById) : array{
-        $sets = []; $godArmour = 0;
+        $sets = []; $tiersBySet = []; $godArmour = 0;
         foreach(["helmet", "chestplate", "leggings", "boots"] as $slot){
             $pieceId = $member["equipment"][$slot] ?? null;
             $piece = $pieceId !== null ? ($piecesById[$pieceId] ?? null) : null;
             if($piece === null || ($piece["set"] ?? null) === null){ continue; }
-            $sets[(string)$piece["set"]] = ($sets[(string)$piece["set"]] ?? 0) + 1;
+            if(($piece["status"] ?? "") === "retired"){ continue; }
+            $set = (string)$piece["set"];
+            $sets[$set] = ($sets[$set] ?? 0) + 1;
+            $tiersBySet[$set][] = self::TIER_VALUE[(string)($piece["tier"] ?? "cosmic")] ?? 3;
             if(($piece["tier"] ?? "") === "god"){ $godArmour++; }
         }
+        $cosmicSet = null; $setPieces = 0;
+        foreach($sets as $set => $count){
+            if($count > $setPieces){ $setPieces = $count; }
+            if($count >= 4){ $cosmicSet = $set; }
+        }
         $gset = null;
-        foreach($sets as $set => $count){ if($count >= 4){ $gset = $set; } }
+        if($cosmicSet !== null){
+            $minTier = min($tiersBySet[$cosmicSet] ?? [0]);
+            if($minTier >= self::TIER_VALUE["gset"]){ $gset = $cosmicSet; }
+        }
         $weaponId = $member["equipment"]["weapon"] ?? null;
         $weapon = $weaponId !== null ? ($piecesById[$weaponId] ?? null) : null;
-        $god = $gset !== null && $godArmour >= 4 && $weapon !== null && ($weapon["tier"] ?? "") === "god";
-        return ["gset" => $gset, "god" => $god];
+        $god = $gset !== null && $godArmour >= 4 && $weapon !== null
+            && ($weapon["tier"] ?? "") === "god";
+        return ["cosmic_set" => $cosmicSet, "gset" => $gset, "god" => $god,
+            "set_pieces" => $setPieces];
     }
 
     // ---- Strategic distribution ----
@@ -428,14 +484,30 @@ final class AiLifecycleService{
     public static function distributionChoice(array $members, array $piece, array $piecesById,
         string $context = "peace", int $now = 0) : ?array{
         $slot = (string)$piece["slot"];
-        $pieceValue = self::TIER_VALUE[(string)$piece["tier"]] ?? 0;
+        $pieceTier = self::TIER_VALUE[(string)($piece["tier"] ?? "cosmic")] ?? 3;
+        $pieceValue = (int)($piece["value"] ?? self::pieceValue($piece));
         $best = null;
         foreach($members as $member){
             if((int)($member["recover_until"] ?? 0) > $now){ continue; }
             $currentId = $member["equipment"][$slot] ?? null;
             $current = $currentId !== null ? ($piecesById[$currentId] ?? null) : null;
-            $currentValue = $current !== null ? (self::TIER_VALUE[(string)$current["tier"]] ?? 0) : 0;
-            if($currentValue >= $pieceValue){ continue; } // no upgrade for them
+            $currentTier = $current !== null ? (self::TIER_VALUE[(string)($current["tier"] ?? "cosmic")] ?? 3) : 0;
+            $currentValue = $current !== null ? (int)($current["value"] ?? self::pieceValue($current)) : 0;
+            // Upgrade = higher derived tier, or same tier with clearly
+            // more built value, or completing their specialty set.
+            $completesSet = ($piece["set"] ?? null) !== null && $slot !== "weapon"
+                && ($current === null || ($current["set"] ?? null) !== $piece["set"]);
+            $setCount = 0;
+            if(($piece["set"] ?? null) !== null){
+                foreach($member["equipment"] ?? [] as $eqId){
+                    $eq = $piecesById[$eqId] ?? null;
+                    if($eq !== null && ($eq["set"] ?? null) === $piece["set"]){ $setCount++; }
+                }
+            }
+            $isUpgrade = $current === null || $pieceTier > $currentTier
+                || ($pieceTier === $currentTier && $pieceValue > $currentValue * 1.25)
+                || ($completesSet && $setCount >= 2 && $pieceTier >= $currentTier);
+            if(!$isUpgrade){ continue; }
             $role = (string)($member["role"] ?? "attacker");
             $roleFit = match($context){
                 "defence" => ["defender" => 30, "engineer" => 22, "leader" => 26, "officer" => 20, "attacker" => 12, "archer" => 14, "scout" => 6][$role] ?? 10,
@@ -450,19 +522,20 @@ final class AiLifecycleService{
             if(($piece["set"] ?? null) !== null){
                 foreach($member["equipment"] ?? [] as $eqId){
                     $eq = $piecesById[$eqId] ?? null;
-                    if($eq !== null && ($eq["set"] ?? null) === $piece["set"]){ $setBonus += 25.0; }
+                    if($eq !== null && ($eq["set"] ?? null) === $piece["set"]){ $setBonus += 60.0; }
                 }
             }
             $score = $roleFit + $setBonus
                 + (float)($member["skill"] ?? 0.5) * 25.0
                 + min(20.0, (int)($member["kills"] ?? 0) * 1.5)
-                + ($pieceValue - $currentValue) * 4.0
+                + ($pieceTier - $currentTier) * 6.0
+                + min(10.0, max(0, $pieceValue - $currentValue) / 4000.0)
                 + min(8.0, max(0, $now - (int)($member["joined_at"] ?? $now)) / 86400.0);
             if($best === null || $score > $best["score"]){
                 $best = ["member_id" => (string)$member["id"], "score" => round($score, 2),
                     "reason" => "$role fit for $context, skill " . ($member["skill"] ?? "?")
                         . ", kills " . (int)($member["kills"] ?? 0)
-                        . ", slot upgrade +" . ($pieceValue - $currentValue)];
+                        . ", " . ($piece["set_name"] ?? "Cosmic") . " $slot upgrade"];
             }
         }
         return $best;
@@ -481,47 +554,65 @@ final class AiLifecycleService{
         if(self::distributionChoice($members, $piece, $piecesById, "peace") !== null){ return false; }
         // Keep at least one spare per slot for deaths/replacements;
         // god pieces are never surplus while any member lacks god tier.
-        $minSpares = in_array((string)$piece["tier"], ["diamond", "enchanted", "gset", "god"], true) ? 2 : 1;
+        $minSpares = in_array((string)($piece["tier"] ?? "cosmic"), ["enchanted", "gset", "god"], true) ? 2 : 1;
         if($storedSparesForSlot < $minSpares){ return false; }
         return true;
     }
     /**
-     * Need-based AH buy decision: buy only to fill a real gap —
-     * a member slot upgrade the faction cannot yet manufacture
-     * cheaper, a planned-production ingredient shortage, or potion
-     * shortage before a fight. Price/reserve/personality gates are
-     * the caller's (AiFactionPersonality::marketDecision); this
-     * answers "do we need it at all", which is what stops the
-     * Day-2 drain where factions bought everything underpriced.
+     * Need-based AH buy decision for COSMIC items only. Vanilla
+     * resources/gear are never needed (they are not progression).
+     * Need = a member slot/set upgrade, a scroll/orb/book/spawner/
+     * lootbox/pet shortage against real faction state passed in
+     * $shortage (item key => units still wanted), or potion shortage.
+     * Price/reserve/personality gates are the caller's.
      *
      * @param array<int,array<string,mixed>> $members
      * @param array<string,array<string,mixed>> $piecesById
-     * @param array<string,int> $ingredientShortage resource => units still needed
+     * @param array<string,int> $shortage cosmic item key => units wanted
      * @return array{need:bool,reason:string}
      */
     public static function buyNeed(string $itemName, array $members, array $piecesById,
-        array $ingredientShortage = [], int $potionStock = 99) : array{
-        $key = strtolower(str_replace([" ", "-"], "_", $itemName));
-        if(isset($ingredientShortage[$key]) && $ingredientShortage[$key] > 0){
-            return ["need" => true, "reason" => "planned production needs $key"];
+        array $shortage = [], int $potionStock = 99) : array{
+        $key = strtolower(str_replace([" ", "-"], "_", trim($itemName)));
+        $key = preg_replace('/§./u', '', $key) ?? $key;
+        if(!CosmicProgressionService::isCosmicMarketItem($key)){
+            return ["need" => false, "reason" => "$key is not cosmic progression content"];
+        }
+        if(isset($shortage[$key]) && $shortage[$key] > 0){
+            return ["need" => true, "reason" => "faction shortage: $key x" . $shortage[$key]];
         }
         if($key === "strength_potion" && $potionStock < count($members)){
             return ["need" => true, "reason" => "potion stock below roster size"];
         }
-        $slotTier = [
-            "diamond_helmet" => ["helmet", "diamond"], "diamond_chestplate" => ["chestplate", "diamond"],
-            "diamond_leggings" => ["leggings", "diamond"], "diamond_boots" => ["boots", "diamond"],
-            "diamond_sword" => ["weapon", "diamond"], "iron_helmet" => ["helmet", "iron"],
-            "iron_chestplate" => ["chestplate", "iron"], "iron_sword" => ["weapon", "iron"],
-        ];
-        if(isset($slotTier[$key])){
-            [$slot, $tier] = $slotTier[$key];
-            $piece = ["slot" => $slot, "tier" => $tier];
-            $choice = self::distributionChoice($members, $piece, $piecesById, "peace");
-            if($choice !== null){
-                return ["need" => true, "reason" => "member slot upgrade ($slot)"];
+        // Specialty set piece by name: "engineer_chestplate",
+        // "dimensional_traveler_boots", "gset_chestplate", "god_boots".
+        foreach(CosmicProgressionService::sets() as $setId => $setName){
+            foreach(["helmet", "chestplate", "leggings", "boots"] as $slot){
+                if($key === $setId . "_" . $slot
+                    || $key === strtolower(str_replace(" ", "_", $setName)) . "_" . $slot){
+                    $piece = ["slot" => $slot, "tier" => "cosmic", "set" => $setId,
+                        "set_name" => $setName, "enchants" => []];
+                    $piece["value"] = self::pieceValue($piece);
+                    $choice = self::distributionChoice($members, $piece, $piecesById, "peace");
+                    return $choice !== null
+                        ? ["need" => true, "reason" => "$setName $slot fills a member gap"]
+                        : ["need" => false, "reason" => "no member needs a $setName $slot"];
+                }
             }
-            return ["need" => false, "reason" => "no member needs a $slot upgrade"];
+        }
+        foreach(["gset" => "gset", "god" => "god", "godset" => "gset"] as $prefix => $tier){
+            foreach(["helmet", "chestplate", "leggings", "boots", "weapon"] as $slot){
+                if($key === $prefix . "_" . $slot){
+                    $piece = ["slot" => $slot, "tier" => $tier, "set" => null,
+                        "set_name" => "Cosmic", "enchants" => array_fill_keys(
+                            ["a","b","c","d","e","f","g","h","i"], 3)];
+                    $piece["value"] = self::pieceValue($piece);
+                    $choice = self::distributionChoice($members, $piece, $piecesById, "peace");
+                    return $choice !== null
+                        ? ["need" => true, "reason" => "$tier $slot upgrades a member"]
+                        : ["need" => false, "reason" => "no member needs a $tier $slot"];
+                }
+            }
         }
         return ["need" => false, "reason" => "no identified need for $key"];
     }
@@ -529,9 +620,12 @@ final class AiLifecycleService{
     // ---- Task assignment ----
     /**
      * Assign each member a task for this cycle from phase, goal,
-     * role and personality. Not everyone gathers: builders build,
-     * scouts scout, fighters train/defend, engineers craft/repair.
-     * Deterministic rotation by cycle so members rotate duties.
+     * role, personality and mood. The CosmicPE loop: grind spawners
+     * at home for XP, enchant at the Enchanter, contest envoys/
+     * bosses/Warzone, build/defend the base, scout, patrol. Nobody
+     * gathers wood/dirt for sale; "build" is the only task that
+     * touches base materials, and only against a real project.
+     * Rotation + mood make routines vary like real players.
      *
      * @param array<int,array<string,mixed>> $members
      * @param array<string,float> $traits
@@ -543,17 +637,23 @@ final class AiLifecycleService{
         $tasks = [];
         foreach($members as $i => $member){
             $role = (string)($member["role"] ?? "attacker");
+            $mood = (string)($member["mood"] ?? "steady");
             $rotate = ($i + $cycle) % 10;
             $task = match(true){
-                $role === "scout" => $rotate < 7 ? "scout" : "gather",
-                $role === "engineer" => $phase < 1 ? "build" : ($rotate < 6 ? "craft" : "build"),
-                $role === "leader" || $role === "officer" => $rotate < 5 ? "command" : "gather",
-                $goal === "defend" || $goal === "recover" => $rotate < 5 ? "defend" : "gather",
-                $goal === "raid" || $goal === "war" => $rotate < 5 ? "train" : "gather",
-                $phase === 0 => $rotate < 4 ? "build" : ($rotate < 8 ? "gather" : "scout"),
-                default => $rotate < 5 ? "gather" : ($rotate < 7 ? "train" : ($rotate < 9 ? "build" : "defend")),
+                $role === "scout" => $rotate < 5 ? "patrol" : ($rotate < 8 ? "envoy" : "scout"),
+                $role === "engineer" => $rotate < 6 ? "build" : ($rotate < 8 ? "grind" : "enchant"),
+                $role === "leader" || $role === "officer" => $rotate < 4 ? "command" : ($rotate < 7 ? "grind" : "patrol"),
+                $goal === "defend" || $goal === "recover" => $rotate < 5 ? "defend" : "grind",
+                $goal === "raid" || $goal === "war" => $rotate < 5 ? "patrol" : "grind",
+                $goal === "contest" => $rotate < 5 ? "envoy" : "grind",
+                $phase === 0 => $rotate < 4 ? "build" : ($rotate < 7 ? "grind" : "envoy"),
+                default => $rotate < 5 ? "grind" : ($rotate < 7 ? "envoy" : ($rotate < 9 ? "build" : "defend")),
             };
-            if((float)($traits["greed"] ?? 0.5) > 0.7 && $task === "train" && $rotate < 6){ $task = "gather"; }
+            if($mood === "bored" && in_array($task, ["grind", "build", "defend"], true) && $rotate < 6){
+                $task = "patrol"; // bored members propose Warzone patrols
+            }
+            if($mood === "focused" && $task === "patrol"){ $task = "grind"; }
+            if((float)($traits["greed"] ?? 0.5) > 0.7 && $task === "defend"){ $task = "envoy"; }
             $tasks[(string)$member["id"]] = $task;
         }
         return $tasks;
@@ -583,11 +683,12 @@ final class AiLifecycleService{
      */
     public static function resolveBattle(array &$attackers, array &$defenders, array $piecesById,
         array $attackerTraits, array $defenderTraits, int $now, int $seed,
-        string $attackerFaction = "", string $defenderFaction = "") : array{
+        string $attackerFaction = "", string $defenderFaction = "", string $context = "warzone") : array{
         $mkUnit = static function (array $member, string $side) use ($piecesById) : array{
             $stage = self::memberGearStage($member, $piecesById);
             $setStatus = self::memberSetStatus($member, $piecesById);
-            $mult = CosmicArmorSetService::splitMultipliers($setStatus["gset"], [], false, true);
+            $mult = CosmicArmorSetService::splitMultipliers(
+                $setStatus["cosmic_set"] ?? $setStatus["gset"], [], false, true);
             $hp = match($stage){
                 BotGearProgression::STAGE_GOD, BotGearProgression::STAGE_GSET => 44.0, // Godly Overload cap
                 BotGearProgression::STAGE_ENCHANTED => 40.0,
@@ -664,9 +765,11 @@ final class AiLifecycleService{
                         if($damagerId !== (string)$u["member"]["id"] && $dmg > 1.0){ $assists[] = $damagerId; }
                     }
                     $kills[] = ["killer" => (string)$u["member"]["id"],
-                        "killer_faction" => $u["side"] === "attacker" ? $attackerFaction : $defenderFaction,
+                        "killer_name" => (string)($u["member"]["name"] ?? ""),
+                        "victim_name" => (string)($units[$target]["member"]["name"] ?? ""),
+                        "killer_faction" => (string)($u["member"]["faction"] ?? ($u["side"] === "attacker" ? $attackerFaction : $defenderFaction)),
                         "victim" => (string)$units[$target]["member"]["id"],
-                        "victim_faction" => $units[$target]["side"] === "attacker" ? $attackerFaction : $defenderFaction,
+                        "victim_faction" => (string)($units[$target]["member"]["faction"] ?? ($units[$target]["side"] === "attacker" ? $attackerFaction : $defenderFaction)),
                         "assists" => $assists, "round" => $rounds];
                 }
             }
@@ -705,9 +808,22 @@ final class AiLifecycleService{
         $apply($attackers); $apply($defenders);
         $participants = [];
         foreach($units as $u){
+            $setStatus = self::memberSetStatus($u["member"], $piecesById);
+            $gear = [];
+            foreach($u["member"]["equipment"] ?? [] as $slot => $pieceId){
+                $piece = $piecesById[$pieceId] ?? null;
+                if($piece !== null){
+                    $gear[] = ($piece["set_name"] ?? "Cosmic") . " " . $slot
+                        . " (" . ($piece["tier"] ?? "cosmic") . ", "
+                        . count($piece["enchants"] ?? []) . " enchants)";
+                }
+            }
             $participants[] = ["member_id" => (string)$u["member"]["id"],
                 "name" => (string)($u["member"]["name"] ?? ""), "side" => $u["side"],
+                "faction" => (string)($u["member"]["faction"] ?? ""),
                 "role" => (string)($u["member"]["role"] ?? ""), "stage" => $u["stage"],
+                "set" => $setStatus["cosmic_set"], "gset" => $setStatus["gset"],
+                "god" => $setStatus["god"], "gear" => $gear,
                 "survived" => $u["alive"], "potions_used" => $u["potions_used"],
                 "damage" => round((float)($damageBy[(string)$u["member"]["id"]] ?? 0), 1)];
         }
@@ -719,6 +835,14 @@ final class AiLifecycleService{
             "defender_kills" => count(array_filter($kills, static fn($k) => $k["killer_faction"] === $defenderFaction)),
             "potions_used" => array_sum(array_column($participants, "potions_used")),
             "territory" => $winner === "attacker" ? "attacker gained ground" : "defender held",
+            "context" => $context,
+            "first_kill_round" => $kills === [] ? null : (int)$kills[0]["round"],
+            "turning_point" => $retreated !== null
+                ? $retreated . " side retreated after " . $rounds . " rounds"
+                : ($kills === [] ? "no kills; both sides disengaged"
+                    : "first kill in round " . (int)$kills[0]["round"] . " ("
+                        . ($kills[0]["killer_name"] ?? "") . " dropped "
+                        . ($kills[0]["victim_name"] ?? "") . ")"),
         ];
         return $record;
     }

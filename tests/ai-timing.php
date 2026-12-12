@@ -9,6 +9,14 @@ $root = dirname(__DIR__);
 require_once $root . "/src/Storage/JsonFileStore.php";
 require_once $root . "/src/Factions/AiFactionPersonality.php";
 require_once $root . "/src/Factions/AiScheduleService.php";
+require_once $root . "/tests/stubs/PocketMineTaskStub.php";
+require_once $root . "/src/Gear/CosmicArmorSetService.php";
+require_once $root . "/src/Enchantments/CosmicEnchantService.php";
+require_once $root . "/src/Enchantments/CosmicEnchantApplyOutcome.php";
+require_once $root . "/src/Enchantments/CosmicEnchantItemCodec.php";
+require_once $root . "/src/Enchantments/EnchantmentKnowledge.php";
+require_once $root . "/src/Factions/FactionSpawnerService.php";
+require_once $root . "/src/Factions/CosmicProgressionService.php";
 require_once $root . "/src/Factions/AiProductionService.php";
 use Network\Core\Factions\AiScheduleService;
 use Network\Core\Factions\AiProductionService;
@@ -68,15 +76,16 @@ check(count(array_unique($periods)) >= 8, "timing: listing cooldowns differ by p
 check(AiScheduleService::periodFor("voidlegion", "list", 1.0) < AiScheduleService::periodFor("voidlegion", "list", 0.0),
     "timing: hot market shortens listing cooldown (market conditions matter)");
 $reserves = [];
-foreach ($factions as $f) { $reserves[] = AiScheduleService::reserveFor($f)["diamonds"]; }
+foreach ($factions as $f) { $reserves[] = AiScheduleService::reserveFor($f)["stone"]; }
 check(count(array_unique($reserves)) >= 4, "timing: reserves differ by personality");
 check(AiScheduleService::reserveFor("voidlegion", "defend")["stone"] > AiScheduleService::reserveFor("voidlegion", "grind")["stone"],
     "timing: defending faction reserves more defence material than grinding one");
 
 // --- Surplus only + real stockpile consumption ---
 $reserve = AiScheduleService::reserveFor("voidlegion", "grind", 3.0);
-$costs = AiProductionService::directorCosts("forge_sword");
-check($costs !== null, "timing surplus: forge_sword has director costs");
+$costs = ["stone" => 40];
+check(AiProductionService::directorCosts("forge_sword") === null,
+    "timing surplus: vanilla forge costs retired; base-material surplus rules still apply");
 $atReserve = $reserve; // exactly reserve, nothing surplus
 check(!AiScheduleService::canSpendSurplus($atReserve, $costs, $reserve),
     "timing surplus: faction at reserve sells nothing (equipment/defence kept)");
@@ -128,7 +137,8 @@ foreach (["src/Player/PlayerListener.php", "src/Economy/EscrowListener.php", "sr
 // repeating tasks with no online-player gate in the claim path.
 $main = file_get_contents($root . "/src/Main.php");
 check(str_contains($main, "aiSchedule->claim(\$factionId, \"produce\"") && str_contains($main, "listingEligible")
-    && str_contains($main, "canSpendSurplus"), "timing wiring: chunk-2 produce/list gated by schedule + surplus in Main");
+    && str_contains($main, "tickCosmicProgression"),
+    "timing wiring: chunk-2 cosmic progression/list gated by schedule + surplus in Main");
 check(!str_contains($main, "pause_when_empty\")") || str_contains($main, "pause_when_empty default false"),
     "timing wiring: simulation not paused when empty");
 $director = file_get_contents($root . "/src/Factions/AiFactionDirector.php");
@@ -138,8 +148,9 @@ $ah = file_get_contents($root . "/src/Economy/AuctionHouseService.php");
 check(str_contains($ah, "tryClaimListing") && str_contains($ah, "MAX_LISTINGS_PER_PLAYER = 8") && str_contains($ah, "aiSupplyAllows"),
     "timing wiring: AH pacing inside listForFaction, 8 cap + percentage AI supply (Stage B)");
 // SOTW configured resources: director stockpile defaults are zero.
-check(str_contains($director, '"wood"=>0,"stone"=>0,"iron"=>0,"gold"=>0,"diamonds"=>0'),
-    "timing SOTW: factions start with zero stockpile, grow it by gathering");
+check(str_contains($director, '"wood"=>0,"stone"=>0,"iron"=>0')
+    && !str_contains($director, '"gold"=>0,"diamonds"=>0'),
+    "timing SOTW: factions start with zero base materials; gold/diamonds retired");
 // Crash safety: corrupt main schedule file recovers from .bak.
 copy($tmp, $tmp . ".bak"); file_put_contents($tmp, "{corrupt");
 $s4 = new AiScheduleService($tmp, $restart + 120);

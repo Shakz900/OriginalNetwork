@@ -240,26 +240,24 @@ final class FactionSpawnerService extends Task{
             $player->sendMessage("§cSpawner upgrade could not be saved; your faction bank was refunded.");
             return;
         }
-        $player->sendMessage("§aSpawner upgraded to level " . $next . ". Income is now $" . number_format(25 * $next) . " per minute.");
+        $player->sendMessage("§aSpawner upgraded to level " . $next . ". Higher level = faster XP grinding in your spawner room.");
     }
 
     public function show(Player $player) : void{
         $faction = $this->plugin->getDatabase()->getFactionForPlayer($player->getUniqueId()->toString());
         if($faction === null){ $player->sendMessage("§cYou are not in a faction."); return; }
         $count = 0;
-        $income = 0;
         $totalValue = 0;
         $byType = [];
         foreach($this->state["spawners"] as $entry){
             if(($entry["faction"] ?? "") === $faction["faction_id"]){
                 ++$count;
-                $income += (int)round(25 * max(1, (int)($entry["level"] ?? 1)) * (100 + $this->plugin->getFactionProgression()->incomePercent($faction["faction_id"])) / 100);
                 $type = is_string($entry["type"] ?? null) && isset(self::MOB_TYPES[$entry["type"]]) ? (string)$entry["type"] : self::DEFAULT_TYPE;
                 $byType[$type] = ($byType[$type] ?? 0) + 1;
                 $totalValue += (int)self::MOB_TYPES[$type]["value"];
             }
         }
-        $player->sendMessage("§6FACTION SPAWNERS §8» §f" . $count . " registered §8| §a$" . number_format($income) . "/minute §8| §7total value §a$" . number_format($totalValue));
+        $player->sendMessage("§6FACTION SPAWNERS §8» §f" . $count . " registered §8| §7grind mobs for XP + souls §8| §7total value §a$" . number_format($totalValue));
         foreach($byType as $type => $typeCount){
             $data = self::MOB_TYPES[$type];
             $player->sendMessage("§7- §f" . self::displayName($type) . " §7x" . $typeCount . " §8— §a$" . number_format((int)$data["value"]) . " §7each, §6" . (int)$data["points"] . " pts §7each");
@@ -284,10 +282,9 @@ final class FactionSpawnerService extends Task{
                 $changed = true;
                 continue;
             }
-            $level = max(1, min(5, (int)($entry["level"] ?? 1)));
-            $income = (int)round(25 * $level * (100 + $this->plugin->getFactionProgression()->incomePercent($factionId)) / 100);
-            $this->plugin->getEconomy()->creditFactionBank($factionId, $income, "Level " . $level . " faction spawner income");
-            $entry["paid_at"] = time();
+            // Spawners never print money: they are XP/soul grinding
+            // rooms (CosmicProgressionService::spawnerGrind). This
+            // tick only validates registrations still exist.
         }
         unset($entry);
         if($changed || $this->ticks % 1200 === 0){ $this->save(); }

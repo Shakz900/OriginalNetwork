@@ -8,35 +8,17 @@ use Network\Core\Storage\JsonFileStore;
 use RuntimeException;
 
 /**
- * Full AI production + trading economy — chunk 2, decision 2026-12-11
- * 11:58 GMT. Before this, the only production logic was two gear-investment
- * stubs in AiFactionBrain (nextGearInvestment / gearInvestmentCost).
+ * AI cosmic-item economy + trade memory (reworked 2026-12-12).
  *
- * Pipeline: AI grind → process materials → produce equipment → obtain /
- * apply enchantments → evaluate keep vs sell → list on /ah → trade
- * directly with humans → escrow → buy from players / other AI.
- *
- * Sellable: God Set pieces/sets, weapons, rare enchant books, valuable
- * resources, consumables, other legitimately tradeable loot.
- *
- * Anti-duping rules (enforced here, not assumed):
- * - Production CONSUMES resources: every produced item has a unique
- *   production id and a full source history (which resources, which
- *   faction, when). Nothing is created from nothing.
- * - Stock caps: a faction's stockpile is bounded; production stops at the
- *   cap instead of growing unbounded inventories.
- * - Production rate cap: at most 12 production runs per faction per hour
- *   (anti-farming); beyond that the faction must buy or wait.
- * - Funds are REAL: the ledger here mirrors the faction's campaign vault
- *   / faction bank (the live layer syncs it); a production run or purchase
- *   that would take funds below the essential reserve is refused.
- * - AH listings use the actual AuctionHouseService settlement and escrow
- *   uses the existing escrow state machine — this service only produces
- *   the listing / trade payloads, it never settles money itself.
- * - AI remembers individual players: honoured deals, broken agreements,
- *   scams and attempted scams are recorded per player and change future
- *   prices and whether the AI will trade at all (a repeat scammer is
- *   never treated as an unknown).
+ * Vanilla manufacturing is RETIRED: no smelting, no forging iron/
+ * diamond gear, no brewing for sale. Equipment progression is
+ * cosmic set pieces from envoys/loot/lootboxes/events/AH built up
+ * with Enchanter books (CosmicProgressionService). This service
+ * now owns only: faction funds mirror, cosmic-item stockpile
+ * accounting with provenance, keep/sell decisions for cosmic
+ * surplus, AH listing payloads (cosmic items only), live market
+ * prices for cosmic ingredients, and per-player trade memory
+ * (honoured deals / scams change prices and refusal).
  *
  * Pure except for the JSON store; covered by tests/chunk2.php.
  */
@@ -49,20 +31,11 @@ final class AiProductionService{
     public const ESSENTIAL_RESERVE = 5000;
 
     /**
-     * Recipes: input resources => output item + base market value.
-     * "enchant" recipes consume an enchant book + a gear piece and return
-     * the enchanted piece (the book is consumed, not duplicated).
+     * Manufacturing recipes: NONE. Retired 2026-12-12 — AI factions
+     * do not forge vanilla gear. Kept as an empty constant so any
+     * stale caller fails closed instead of minting items.
      */
-    public const RECIPES = [
-        "smelt_iron" => ["inputs" => ["iron_ore" => 4], "output" => "iron_ingot", "outputCount" => 4, "value" => 40],
-        "smelt_gold" => ["inputs" => ["gold_ore" => 4], "output" => "gold_ingot", "outputCount" => 4, "value" => 80],
-        "cut_diamond" => ["inputs" => ["diamond_ore" => 2], "output" => "diamond", "outputCount" => 2, "value" => 200],
-        "forge_sword" => ["inputs" => ["diamond" => 2, "iron_ingot" => 2], "output" => "diamond_sword", "outputCount" => 1, "value" => 500],
-        "forge_chestplate" => ["inputs" => ["diamond" => 6, "iron_ingot" => 2], "output" => "diamond_chestplate", "outputCount" => 1, "value" => 900],
-        "forge_helmet" => ["inputs" => ["diamond" => 4], "output" => "diamond_helmet", "outputCount" => 1, "value" => 600],
-        "godset_piece" => ["inputs" => ["diamond_chestplate" => 1, "netherite_ingot" => 2, "enchant_book_legendary" => 1], "output" => "godset_chestplate", "outputCount" => 1, "value" => 15000],
-        "brew_potion" => ["inputs" => ["nether_wart" => 1, "gold_ingot" => 1], "output" => "strength_potion", "outputCount" => 2, "value" => 120],
-    ];
+    public const RECIPES = [];
 
     /** @var array{version: int, nextProductionId: int, factions: array<string, array<string, mixed>>, productionLog: array<int, array<string, mixed>>, gatherLog: array<int, array<string, mixed>>} */
     private array $state = ["version" => 1, "nextProductionId" => 1, "factions" => [], "productionLog" => [], "gatherLog" => []];
@@ -154,8 +127,13 @@ final class AiProductionService{
         return $this->state["factions"][$factionId]["stockpile"] ?? [];
     }
 
-    /** Add gathered resources (grinding). Capped at the stockpile cap. */
+    /**
+     * Credit a cosmic item into faction stock (envoy/loot/lootbox/
+     * event/AH acquisition). Non-cosmic resources are refused —
+     * base materials live in the director stockpile, not here.
+     */
     public function gather(string $factionId, string $resource, int $amount) : int{
+        if(!CosmicProgressionService::isCosmicMarketItem($resource)){ return 0; }
         $f = $this->state["factions"][$factionId] ?? ["funds" => 0, "stockpile" => [], "runsThisHour" => [], "playerMemory" => []];
         $current = (int)($f["stockpile"][$resource] ?? 0);
         $new = max(0, min(self::STOCKPILE_CAP, $current + $amount));
@@ -181,6 +159,7 @@ final class AiProductionService{
      * or the recipe is unknown.
      */
     public function produce(string $factionId, string $recipeId, int $now) : ?array{
+        // Manufacturing retired: every recipe id fails closed.
         $recipe = self::RECIPES[$recipeId] ?? null;
         if($recipe === null){ return null; }
         $f = $this->state["factions"][$factionId] ?? null;
@@ -225,6 +204,7 @@ final class AiProductionService{
      * value. Returns "keep" or "sell".
      */
     public static function keepOrSell(string $item, int $heldCount, float $avgGearTier, float $targetTier, ?int $marketPrice, int $baseValue, float $demandIndex = 0.0) : string{
+        if(!CosmicProgressionService::isCosmicMarketItem($item)){ return "keep"; } // vanilla never listed
         if($heldCount >= 2 && $avgGearTier >= $targetTier){ return "sell"; }
         if($marketPrice !== null && $marketPrice >= (int)round($baseValue * 1.5)){ return "sell"; }
         // Real demand at a fair price: sell even below gear target —
@@ -246,7 +226,10 @@ final class AiProductionService{
      * AuctionHouseService (the real settlement) — this service never lists
      * or settles money itself.
      */
-    public static function ahListingPayload(string $factionId, array $producedItem, int $price) : array{
+    public static function ahListingPayload(string $factionId, array $producedItem, int $price) : ?array{
+        if(!CosmicProgressionService::isCosmicMarketItem((string)($producedItem["item"] ?? ""))){
+            return null; // AI AH content is cosmic items only
+        }
         return [
             "sellerFaction" => $factionId,
             "item" => $producedItem["item"],
@@ -388,15 +371,7 @@ final class AiProductionService{
      * @return array<string,int>|null
      */
     public static function directorCosts(string $recipeId) : ?array{
-        $recipe = self::RECIPES[$recipeId] ?? null;
-        if($recipe === null){ return null; }
-        $map = ["diamond" => "diamonds", "iron_ingot" => "iron", "gold_ingot" => "gold"];
-        $costs = [];
-        foreach($recipe["inputs"] as $res => $need){
-            if(!isset($map[$res])){ return null; }
-            $costs[$map[$res]] = ($costs[$map[$res]] ?? 0) + (int)$need;
-        }
-        return $costs;
+        return null; // no recipes consume director stockpile any more
     }
 
     /**
@@ -407,33 +382,12 @@ final class AiProductionService{
      * SocialGraphService::marketKey.
      */
     public static function recipeMarginScore(string $recipeId, array $recordedPrices, array $demand) : float{
-        $recipe = self::RECIPES[$recipeId] ?? null;
-        if($recipe === null){ return -INF; }
-        $key = SocialGraphService::marketKey((string)$recipe["output"]);
-        $unit = (int)($recordedPrices[$key] ?? $recipe["value"]);
-        $d = (float)($demand[$key] ?? 0.0);
-        $factor = $d <= 0.05 ? 0.92 : min(1.35, 0.98 + $d * 0.14);
-        $revenue = $unit * $factor * (int)$recipe["outputCount"] * 0.95; // after 5% AH fee
-        $inputCost = 0.0;
-        // Opportunity cost of inputs at their own recipe unit values
-        // (diamond 100, iron ingot 10, gold ingot 20, ores half that),
-        // market ingredients at reference price.
-        $unitValues = ["diamond" => 100, "iron_ingot" => 10, "gold_ingot" => 20,
-            "diamond_ore" => 50, "iron_ore" => 5, "gold_ore" => 10,
-            "diamond_chestplate" => 900];
-        foreach($recipe["inputs"] as $res => $need){
-            $inputCost += (int)$need * (int)($unitValues[$res] ?? self::INGREDIENT_SOURCES[$res]["reference_price"] ?? 0);
-        }
-        return round($revenue - $inputCost, 2);
+        return -INF; // manufacturing retired; nothing is produced for sale
     }
 
-    /** Production-stockpile view of a director stockpile, 1:1, no multipliers. */
+    /** Legacy view retired: production stockpile no longer mirrors director materials. */
     public static function productionView(array $directorStock) : array{
-        return [
-            "diamond" => (int)($directorStock["diamonds"] ?? 0),
-            "iron_ingot" => (int)($directorStock["iron"] ?? 0),
-            "gold_ingot" => (int)($directorStock["gold"] ?? 0),
-        ];
+        return [];
     }
 
 
@@ -449,23 +403,15 @@ final class AiProductionService{
      * UNOBTAINABLE and must be recognised, never silently created.
      */
     public const INGREDIENT_SOURCES=[
-        "iron_ore"=>["route"=>"gather","node"=>1],
-        "gold_ore"=>["route"=>"gather","node"=>2],
-        "diamond_ore"=>["route"=>"gather","node"=>3],
-        "wood"=>["route"=>"gather","node"=>4],
-        "stone"=>["route"=>"gather","node"=>6],
-        "coal"=>["route"=>"gather","node"=>0],
-        "iron_ingot"=>["route"=>"process","recipe"=>"smelt_iron"],
-        "gold_ingot"=>["route"=>"process","recipe"=>"smelt_gold"],
-        "diamond"=>["route"=>"process","recipe"=>"cut_diamond"],
-        "diamond_sword"=>["route"=>"process","recipe"=>"forge_sword"],
-        "diamond_chestplate"=>["route"=>"process","recipe"=>"forge_chestplate"],
-        "diamond_helmet"=>["route"=>"process","recipe"=>"forge_helmet"],
-        "godset_chestplate"=>["route"=>"process","recipe"=>"godset_piece"],
-        "strength_potion"=>["route"=>"process","recipe"=>"brew_potion"],
-        "netherite_ingot"=>["route"=>"market","reference_price"=>4000],
-        "enchant_book_legendary"=>["route"=>"market","reference_price"=>6000],
-        "nether_wart"=>["route"=>"market","reference_price"=>150],
+        "white_scroll"=>["route"=>"market","reference_price"=>3500],
+        "black_scroll"=>["route"=>"market","reference_price"=>6000],
+        "enchantment_orb"=>["route"=>"market","reference_price"=>5000],
+        "soul_gem"=>["route"=>"market","reference_price"=>4000],
+        "book_voucher_legendary"=>["route"=>"market","reference_price"=>28000],
+        "enchant_book_legendary"=>["route"=>"market","reference_price"=>28000],
+        "enchant_book_heroic"=>["route"=>"market","reference_price"=>105000],
+        "book_voucher_heroic"=>["route"=>"market","reference_price"=>105000],
+        "lootbox"=>["route"=>"market","reference_price"=>12000],
     ];
 
     /**

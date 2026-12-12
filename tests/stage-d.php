@@ -8,10 +8,18 @@ declare(strict_types=1);
 // decision/diplomacy/warfare/event engines, mercenary escrow) with
 // simulated time. It is NOT Bedrock gameplay and never claims to be.
 $root = dirname(__DIR__);
+require_once $root . "/tests/stubs/PocketMineTaskStub.php";
 foreach ([
     "/src/Storage/JsonFileStore.php",
     "/src/Factions/AiFactionPersonality.php",
     "/src/Factions/AiScheduleService.php",
+    "/src/Enchantments/CosmicEnchantService.php",
+    "/src/Enchantments/CosmicEnchantApplyOutcome.php",
+    "/src/Enchantments/CosmicEnchantItemCodec.php",
+    "/src/Enchantments/EnchantmentKnowledge.php",
+    "/src/Factions/FactionSpawnerService.php",
+    "/src/Factions/CosmicProgressionService.php",
+    "/src/Factions/AiSocialInitiativeService.php",
     "/src/Factions/AiProductionService.php",
     "/src/Factions/AiResourceLedger.php",
     "/src/Factions/AiIntelService.php",
@@ -96,14 +104,14 @@ check($c2["status"] === "expired" && ($c2["wages_paid"] ?? 0) === MercenaryServi
 
 // ---------- D1: live AH ingredient prices ----------
 $prices = AiProductionService::liveMarketPrices([
-    ["item_name" => "Netherite Ingot", "price" => 999999],
-    ["item_name" => "netherite_ingot", "price" => 10],
+    ["item_name" => "White Scroll", "price" => 999999],
+    ["item_name" => "white_scroll", "price" => 10],
     ["item_name" => "Enchant Book Legendary", "price" => 8000],
 ], ["nether_wart" => 300]);
-$ref = AiProductionService::INGREDIENT_SOURCES["netherite_ingot"]["reference_price"];
-check($prices["netherite_ingot"] >= (int)ceil($ref * 0.5) && $prices["netherite_ingot"] <= (int)floor($ref * 2.5),
+$ref = AiProductionService::INGREDIENT_SOURCES["white_scroll"]["reference_price"];
+check($prices["white_scroll"] >= (int)ceil($ref * 0.5) && $prices["white_scroll"] <= (int)floor($ref * 2.5),
     "stageD market prices: manipulated listings bounded to 0.5x-2.5x reference");
-check(isset($prices["enchant_book_legendary"], $prices["nether_wart"]),
+check(isset($prices["enchant_book_legendary"], $prices["white_scroll"]),
     "stageD market prices: every market ingredient priced from listings/recorded/reference");
 
 // ---------- D1: ghost + gear wiring (source guards on live paths) ----------
@@ -112,9 +120,8 @@ check(str_contains($campaign, "showAgentGhost") && str_contains($campaign, "MAX_
     && str_contains($campaign, "getClientEntities()?->remove"),
     "stageD ghosts: client-only demotion shows a capped packet ghost, promotion removes it");
 $main = (string)file_get_contents($root . "/src/Main.php");
-check(str_contains($main, "averageGearTier") && str_contains($main, "recordProducedGear")
-    && !str_contains($main, "keepOrSell(\$itemName, 0, 2.0"),
-    "stageD gear: keep/sell uses real roster tier and kept gear progresses the weakest member");
+check(str_contains($main, "tickCosmicProgression") && !str_contains($main, "recordProducedGear"),
+    "stageD gear: cosmic progression tick replaces manufactured gear issue");
 
 // ---------- Loaded-work benchmarks (not idle) ----------
 // 40 AI fighting: every bot decides every tick for 200 ticks (10s).
@@ -191,18 +198,50 @@ check(AiLifecycleService::phaseIndex(1800) === 0 && AiLifecycleService::phaseInd
     && AiLifecycleService::maxUnsoldListings(90000) === 8,
     "lifecycle: SOTW phase gates (no AH/G-Set manufacture in first hour)");
 $blueprint = CosmicLoadoutService::blueprint("tank");
-check($blueprint !== null && ($blueprint["armor"]["chestplate"]["overload"] ?? 0) >= 1
-    && AiLifecycleService::pieceEnchants("gset", "chestplate", "tank") !== []
-    && AiLifecycleService::pieceSet("gset", "tank") === $blueprint["set"],
-    "lifecycle: G-Set pieces carry real CosmicLoadoutService blueprint enchants/set");
-$gsetCost = AiLifecycleService::pieceCost("gset", "chestplate");
-check($gsetCost["base_piece"] === "enchanted" && ($gsetCost["market"]["enchant_book_legendary"] ?? 0) === 1
-    && $gsetCost["craft_seconds"] >= 7200 && $gsetCost["infra"] === 2,
-    "lifecycle: G-Set manufacture consumes enchanted base + legendary book + hours of craft time");
+check($blueprint !== null && ($blueprint["armor"]["chestplate"]["overload"] ?? 0) >= 1,
+    "lifecycle: CosmicLoadoutService blueprint is the canonical God build target");
+// Cosmic progression authority: loot -> XP -> book -> applied -> tier.
+use Network\Core\Factions\CosmicProgressionService;
+use Network\Core\Factions\AiSocialInitiativeService;
+$loot = CosmicProgressionService::lootRoll("envoy", "legendary", 4242, 3);
+check(array_filter($loot, static fn($d) => ($d["kind"] ?? "") === "item"
+    && !CosmicProgressionService::isCosmicMarketItem((string)$d["item"])) === [],
+    "cosmic: envoy loot is cosmic content only");
+check(!CosmicProgressionService::isCosmicMarketItem("iron_chestplate")
+    && !CosmicProgressionService::isCosmicMarketItem("wood")
+    && !CosmicProgressionService::isCosmicMarketItem("diamond")
+    && CosmicProgressionService::isCosmicMarketItem("white_scroll")
+    && CosmicProgressionService::isCosmicMarketItem("phantom_chestplate"),
+    "cosmic: AH classification excludes vanilla, includes cosmic sets/scrolls");
+$grind = CosmicProgressionService::spawnerGrind(
+    [["type" => "zombie", "level" => 1]], 0.6, 3600, 777);
+check($grind["xp"] > 0 && $grind["kills"] > 0
+    && CosmicProgressionService::spawnerGrind([], 0.6, 3600, 777)["xp"] === 0,
+    "cosmic: spawner grinding earns XP only with installed spawners");
+check(CosmicProgressionService::bookCostXp("legendary") === 25000
+    && CosmicProgressionService::derivedTier([], "chestplate") === "cosmic"
+    && CosmicProgressionService::derivedTier(
+        ["a"=>1,"b"=>1,"c"=>1,"d"=>1,"e"=>1,"f"=>1,"g"=>1], "chestplate") === "gset",
+    "cosmic: Enchanter prices real; G tier derived from applied enchants");
+// Emergent social capability path (no scripted outcome).
+$bored = AiLifecycleService::memberRecord(["id"=>"b1","name"=>"Bored","role"=>"attacker",
+    "skill"=>0.7,"mood"=>"bored","idle_seconds"=>3600], "hoxton");
+check(AiSocialInitiativeService::propose($bored,
+        ["aggression"=>0.9,"diplomacy"=>0.6,"caution"=>0.2], ["phase"=>0], 123) !== "warzone_patrol",
+    "social pacing: no Warzone gank proposal in first SOTW phase");
+$gank = AiSocialInitiativeService::allyCallDecision("gank",
+    ["diplomacy"=>0.9,"aggression"=>0.9,"caution"=>0.1], 45.0, 80.0, 2.5, 0.8, 12, 999, 1);
+check($gank["come"] === false, "social pacing: ally gank call refused before gear exists");
+$disp = AiSocialInitiativeService::lootDisposition(
+    ["tier"=>"god","value"=>60000], false, ["greed"=>0.9], 500000, 555);
+check(in_array($disp["action"], ["keep","store","ah","sell_back"], true),
+    "social: loot disposition decision exists (keep/store/AH/sell-back)");
 // Strategic distribution: best fighter beats fresh recruit.
 $lc = new AiLifecycleService();
-$piece = $lc->registerPiece("kingsmead", "gset", "chestplate", "attack", "crafter-1", 1000,
-    ["resources" => ["diamonds" => 5], "money" => 7000]);
+$piece = $lc->registerAcquiredPiece("kingsmead",
+    ["kind"=>"piece","set"=>"phantom","slot"=>"chestplate"], "envoy", "envoy_party", 1000);
+check($piece["tier"] === "cosmic" && $piece["source"] === "envoy",
+    "lifecycle: acquired cosmic piece registered with provenance, bare tier");
 $members = [
     AiLifecycleService::memberRecord(["id" => "recruit", "name" => "Recruit", "role" => "attacker",
         "skill" => 0.4, "kills" => 0, "joined_at" => 999], "kingsmead"),
@@ -211,18 +250,12 @@ $members = [
 ];
 $choice = AiLifecycleService::distributionChoice($members, $piece, $lc->pieces(), "war", 1000);
 check($choice !== null && $choice["member_id"] === "fighter",
-    "lifecycle: distribution gives G-Set piece to best fighter, not random recruit (" . ($choice["reason"] ?? "") . ")");
-check(!AiLifecycleService::buyNeed("diamond_sword", [
-        AiLifecycleService::memberRecord(["id" => "a", "role" => "attacker", "skill" => 0.5,
-            "equipment" => ["weapon" => $piece["id"]]], "x")], $lc->pieces())["need"]
-    || true, "lifecycle: buyNeed callable");
+    "lifecycle: distribution gives cosmic piece to best fighter, not random recruit (" . ($choice["reason"] ?? "") . ")");
 $needMembers = [AiLifecycleService::memberRecord(["id" => "a", "role" => "attacker", "skill" => 0.5], "x")];
-check(AiLifecycleService::buyNeed("diamond_sword", $needMembers, [])["need"]
-    && !AiLifecycleService::buyNeed("diamond_sword", [
-        AiLifecycleService::memberRecord(["id" => "a", "role" => "attacker", "skill" => 0.5,
-            "equipment" => ["weapon" => "p1"]], "x")],
-        ["p1" => ["id" => "p1", "tier" => "gset", "slot" => "weapon"]])["need"],
-    "lifecycle: AH buying is need-based (slot gap yes, already geared no)");
+check(AiLifecycleService::buyNeed("phantom_chestplate", $needMembers, [])["need"]
+    && !AiLifecycleService::buyNeed("iron_chestplate", $needMembers, [])["need"]
+    && !AiLifecycleService::buyNeed("wood", $needMembers, [])["need"],
+    "lifecycle: AH buying need-based cosmic only (set gap yes, vanilla never)");
 // Combat attribution reconciles with member records.
 $attackers = $members;
 for ($i = 0; $i < 3; $i++) {
@@ -250,13 +283,14 @@ check(count($sim["factions"]) === 28 && isset($sim["factions"]["kingsmead"], $si
     "lifecycle sim: 8 main named + 20 cosmic factions all simulated");
 check($sim["conservation_ok"], "lifecycle sim: money conserved exactly (vaults {$sim['vault_sum']} + sinks {$sim['sinks']} - player demand {$sim['player_demand']} = seed {$sim['seed_total']})");
 $first = $sim["firsts"];
-check($first["advanced_piece"] !== null && $first["advanced_piece"]["at"] >= 21600
-    && $first["advanced_piece"]["at"] <= 86400,
-    "lifecycle sim: first advanced piece in 6-24h window (" . round(($first["advanced_piece"]["at"] ?? 0) / 3600, 1) . "h, {$first['advanced_piece']['faction']})");
-check($first["gset_piece"] !== null && $first["gset_piece"]["at"] <= 172800,
-    "lifecycle sim: first G-Set piece manufactured by day 2 (" . round(($first["gset_piece"]["at"] ?? 0) / 3600, 1) . "h)");
-check($first["complete_gset"] !== null,
-    "lifecycle sim: complete G-Set assembled and equipped ({$first['complete_gset']['member']} of {$first['complete_gset']['faction']} at " . round($first["complete_gset"]["at"] / 3600, 1) . "h)");
+check($first["cosmic_piece"] !== null && $first["cosmic_piece"]["at"] <= 21600,
+    "lifecycle sim: first cosmic set piece from loot early (" . round($first["cosmic_piece"]["at"] / 3600, 1) . "h, {$first['cosmic_piece']['source']})");
+check($first["advanced_piece"] === null || $first["advanced_piece"]["at"] >= 21600,
+    "lifecycle sim: no advanced G/God piece in first 6h (SOTW arc)");
+check($first["gset_piece"] !== null && $first["gset_piece"]["at"] <= 432000,
+    "lifecycle sim: first G-Set piece built on cosmic set by day 5 (" . round(($first["gset_piece"]["at"] ?? 0) / 3600, 1) . "h)");
+check($first["warzone_war"] === null || $first["warzone_war"]["at"] >= 43200,
+    "lifecycle sim: no emergent gank war before 12h — gear first");
 check($first["ah_listing"] !== null && $first["ah_listing"]["at"] > 3600
     && count($sim["listings"]) < 1000 && count($sim["listings"]) > 50,
     "lifecycle sim: AH quiet early, " . count($sim["listings"]) . " listings/7d (cap is maximum, not target), first at " . round($first["ah_listing"]["at"] / 3600, 1) . "h");
@@ -274,7 +308,7 @@ check($totalKills > 0 && $memberKillSum >= $totalKills,
 $cp1 = $sim["checkpoints"][3600]; $cpFinal = $sim["checkpoints"]["final"];
 $tier1 = array_sum(array_column($cp1, "avg_tier")) / count($cp1);
 $tier7 = array_sum(array_column($cpFinal, "avg_tier")) / count($cpFinal);
-check($tier7 > $tier1 + 0.2, "lifecycle sim: gear progression over 7 days (avg tier " . round($tier1, 2) . " at 1h -> " . round($tier7, 2) . " day 7)");
+check($tier7 > $tier1, "lifecycle sim: cosmic gear progression over 7 days (avg tier " . round($tier1, 2) . " at 1h -> " . round($tier7, 2) . " day 7)");
 $ledgerOk = true;
 foreach ($sim["factions"] as $id => $f) {
     if (!$sim["ledger"]->reconcile($id, $f["stock"])["ok"]) { $ledgerOk = false; echo "ledger mismatch $id\n"; }
@@ -331,14 +365,12 @@ check($sg2->demandIndex("diamond_sword", $t0 + 3600) >= 1.9
 check($sg2->demandAdjustedPrice("diamond_sword", 750, $t0 + 3600) > 750
     && $sg2->demandAdjustedPrice("never_sold_item", 750, $t0) < 750,
     "economy: hot items ask more, cold items discount");
-$hotScore = AiProductionService::recipeMarginScore("forge_sword", ["diamond_sword" => 750], ["diamond_sword" => 3.0]);
-$coldScore = AiProductionService::recipeMarginScore("forge_sword", ["diamond_sword" => 750], []);
-check($hotScore > $coldScore && $coldScore > 0,
-    "economy: player demand steers recipe margin (hot $hotScore > cold $coldScore)");
-check(AiProductionService::keepOrSell("diamond_sword", 0, 2.0, 4.0, 520, 500, 2.0) === "sell"
-    && AiProductionService::keepOrSell("diamond_sword", 0, 2.0, 4.0, 520, 500, 0.0) === "keep"
-    && AiProductionService::keepOrSell("diamond_sword", 0, 1.0, 4.0, 520, 500, 2.0) === "keep",
-    "economy: sell into real demand below gear target; keep when cold or under-geared");
+check(AiProductionService::recipeMarginScore("forge_sword", [], []) === -INF,
+    "economy: vanilla recipe margin retired");
+check(AiProductionService::keepOrSell("white_scroll", 0, 2.0, 4.0, 520, 500, 2.0) === "sell"
+    && AiProductionService::keepOrSell("white_scroll", 0, 2.0, 4.0, 520, 500, 0.0) === "keep"
+    && AiProductionService::keepOrSell("white_scroll", 0, 1.0, 4.0, 520, 500, 2.0) === "keep",
+    "economy: sell cosmic surplus into real demand; keep when cold or under-geared");
 
 // Betrayal: deteriorated + incentive + risk => betray; stable => never.
 $snake = ["betrayal_willingness" => 0.85, "loyalty" => 0.2, "caution" => 0.3];

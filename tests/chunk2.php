@@ -45,6 +45,13 @@ require_once __DIR__ . '/../src/Bots/VisibleAiDirector.php';
 require_once __DIR__ . '/../src/Economy/JackpotService.php';
 require_once __DIR__ . '/../src/Economy/AiJackpotRules.php';
 require_once __DIR__ . '/../src/Events/ArcadeRules.php';
+require_once __DIR__ . '/..//src/Gear/CosmicArmorSetService.php';
+require_once __DIR__ . '/..//src/Enchantments/CosmicEnchantService.php';
+require_once __DIR__ . '/..//src/Enchantments/CosmicEnchantApplyOutcome.php';
+require_once __DIR__ . '/..//src/Enchantments/CosmicEnchantItemCodec.php';
+require_once __DIR__ . '/..//src/Enchantments/EnchantmentKnowledge.php';
+require_once __DIR__ . '/..//src/Factions/FactionSpawnerService.php';
+require_once __DIR__ . '/../src/Factions/CosmicProgressionService.php';
 require_once __DIR__ . '/../src/Factions/AiProductionService.php';
 require_once __DIR__ . '/../src/Factions/CreeperEggRules.php';
 require_once __DIR__ . '/../src/Factions/MercenaryService.php';
@@ -171,27 +178,32 @@ check(AiJackpotRules::ticketsToBuy(100000, 100, 100, 500) === 3, "jackpot AI: be
 check(AiJackpotRules::ticketsToBuy(20000, 100, 100, 500) === 0, "jackpot AI: below EV a poor faction takes no punt");
 check(AiJackpotRules::expectedValue(10000, 100) === 100.0, "jackpot AI: expected value is pool / tickets");
 
-// ---- AI production/trading economy ----
+// ---- AI cosmic economy: vanilla manufacturing retired ----
 $prod = new AiProductionService($tmp . "/production.json");
-$prod->setFactionState("nebulakings", 50000, ["iron_ore" => 20, "diamond_ore" => 10, "diamond" => 0]);
-check($prod->funds("nebulakings") === 50000, "production: faction funds are the real ledger");
-$made = $prod->produce("nebulakings", "smelt_iron", 1700000000);
-check($made !== null && $made["item"] === "iron_ingot" && $made["count"] === 4, "production: smelting consumes ore and produces ingots");
-check($prod->stockpile("nebulakings")["iron_ore"] === 16, "production: inputs are actually consumed, nothing from nothing");
-check($made["productionId"] !== "" && isset($made["source"]["iron_ore"]), "production: every item carries a production id and source history");
-check($prod->produce("nebulakings", "godset_piece", 1700000000) === null, "production: a recipe fails when inputs are missing");
-$prod->setFactionState("poor", 1000, ["iron_ore" => 100]);
-for($i = 0; $i < 12; $i++){ $prod->produce("poor", "smelt_iron", 1700000000 + $i); }
-check($prod->produce("poor", "smelt_iron", 1700000013) === null, "production: 12 runs/hour anti-farming cap enforced");
-check($prod->gather("poor", "iron_ore", 999999) === 10000 - 52, "production: gather fills the stockpile up to the cap only");
-$prod->setFactionState("capped", 0, ["iron_ore" => 9999]);
-check($prod->gather("capped", "iron_ore", 500) === 1, "production: stockpile caps at 10,000 per resource");
-check(AiProductionService::keepOrSell("diamond_sword", 3, 5.0, 4.0, 900, 500) === "sell", "production: surplus gear above base value is sold");
-check(AiProductionService::keepOrSell("diamond_sword", 0, 2.0, 4.0, 520, 500) === "keep", "production: gear the faction still needs is kept when the market does not pay well above value");
-check(AiProductionService::keepOrSell("diamond_sword", 0, 2.0, 4.0, 600, 500) === "sell", "production: profitable surplus (1.2x base) sells even below gear target — income funds next piece (economy pass)");
-check(AiProductionService::keepOrSell("diamond_sword", 1, 5.0, 4.0, 100, 500) === "keep", "production: a below-value market price keeps the item");
-$payload = AiProductionService::ahListingPayload("nebulakings", $made, 600);
-check($payload["productionId"] === $made["productionId"] && $payload["price"] === 600, "production: AH listing payload carries the production id");
+$prod->setFactionState("nebulakings", 50000, ["white_scroll" => 3]);
+check($prod->funds("nebulakings") === 50000, "cosmic economy: faction funds are the real ledger");
+check(AiProductionService::RECIPES === []
+    && $prod->produce("nebulakings", "smelt_iron", 1700000000) === null
+    && $prod->produce("nebulakings", "forge_chestplate", 1700000000) === null
+    && $prod->produce("nebulakings", "godset_piece", 1700000000) === null,
+    "cosmic economy: no iron armour / vanilla gear manufacturing — recipes retired, produce fails closed");
+check($prod->gather("nebulakings", "iron_ore", 999999) === 0
+    && $prod->gather("nebulakings", "wood", 100) === 0
+    && $prod->gather("nebulakings", "white_scroll", 2) === 2,
+    "cosmic economy: vanilla resources never enter stockpile; cosmic items do");
+check(AiProductionService::keepOrSell("iron_chestplate", 3, 5.0, 4.0, 900, 500) === "keep"
+    && AiProductionService::keepOrSell("diamond_sword", 3, 5.0, 4.0, 900, 500) === "keep",
+    "cosmic economy: vanilla gear is never AH content");
+check(AiProductionService::keepOrSell("white_scroll", 3, 5.0, 4.0, 900, 500) === "sell",
+    "cosmic economy: surplus cosmic items above reserve sell");
+check(AiProductionService::keepOrSell("white_scroll", 0, 2.0, 4.0, 520, 500) === "keep",
+    "cosmic economy: needed cosmic item kept when market does not pay well above value");
+$payload = AiProductionService::ahListingPayload("nebulakings",
+    ["item" => "white_scroll", "count" => 1, "productionId" => "loot-1", "source" => ["envoy"]], 600);
+check($payload !== null && $payload["price"] === 600
+    && AiProductionService::ahListingPayload("nebulakings",
+        ["item" => "iron_ingot", "count" => 4, "productionId" => "x", "source" => []], 600) === null,
+    "cosmic economy: AH payload cosmic-only, vanilla refused");
 $prod->rememberPlayer("nebulakings", "scammer-uuid", "scam");
 check(AiProductionService::willTradeWith($prod->playerMemory("nebulakings", "scammer-uuid")), "production: one scam does not yet refuse trade, but raises prices");
 $prod->rememberPlayer("nebulakings", "scammer-uuid", "scam");

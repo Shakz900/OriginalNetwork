@@ -6,6 +6,14 @@ declare(strict_types=1);
 $root = dirname(__DIR__);
 require_once $root . "/src/Storage/JsonFileStore.php";
 require_once $root . "/src/Factions/AiAgentStateService.php";
+require_once $root . "/tests/stubs/PocketMineTaskStub.php";
+require_once $root . "/src/Gear/CosmicArmorSetService.php";
+require_once $root . "/src/Enchantments/CosmicEnchantService.php";
+require_once $root . "/src/Enchantments/CosmicEnchantApplyOutcome.php";
+require_once $root . "/src/Enchantments/CosmicEnchantItemCodec.php";
+require_once $root . "/src/Enchantments/EnchantmentKnowledge.php";
+require_once $root . "/src/Factions/FactionSpawnerService.php";
+require_once $root . "/src/Factions/CosmicProgressionService.php";
 require_once $root . "/src/Factions/AiProductionService.php";
 require_once $root . "/src/Bots/VisibleAiDirector.php";
 use Network\Core\Factions\AiAgentStateService;
@@ -77,51 +85,29 @@ check(str_contains($campaign,"VisibleAiDirector::tierFor") && str_contains($camp
 check(!str_contains($campaign,'$worker["npc"]->teleport') && !str_contains($campaign,'$builder["npc"]->teleport'),
     "stageC wiring: expansion retarget no longer teleports agents to convenient locations");
 
-// --- Production lifecycle ---
+// --- Cosmic acquisition lifecycle (vanilla manufacturing retired) ---
 $prod = new AiProductionService("$tmp/prod.json");
 $members = [["id"=>"m1","role"=>"attacker"],["id"=>"m2","role"=>"engineer"],["id"=>"m3","role"=>"officer"]];
-// Empty stockpile: plan identifies every need + route, execution blocks on gathering, creates nothing.
 $prod->setFactionState("alpha", 100000, []);
 $plan = $prod->planProduction("alpha","godset_piece",$members);
-check($plan["feasible"] && ($plan["missing"]["diamond_ore"]??0)===6 && ($plan["missing"]["iron_ore"]??0)===4
-    && ($plan["missing"]["netherite_ingot"]??0)===2 && ($plan["missing"]["enchant_book_legendary"]??0)===1,
-    "stageC lifecycle: godset plan traces chestplate->diamonds/iron->ores, netherite+book as market needs");
-$roles = array_column($plan["steps"],"role","action");
-check(in_array("worker",array_column($plan["steps"],"role"),true) && in_array("officer",array_column($plan["steps"],"role"),true),
-    "stageC lifecycle: plan assigns gather work and market buying to roles/members");
+check(!$plan["feasible"] && $plan["unobtainable"] === ["godset_piece"],
+    "stageC cosmic: godset manufacture plan is infeasible — G-Sets are built on cosmic pieces, not forged");
 $blocked = $prod->executeLifecycle("alpha","godset_piece",$members,[],$t0);
-check($blocked["blocked"]==="needs_gather" && $blocked["produced"]===null && ($prod->stockpile("alpha")["godset_chestplate"]??0)===0,
-    "stageC lifecycle: empty stockpile blocks on gathering — nothing silently created");
-// Every recipe input has a legitimate source (no unobtainable-by-omission).
-foreach(AiProductionService::RECIPES as $rid=>$recipe){
-    foreach($recipe["inputs"] as $res=>$need){
-        check(isset(AiProductionService::INGREDIENT_SOURCES[$res]), "stageC lifecycle: ingredient $res ($rid) has a legitimate acquisition route");
-    }
+check($blocked["produced"]===null && str_starts_with((string)$blocked["blocked"],"unobtainable"),
+    "stageC cosmic: execution creates nothing");
+check(AiProductionService::RECIPES === [], "stageC cosmic: recipe table empty");
+foreach(AiProductionService::INGREDIENT_SOURCES as $res=>$source){
+    check(\Network\Core\Factions\CosmicProgressionService::isCosmicMarketItem($res),
+        "stageC cosmic: market ingredient $res is cosmic content");
 }
-// Limited stockpile + funds: gather ores legitimately, then execute to finished godset.
-$prod->gather("alpha","diamond_ore",6); $prod->gather("alpha","iron_ore",4);
-$prod->recordGather("alpha","diamond_ore",6,"m1","outpost-node-3","physical",$t0,["tool_wear"=>1]);
+check(!$prod->acquireIngredient("alpha","diamond_ore",1,1,$t0+20),
+    "stageC cosmic: ores cannot be bought into existence");
 $fundsBefore = $prod->funds("alpha");
-$done = $prod->executeLifecycle("alpha","godset_piece",$members,["netherite_ingot"=>4000,"enchant_book_legendary"=>6000],$t0+10,2.0,4.0);
-check($done["produced"]!==null && $done["produced"]["item"]==="godset_chestplate",
-    "stageC lifecycle: limited stockpile + market buys -> finished godset piece");
-check($fundsBefore - $prod->funds("alpha") === 2*4000 + 6000,
-    "stageC lifecycle: netherite + legendary book bought with real funds, exact debit");
-$stock = $prod->stockpile("alpha");
-check(($stock["diamond_ore"]??0)===0 && ($stock["iron_ore"]??0)===0 && ($stock["diamond"]??0)===0
-    && ($stock["iron_ingot"]??0)===2 && ($stock["diamond_chestplate"]??0)===0
-    && ($stock["netherite_ingot"]??0)===0 && ($stock["enchant_book_legendary"]??0)===0
-    && ($stock["godset_chestplate"]??0)===1,
-    "stageC lifecycle: every consumed resource accounted, exactly one finished piece remains");
-check($done["decision"]==="keep", "stageC lifecycle: keep/sell decision made (gear still needed -> keep)");
-check($prod->reconcileStockpile("alpha")["ok"], "stageC lifecycle: stockpile provenance reconciles after full chain");
-// Market acquisition refuses gather/process resources and unaffordable buys.
-check(!$prod->acquireIngredient("alpha","diamond_ore",1,1,$t0+20), "stageC lifecycle: ores cannot be bought into existence via market route");
+check($prod->acquireIngredient("alpha","white_scroll",1,4000,$t0+20)
+    && $fundsBefore - $prod->funds("alpha") === 4000
+    && ($prod->stockpile("alpha")["white_scroll"]??0)===1,
+    "stageC cosmic: cosmic ingredient bought with real funds, exact debit, credited once");
 $prod->setFactionState("poor", 6000, []);
 check(!$prod->acquireIngredient("poor","enchant_book_legendary",1,6000,$t0+20) && $prod->funds("poor")===6000,
-    "stageC lifecycle: unaffordable book refused, reserve intact, nothing credited");
-// Brew chain: wart is market, gold processed from ore.
-$prod->setFactionState("beta", 50000, ["gold_ore"=>4]);
-$brew = $prod->executeLifecycle("beta","brew_potion",$members,["nether_wart"=>150],$t0+30);
-check($brew["produced"]!==null && ($prod->stockpile("beta")["strength_potion"]??0)===2,
-    "stageC lifecycle: potion chain smelts gold + buys wart -> 2 potions");
+    "stageC cosmic: unaffordable book refused, reserve intact, nothing credited");
+check($prod->reconcileStockpile("alpha")["ok"], "stageC cosmic: stockpile provenance reconciles");

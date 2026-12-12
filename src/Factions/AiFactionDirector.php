@@ -44,7 +44,7 @@ final class AiFactionDirector{
         foreach($this->plugin->getFactionCampaign()->getFactions() as $faction){
             $id=(string)$faction["id"];
             $this->state["factions"][$id] = array_replace([
-                "wood"=>0,"stone"=>0,"iron"=>0,"gold"=>0,"diamonds"=>0,
+                "wood"=>0,"stone"=>0,"iron"=>0,
                 "buildings"=>0,"expansion"=>0,"scout_target"=>"","scout_strength"=>0,
                 "last_scout"=>0,"last_war"=>0,"war_score"=>0,"last_tick"=>0,"node_regen"=>0,"outpost_offsets"=>[],
                 "campaign_target"=>"","campaign_phase"=>"idle","campaign_started"=>0,"campaign_wins"=>0,"campaign_losses"=>0,
@@ -56,6 +56,25 @@ final class AiFactionDirector{
             ], $this->state["factions"][$id] ?? []);
             $this->state["factions"][$id]["grudges"]=is_array($this->state["factions"][$id]["grudges"]??null)?$this->state["factions"][$id]["grudges"]:[];
             $this->state["factions"][$id]["memory"]=is_array($this->state["factions"][$id]["memory"]??null)?$this->state["factions"][$id]["memory"]:[];
+            // Cosmic rework migration: gold/diamonds retired, base
+            // materials capped. Excess is recorded in the ledger as
+            // retired, never converted into cosmic wealth.
+            foreach(AiResourceLedger::RETIRED as $retired){
+                $amount=(int)($this->state["factions"][$id][$retired]??0);
+                if($amount>0){
+                    $this->resourceLedger->record($id,$retired,-$amount,$amount,0,
+                        "consumption","system","base","legacy_resource_retired",[],time());
+                }
+                unset($this->state["factions"][$id][$retired]);
+            }
+            foreach(AiResourceLedger::CAPS as $res=>$cap){
+                $amount=(int)($this->state["factions"][$id][$res]??0);
+                if($amount>$cap){
+                    $this->resourceLedger->record($id,$res,$cap-$amount,$amount,$cap,
+                        "consumption","system","base","legacy_stockpile_capped",[],time());
+                    $this->state["factions"][$id][$res]=$cap;
+                }
+            }
             $this->state["factions"][$id]["level"]=max(1,min(10,(int)($this->state["factions"][$id]["level"]??1)));
             $this->state["factions"][$id]["xp"]=max(0,(int)($this->state["factions"][$id]["xp"]??0));
             $defaults=[[16,0],[0,16],[-16,0]];
@@ -126,12 +145,11 @@ final class AiFactionDirector{
                     AiFactionPersonality::traits($id),$seasonAge,(int)($data["gather_cycle"]??0));
                 $data["gather_cycle"]=(int)($data["gather_cycle"]??0)+1;
                 $assigned=[];
-                foreach($tasks as $memberId=>$task){ if($task==="gather"){ $assigned[]=$memberId; } }
-                $plan=AiResourceLedger::simulatedGatherPlan($members,$this->getStockpile($id),(string)($data["goal"]??"grind"),AiFactionPersonality::traits($id),
-                    ["season_age"=>$seasonAge,"assigned_ids"=>$assigned,"cycle"=>(int)$data["gather_cycle"],"faction_id"=>$id]);
-                if($plan["consumed"]!==[]){
-                    $this->spendResources($id,$plan["consumed"],"tool_maintenance","tool_upkeep","consumption","base",$now);
-                }
+                foreach($tasks as $memberId=>$task){ if($task==="build"){ $assigned[]=$memberId; } }
+                // Base materials only, only for builders, only to
+                // reserve. Progression is envoys/spawner XP/enchanter.
+                $plan=AiResourceLedger::baseMaterialPlan($members,$this->getStockpile($id),(string)($data["goal"]??"grind"),AiFactionPersonality::traits($id),
+                    ["assigned_ids"=>$assigned]);
                 foreach($plan["actions"] as $action){
                     $res=$action["resource"];
                     $before=(int)$data[$res];
@@ -139,8 +157,8 @@ final class AiFactionDirector{
                     if($after<=$before){continue;}
                     $data[$res]=$after;
                     $this->resourceLedger->record($id,$res,$after-$before,$before,$after,"simulated",
-                        $action["actor"],$action["location"],"simulated_gather",
-                        $plan["tools_paid"]?["tool_wear"=>1]:["tool_wear"=>1,"worn_tools_yield_halved"=>1],$now);
+                        $action["actor"],$action["location"],"base_materials",
+                        ["base_project"=>1],$now);
                 }
                 $data["last_tick"]=$now;
             }
@@ -636,8 +654,7 @@ final class AiFactionDirector{
         $data=$this->state["factions"][$factionId]??[];
         return [
             "wood"=>(int)($data["wood"]??0),"stone"=>(int)($data["stone"]??0),
-            "iron"=>(int)($data["iron"]??0),"gold"=>(int)($data["gold"]??0),
-            "diamonds"=>(int)($data["diamonds"]??0),
+            "iron"=>(int)($data["iron"]??0),
         ];
     }
 
@@ -896,10 +913,10 @@ final class AiFactionDirector{
         $data=&$this->state["factions"][$factionId];
         if(!is_array($data) || $expansionStep<1 || $expansionStep>min(3,(int)($data["expansion"]??0))){unset($data);return false;}
         $nodes=[
-            [3,3,"Coal Ore","stone",2],
+            [3,3,"Stone","stone",2],
             [4,3,"Iron Ore","iron",1],
-            [3,4,"Gold Ore","gold",1],
-            [4,4,"Diamond Ore","diamonds",1],
+            [3,4,"Stone","stone",2],
+            [4,4,"Stone","stone",2],
             [5,3,"Oak Log","wood",3],
             [6,3,"Oak Log","wood",3],
             [5,4,"Stone","stone",2],
@@ -942,7 +959,7 @@ final class AiFactionDirector{
             $id=(string)$faction["id"];$data=&$this->state["factions"][$id];
             if((int)($data["expansion"]??0)<1 || $now-(int)($data["node_regen"]??0)<300){unset($data);continue;}
             $offsets=[[16,0],[0,16],[-16,0]];
-            $nodes=[[3,3,VanillaBlocks::COAL_ORE()],[4,3,VanillaBlocks::IRON_ORE()],[3,4,VanillaBlocks::GOLD_ORE()],[4,4,VanillaBlocks::DIAMOND_ORE()],[5,3,VanillaBlocks::OAK_LOG()],[6,3,VanillaBlocks::OAK_LOG()],[5,4,VanillaBlocks::STONE()],[6,4,VanillaBlocks::STONE()]];
+            $nodes=[[3,3,VanillaBlocks::STONE()],[4,3,VanillaBlocks::IRON_ORE()],[3,4,VanillaBlocks::STONE()],[4,4,VanillaBlocks::STONE()],[5,3,VanillaBlocks::OAK_LOG()],[6,3,VanillaBlocks::OAK_LOG()],[5,4,VanillaBlocks::STONE()],[6,4,VanillaBlocks::STONE()]];
             for($step=0;$step<min(3,(int)$data["expansion"]);$step++){
                 $stepNumber=$step+1;[$dx,$dz]=$data["outpost_offsets"][$stepNumber]??$offsets[$step];$claimX=(int)$faction["base_x"]+$dx;$claimZ=(int)$faction["base_z"]+$dz;
                 $centreX=(($claimX>>4)<<4)+8;$centreZ=(($claimZ>>4)<<4)+8;

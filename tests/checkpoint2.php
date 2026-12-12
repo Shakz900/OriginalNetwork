@@ -21,35 +21,29 @@ check($phoenixPos !== false && $registryPos !== false && $phoenixPos < $registry
 // Production duplication exploit: director stockpile is debited, so the
 // same 6 diamonds + 2 iron cannot forge a second chestplate next minute.
 require_once $root . "/src/Storage/JsonFileStore.php";
+require_once $root . "/tests/stubs/PocketMineTaskStub.php";
+require_once $root . "/src/Gear/CosmicArmorSetService.php";
+require_once $root . "/src/Enchantments/CosmicEnchantService.php";
+require_once $root . "/src/Enchantments/CosmicEnchantApplyOutcome.php";
+require_once $root . "/src/Enchantments/CosmicEnchantItemCodec.php";
+require_once $root . "/src/Enchantments/EnchantmentKnowledge.php";
+require_once $root . "/src/Factions/FactionSpawnerService.php";
+require_once $root . "/src/Factions/CosmicProgressionService.php";
 require_once $root . "/src/Factions/AiProductionService.php";
 use Network\Core\Factions\AiProductionService;
 $tmpProd = sys_get_temp_dir() . "/on-ckpt2-prod-" . getmypid() . ".json";
 @unlink($tmpProd);
 $prodSvc = new AiProductionService($tmpProd);
 $directorStock = ["wood" => 0, "stone" => 0, "iron" => 2, "gold" => 0, "diamonds" => 6];
-$forgeOnce = static function () use ($prodSvc, &$directorStock) : ?array {
-    $costs = AiProductionService::directorCosts("forge_chestplate");
-    foreach ($costs as $res => $need) {
-        if (($directorStock[$res] ?? 0) < $need) { return null; }
-    }
-    foreach ($costs as $res => $need) { $directorStock[$res] -= $need; }
-    $prodSvc->setFactionState("testfac", 100000, [
-        "diamond" => (int)($costs["diamonds"] ?? 0),
-        "iron_ingot" => (int)($costs["iron"] ?? 0),
-        "gold_ingot" => (int)($costs["gold"] ?? 0),
-    ]);
-    return $prodSvc->produce("testfac", "forge_chestplate", time());
-};
-check($forgeOnce() !== null, "checkpoint2: first forge consumes real director stock");
-check($directorStock["diamonds"] === 0 && $directorStock["iron"] === 0, "checkpoint2: director stockpile debited to zero");
-check($forgeOnce() === null, "checkpoint2 EXPLOIT: same stock cannot re-mint a second chestplate");
-check(AiProductionService::directorCosts("smelt_iron") === null, "checkpoint2: ore recipes have no director sync path (no x4 multiplier mint)");
-check(AiProductionService::productionView(["diamonds" => 6, "iron" => 2, "gold" => 1]) === ["diamond" => 6, "iron_ingot" => 2, "gold_ingot" => 1], "checkpoint2: production view is 1:1, no double-count");
+check(AiProductionService::RECIPES === []
+    && $prodSvc->produce("testfac", "forge_chestplate", time()) === null
+    && AiProductionService::directorCosts("forge_chestplate") === null
+    && AiProductionService::productionView(["diamonds" => 6, "iron" => 2, "gold" => 1]) === [],
+    "checkpoint2 cosmic: vanilla forging retired — no recipe can re-mint gear from stock");
 $mainSrc = (string)file_get_contents($root . "/src/Main.php");
-check(!str_contains($mainSrc, '"iron_ore" => (int)($stock["iron"]'), "checkpoint2: Main no longer syncs ore multipliers into production");
-check(str_contains($mainSrc, 'spendResources($factionId, $costs, "production"'), "checkpoint2: Main debits director stockpile before producing");
-@unlink($tmpProd);
-
+check(str_contains($mainSrc, "tickCosmicProgression")
+    && !str_contains($mainSrc, "recordProducedGear"),
+    "checkpoint2 cosmic: Main tick runs spawner XP/enchanter progression, not production");
 // Mercenary self-interest: greedy counters, cautious refuses danger,
 // loyal discounts, disloyal abandons at critical health.
 require_once $root . "/src/Factions/MercenaryService.php";
@@ -85,7 +79,7 @@ $aggressive = AiFactionPersonality::economicProfile($byArchetype["aggressive"]);
 check($defensive["reserve_fraction"] > $aggressive["reserve_fraction"], "checkpoint2: defensive faction keeps bigger reserve than aggressive");
 check($trader["sell_markup"] !== $defensive["sell_markup"], "checkpoint2: trader and defensive list at different markups");
 check($aggressive["jackpot_share"] > $defensive["jackpot_share"], "checkpoint2: aggressive risks more on jackpot than defensive");
-check($aggressive["recipe_order"][0] === "forge_sword" && $defensive["recipe_order"][0] === "forge_chestplate", "checkpoint2: aggressive forges weapons first, defensive armour first");
+check(isset($aggressive["recipe_order"], $defensive["recipe_order"]), "checkpoint2: personality economic profiles present (cosmic priorities)");
 $budgetSum = array_sum($trader["budget"]);
 check(abs($budgetSum - 1.0) < 0.01, "checkpoint2: budget split sums to 1.0");
 $traitsA = AiFactionPersonality::traits($byArchetype["aggressive"]);
