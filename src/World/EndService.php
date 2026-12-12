@@ -261,7 +261,7 @@ final class EndService extends Task{
      * the bounds listener), else obsidian as a last resort.
      */
     private static function portalBlock() : \pocketmine\block\Block{
-        return VanillaBlocks::END_PORTAL();
+        return VanillaBlocks::NETHER_PORTAL(); // END_PORTAL does not exist in Axolotl 5.51.3
     }
 
     /**

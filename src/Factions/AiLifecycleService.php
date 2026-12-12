@@ -244,6 +244,30 @@ final class AiLifecycleService{
         $score = BotGearProgression::gearScoreForStage(self::memberGearStage($member, $piecesById));
         return round($score * 4.0, 2);
     }
+    /**
+     * Canonical continuous gear tier (2026-12-12 audit fix): mean
+     * TIER_VALUE over the 4 armour slots (empty slot = 0), 0..6.
+     * Unlike the coarse stage score, one cosmic/G piece moves it, so
+     * faction averages never read 0 while G pieces are equipped.
+     * This is THE definition for snapshot avg_tier, leaderboards and
+     * final-state reporting.
+     */
+    public static function memberPieceTierValue(array $member, array $piecesById) : float{
+        $sum = 0;
+        foreach(["helmet", "chestplate", "leggings", "boots"] as $slot){
+            $pid = $member["equipment"][$slot] ?? null;
+            $piece = $pid !== null ? ($piecesById[$pid] ?? null) : null;
+            $sum += $piece !== null ? (self::TIER_VALUE[(string)($piece["tier"] ?? "none")] ?? 0) : 0;
+        }
+        return round($sum / 4.0, 3);
+    }
+    /** @param array<int,array<string,mixed>> $members */
+    public static function factionAvgGearTier(array $members, array $piecesById) : float{
+        if($members === []){ return 0.0; }
+        $sum = 0.0;
+        foreach($members as $m){ $sum += self::memberPieceTierValue($m, $piecesById); }
+        return round($sum / count($members), 3);
+    }
 
     // ---- Equipment registry (persistent) ----
     /** @var array{version:int,nextId:int,pieces:array<string,array<string,mixed>>,battles:array<int,array<string,mixed>>} */
@@ -557,8 +581,12 @@ final class AiLifecycleService{
                     "set" => CosmicProgressionService::setName($status["gset"])];
             }
         }
-        $reason = "no compatible cosmic armour acquired yet";
-        if($completeG !== []){
+        // Bottleneck is never blank: every state explains itself.
+        if($members === []){
+            $reason = "no members on roster to equip a set";
+        }elseif($completeGod !== []){
+            $reason = "complete God Set possessed";
+        }elseif($completeG !== []){
             $reason = "complete G-Set possessed";
         }elseif($best["have"] >= 4 && $best["g_pieces"] < 4){
             $reason = "complete cosmic set equipped but only " . $best["g_pieces"]
@@ -570,6 +598,12 @@ final class AiLifecycleService{
             $reason = "candidate " . $best["member_name"] . " has " . $best["have"]
                 . "/4 " . $best["set_name"] . " pieces; missing "
                 . implode("/", $best["missing_slots"]) . " never acquired/traded in";
+        }elseif(count($owned) > 0){
+            $reason = count($owned) . " compatible armour piece(s) held stored/listed "
+                . "but none equipped by any member yet (distribution bottleneck)";
+        }else{
+            $reason = "no compatible cosmic armour acquired yet in 7 days "
+                . "(acquisition bottleneck: envoys/bosses/KOTH/lootboxes/AH yielded none)";
         }
         return ["candidate" => $best, "complete_cosmic" => $completeCosmic,
             "complete_gset" => $completeG, "complete_god" => $completeGod,

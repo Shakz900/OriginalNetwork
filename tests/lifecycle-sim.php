@@ -24,6 +24,7 @@ declare(strict_types=1);
  */
 
 use Network\Core\Factions\AiDiplomacyEngine;
+use Network\Core\Factions\AiInternalPoliticsService;
 use Network\Core\Factions\AiFactionPersonality;
 use Network\Core\Factions\AiLifecycleService;
 use Network\Core\Factions\AiResourceLedger;
@@ -390,7 +391,7 @@ function lifecycleSimScenario(array $opts = []) : array{
         foreach($F as $fid => $f){
             $tiers = []; $memberRows = [];
             foreach($f["members"] as $m){
-                $tier = AiLifecycleService::memberGearTier($m, $lifecycle->pieces());
+                $tier = AiLifecycleService::memberPieceTierValue($m, $lifecycle->pieces());
                 $tiers[] = $tier;
                 $gear = [];
                 foreach($m["equipment"] ?? [] as $slot => $pid){
@@ -416,7 +417,7 @@ function lifecycleSimScenario(array $opts = []) : array{
                     "mob_kills" => (int)($m["mob_kills"] ?? 0),
                     "equipment_lost" => (int)($m["equipment_lost"] ?? 0),
                     "task" => $m["task"] ?? "idle",
-                    "readiness" => round((float)($m["skill"] ?? 0.5) + $tier * 0.45, 2)];
+                    "readiness" => round((float)($m["skill"] ?? 0.5) + $tier * 0.3, 2)];
             }
             $pieceValue = 0; $eq = ["total" => 0, "equipped" => 0, "stored" => 0,
                 "listed" => 0, "gset" => 0, "god" => 0, "cosmic" => 0, "enchanted" => 0];
@@ -685,21 +686,27 @@ function lifecycleSimScenario(array $opts = []) : array{
                             $factionPieces[] = $pc;
                         }
                     }
-                    foreach($F[$fid]["stored_books"] as $sbIdx => $sb){
-                        foreach($factionPieces as $pc){
-                            $kind = ($pc["slot"] ?? "") === "weapon"
-                                ? (string)($pc["weapon_kind"] ?? "sword")
-                                : (string)($pc["slot"] ?? "");
-                            if(EnchantmentKnowledge::canApply($pc["enchants"] ?? [],
-                                (string)$sb["id"], (int)$sb["level"],
-                                (string)($sb["slot"] ?? ""), $kind)["ok"]){
-                                $book = $sb;
-                                array_splice($F[$fid]["stored_books"], $sbIdx, 1);
-                                $tier = (string)$book["tier"];
-                                $attempts++;
-                                break 2;
-                            }
+                    // Candidate pieces first, best canonical fit —
+                    // stored books are managed, not first-fit scattered.
+                    $priorityPieces = [];
+                    foreach($factionPieces as $pc){
+                        if(($candProgress["candidate"]["set"] ?? null) !== null
+                            && ($pc["set"] ?? null) === $candProgress["candidate"]["set"]
+                            && ($pc["owner"] ?? null) === $candProgress["candidate"]["member_id"]){
+                            $priorityPieces[] = $pc;
                         }
+                    }
+                    foreach($factionPieces as $pc){
+                        if(!in_array($pc, $priorityPieces, true)){ $priorityPieces[] = $pc; }
+                    }
+                    $bestBook = CosmicProgressionService::bestStoredBook(
+                        $F[$fid]["stored_books"], $priorityPieces);
+                    if($bestBook !== null){
+                        $book = $bestBook["book"];
+                        array_splice($F[$fid]["stored_books"], $bestBook["index"], 1);
+                        $tier = (string)$book["tier"];
+                        $target = $bestBook["piece"];
+                        $attempts++;
                     }
                 }
                 foreach($book === null ? array_keys($F[$fid]["inventory"]) : [] as $itemKey){
@@ -851,6 +858,58 @@ function lifecycleSimScenario(array $opts = []) : array{
                         "faction" => $F[$fid]["name"], "member" => (string)$m["name"]];
                 }
             }
+            // Inter-faction book trading: a stored book that fits no
+            // own piece but fits another faction's candidate is swapped
+            // for one of theirs that fits ours, or sold at book value
+            // (vault-to-vault, money conserved). No forced drops.
+            if($claims["trading"] && ($F[$fid]["stored_books"] ?? []) !== []){
+                $ownPieces = array_values(array_filter($lifecycle->piecesForFaction($fid),
+                    static fn($pc) => in_array($pc["status"] ?? "", ["equipped", "stored"], true)));
+                foreach($F[$fid]["stored_books"] as $sbIdx => $sb){
+                    if(CosmicProgressionService::bestStoredBook([$sb], $ownPieces) !== null){ continue; }
+                    foreach($F as $otherId => $other){
+                        if($otherId === $fid){ continue; }
+                        $otherPieces = array_values(array_filter($lifecycle->piecesForFaction($otherId),
+                            static fn($pc) => in_array($pc["status"] ?? "", ["equipped", "stored"], true)));
+                        if(CosmicProgressionService::bestStoredBook([$sb], $otherPieces) === null){ continue; }
+                        $swap = null;
+                        foreach($other["stored_books"] ?? [] as $obIdx => $ob){
+                            if(CosmicProgressionService::bestStoredBook([$ob], $ownPieces) !== null
+                                && CosmicProgressionService::bestStoredBook([$ob], $otherPieces) === null){
+                                $swap = [$obIdx, $ob]; break;
+                            }
+                        }
+                        if($swap !== null){
+                            array_splice($F[$fid]["stored_books"], $sbIdx, 1);
+                            array_splice($F[$otherId]["stored_books"], $swap[0], 1);
+                            $F[$fid]["stored_books"][] = $swap[1];
+                            $F[$otherId]["stored_books"][] = $sb;
+                            $F[$fid]["totals"]["book_trades"] = (int)($F[$fid]["totals"]["book_trades"] ?? 0) + 1;
+                            $eventLog[] = ["at" => $age, "kind" => "trade",
+                                "faction" => $F[$fid]["name"],
+                                "text" => $F[$fid]["name"] . " swapped a stored "
+                                    . $sb["name"] . " book with " . $other["name"]
+                                    . " for " . $swap[1]["name"] . " (each fits the other's set)"];
+                        }elseif($F[$otherId]["vault"] > 5000){
+                            $price = CosmicProgressionService::itemValue(
+                                "enchant_book_" . strtolower((string)$sb["tier"]));
+                            if($price > 0 && $F[$otherId]["vault"] >= $price){
+                                array_splice($F[$fid]["stored_books"], $sbIdx, 1);
+                                $F[$otherId]["stored_books"][] = $sb;
+                                $F[$otherId]["vault"] -= $price;
+                                $F[$fid]["vault"] += $price;
+                                $F[$fid]["totals"]["book_trades"] = (int)($F[$fid]["totals"]["book_trades"] ?? 0) + 1;
+                                $eventLog[] = ["at" => $age, "kind" => "trade",
+                                    "faction" => $F[$fid]["name"],
+                                    "text" => $other["name"] . " bought a stored "
+                                        . $sb["name"] . " book from " . $F[$fid]["name"]
+                                        . " for $" . number_format($price) . " (fits their candidate)"];
+                            }
+                        }
+                        break 2;
+                    }
+                }
+            }
             // Excess stored books become sellable cosmic inventory
             // (trading trapped books instead of hoarding them).
             if($claims["trading"] && count($F[$fid]["stored_books"] ?? []) > 12){
@@ -933,6 +992,31 @@ function lifecycleSimScenario(array $opts = []) : array{
                     + ((float)$F[$fid]["morale"] - 0.6) * 0.01));
             }
             unset($m);
+            // Internal politics: influence/rivalry/challenge/succession
+            // from member records; stability feeds faction morale.
+            if($claims["trading"]){
+                $gearById = [];
+                foreach($F[$fid]["members"] as $pm){
+                    $gearById[(string)$pm["id"]] = AiLifecycleService::memberPieceTierValue($pm, $lifecycle->pieces());
+                }
+                $politics = AiInternalPoliticsService::evaluate($F[$fid]["members"],
+                    (float)$F[$fid]["morale"], $gearById, $now, crc32($fid . "politics" . $age));
+                $F[$fid]["stability"] = $politics["stability"];
+                $F[$fid]["morale"] = max(0.1, min(1.0,
+                    (float)$F[$fid]["morale"] + $politics["morale_delta"]));
+                foreach($politics["events"] as $pev){
+                    if(in_array($pev["kind"], ["challenge", "succession"], true)){
+                        AiInternalPoliticsService::applyLeadershipChange($F[$fid]["members"], $pev);
+                        $F[$fid]["totals"]["leadership_changes"] =
+                            (int)($F[$fid]["totals"]["leadership_changes"] ?? 0) + 1;
+                    }
+                    if($pev["kind"] !== "leaving_risk"){
+                        $eventLog[] = ["at" => $age, "kind" => "politics",
+                            "faction" => $F[$fid]["name"],
+                            "text" => $F[$fid]["name"] . ": " . $pev["text"] . "."];
+                    }
+                }
+            }
             if($phase >= 4 && count($F[$fid]["members"]) > 6 && $rand() < 0.004 * $step / 3600){
                 foreach($F[$fid]["members"] as $idx => $m){
                     if((float)($m["satisfaction"] ?? 1) < 0.35
@@ -1556,7 +1640,7 @@ function lifecycleSimScenario(array $opts = []) : array{
         "ledger" => $ledger, "days" => $days,
         "start_timestamp" => $t0, "end_timestamp" => $end,
         "duration_seconds" => $duration, "steps" => $steps, "step_seconds" => $step,
-        "seed" => $runSeed, "profile" => $profile,
+        "seed" => $runSeed, "profile" => $profile, "coarse" => $coarse,
         "combat_ledger" => $combatLedger, "event_log" => $eventLog,
         "activity_counts" => $activityCounts, "consolidations" => $consolidations,
         "schedule" => $schedule,
@@ -1621,9 +1705,17 @@ function lifecycleSimReport(array $sim) : string{
         . " (genuine diplomacy decision; zero in a stable run is correct).";
     $out[] = "";
 
-    $leaderboard = static function(string $title, callable $score, callable $fmt) use ($F, &$out) : void{
+    // Canonical reporting (2026-12-12 audit fix): every section below
+    // reads the SAME immutable final snapshot + equipment/combat/AH
+    // ledgers. No section recalculates from live faction state with a
+    // different definition.
+    $finalSnap = $sim["checkpoints"]["final"]["factions"] ?? [];
+    $leaderboard = static function(string $title, callable $score, callable $fmt) use ($F, $finalSnap, &$out) : void{
         $rows = [];
-        foreach($F as $fid => $f){ $rows[] = [$f["name"], $score($f)]; }
+        foreach($F as $fid => $f){
+            $snap = $finalSnap[$fid] ?? [];
+            $rows[] = [$f["name"], $score($snap + ["totals" => $snap["totals"] ?? []])];
+        }
         usort($rows, static fn($a, $b) => $b[1] <=> $a[1]);
         $out[] = "### $title";
         $out[] = "";
@@ -1635,11 +1727,11 @@ function lifecycleSimReport(array $sim) : string{
     $out[] = "## Leaderboards";
     $out[] = "";
     $leaderboard("Spawner XP grinding (base)",
-        static fn($f) => (int)$f["totals"]["xp_ground"],
+        static fn($f) => (int)($f["totals"]["xp_ground"] ?? 0),
         static fn($v) => number_format((int)$v) . " XP ground");
     $grinders = [];
-    foreach($F as $f){
-        foreach($f["members"] as $m){
+    foreach($F as $fid => $f){
+        foreach($finalSnap[$fid]["member_rows"] ?? [] as $m){
             $grinders[] = [$m["name"] . " (" . $f["name"] . ")", (int)($m["xp_ground"] ?? 0)];
         }
     }
@@ -1649,44 +1741,38 @@ function lifecycleSimReport(array $sim) : string{
         array_slice($grinders, 0, 5))) . ".";
     $out[] = "";
     $leaderboard("Warzone presence (time + kills + objectives)",
-        static fn($f) => (int)$f["totals"]["warzone_seconds"]
-            + (int)$f["totals"]["warzone_kills"] * 3600
-            + (int)$f["totals"]["objectives"] * 7200,
+        static fn($f) => (int)($f["totals"]["warzone_seconds"] ?? 0)
+            + (int)($f["totals"]["warzone_kills"] ?? 0) * 3600
+            + (int)($f["totals"]["objectives"] ?? 0) * 7200,
         static fn($v) => number_format((int)$v) . " warzone score");
+    $wzRows = [];
     foreach($F as $fid => $f){
-        $F[$fid]["_wz"] = $f["name"] . ": " . round($f["totals"]["warzone_seconds"] / 3600, 1)
-            . "h in Warzone, " . $f["totals"]["warzone_kills"] . " Warzone kills, "
-            . $f["totals"]["objectives"] . " objectives held/won";
+        $t = $finalSnap[$fid]["totals"] ?? [];
+        $wzRows[] = ["_wz" => $f["name"] . ": " . round(((int)($t["warzone_seconds"] ?? 0)) / 3600, 1)
+            . "h in Warzone, " . (int)($t["warzone_kills"] ?? 0) . " Warzone kills, "
+            . (int)($t["objectives"] ?? 0) . " objectives held/won",
+            "totals" => $t];
     }
-    $wzRows = array_values($F);
-    usort($wzRows, static fn($a, $b) => $b["totals"]["warzone_seconds"] <=> $a["totals"]["warzone_seconds"]);
+    usort($wzRows, static fn($a, $b) => ((int)($b["totals"]["warzone_seconds"] ?? 0)) <=> ((int)($a["totals"]["warzone_seconds"] ?? 0)));
     foreach(array_slice($wzRows, 0, 5) as $f){ $out[] = "- " . $f["_wz"]; }
     $out[] = "";
     $leaderboard("Envoys looted",
-        static fn($f) => (int)$f["totals"]["envoy_chests"],
+        static fn($f) => (int)($f["totals"]["envoy_chests"] ?? 0),
         static fn($v) => (int)$v . " envoy chests");
     $leaderboard("Bosses slain",
-        static fn($f) => (int)$f["totals"]["boss_kills"],
+        static fn($f) => (int)($f["totals"]["boss_kills"] ?? 0),
         static fn($v) => (int)$v . " boss kills");
     $leaderboard("Enchantments applied to cosmic pieces",
-        static fn($f) => (int)$f["totals"]["books_applied"],
+        static fn($f) => (int)($f["totals"]["books_applied"] ?? 0),
         static fn($v) => (int)$v . " enchants applied");
     $leaderboard("Kills",
-        static fn($f) => (int)$f["totals"]["kills"],
+        static fn($f) => (int)($f["totals"]["kills"] ?? 0),
         static fn($v) => (int)$v . " kills");
     $leaderboard("Richest (vault)",
-        static fn($f) => (int)$f["vault"],
+        static fn($f) => (int)($f["vault"] ?? 0),
         static fn($v) => "$" . number_format((int)$v));
-    $final = $sim["checkpoints"]["final"] ?? [];
-    $leaderboard("Strongest sets (avg member gear tier)",
-        static function($f) use ($final){
-            foreach($final as $fid => $snap){
-                if(strtolower(str_replace(" ", "", $f["name"])) === $fid){
-                    return (float)$snap["avg_tier"];
-                }
-            }
-            return 0.0;
-        },
+    $leaderboard("Strongest sets (avg member gear tier, canonical continuous 0-6)",
+        static fn($snap) => (float)($snap["avg_tier"] ?? 0.0),
         static fn($v) => "avg tier " . round((float)$v, 2));
 
     $out[] = "## Enchantments put onto God/G-Set pieces";
@@ -1759,7 +1845,6 @@ function lifecycleSimReport(array $sim) : string{
         $byTier[$piece["tier"] ?? "?"] = (int)($byTier[$piece["tier"] ?? "?"] ?? 0) + 1;
         $bySource[$piece["source"] ?? "?"] = (int)($bySource[$piece["source"] ?? "?"] ?? 0) + 1;
     }
-    $finalSnap = $sim["checkpoints"]["final"]["factions"] ?? [];
     $completeCosmic = 0; $completeG = 0; $completeGod = 0;
     foreach($finalSnap as $snap){
         $completeCosmic += (int)($snap["cosmic_sets"] ?? 0);
@@ -1981,10 +2066,19 @@ function lifecycleSimReport(array $sim) : string{
     if(!empty($sim["scenarios"])){
         $out[] = "## Multiple seeds / scenarios";
         $out[] = "";
-        $out[] = "| Scenario | Seed | Listings | Sales | Kills | Pieces | Complete G | Vaults | Conservation |";
-        $out[] = "|---|---|---|---|---|---|---|---|---|";
+        $out[] = "Step size is part of the input: the main run uses 900s steps; "
+            . "multi-seed scenarios use coarse 3600s steps. Same seed + different step "
+            . "is a different input and legitimately diverges; identical inputs "
+            . "(seed, profile, step, options) are deterministic — proven in stage-d "
+            . "by running identical options twice and comparing summary hashes.";
+        $out[] = "";
+        $out[] = "| Scenario | Seed | Step | Listings | Sales | Kills | Pieces | Complete G | Vaults | Conservation |";
+        $out[] = "|---|---|---|---|---|---|---|---|---|---|";
         foreach($sim["scenarios"] as $sc){
-            $out[] = "| " . $sc["profile"] . " | " . $sc["seed"] . " | " . $sc["listings"]
+            $out[] = "| " . $sc["profile"] . " | " . $sc["seed"] . " | "
+                . (int)($sc["step_seconds"] ?? 3600) . "s"
+                . (!empty($sc["coarse"]) ? " (coarse)" : " (fine)")
+                . " | " . $sc["listings"]
                 . " | " . $sc["sales"] . " | " . $sc["kills"] . " | " . $sc["pieces"]
                 . " | " . $sc["complete_gset"] . " | " . $money((int)$sc["vault_sum"])
                 . " | " . ($sc["conservation_ok"] ? "exact" : "FAILED") . " |";
@@ -2020,35 +2114,47 @@ function lifecycleSimReport(array $sim) : string{
 
     $out[] = "## Every faction — final state (main factions first)";
     $out[] = "";
+    // Ledger-derived piece counts (canonical): obtained = pieces whose
+    // original faction is this faction; held now = final snapshot total.
+    $obtainedByFaction = [];
+    foreach($pieces as $piece){
+        $of = (string)($piece["original_faction"] ?? $piece["faction"] ?? "");
+        $obtainedByFaction[$of] = (int)($obtainedByFaction[$of] ?? 0) + 1;
+    }
     foreach($F as $fid => $f){
-        $snap = $final[$fid] ?? [];
+        $snap = $finalSnap[$fid] ?? [];
+        $t = $snap["totals"] ?? [];
         $out[] = "### " . $f["name"];
         $out[] = "";
-        $out[] = "- Members " . count($f["members"]) . ", vault " . $money((int)$f["vault"])
-            . ", base level " . $f["base_level"] . ", spawners " . count($f["spawners"])
-            . ", cosmic pieces obtained " . $f["totals"]["pieces"]
+        $out[] = "- Members " . (int)($snap["members"] ?? 0) . ", vault " . $money((int)($snap["vault"] ?? 0))
+            . ", base level " . (int)($snap["base_level"] ?? 0) . ", spawners " . (int)($snap["spawner_count"] ?? 0)
+            . ", cosmic pieces obtained (ledger, original faction) " . (int)($obtainedByFaction[$fid] ?? 0)
+            . ", held now " . (int)($snap["equipment"]["total"] ?? 0)
             . ", complete cosmic sets " . (int)($snap["cosmic_sets"] ?? 0)
             . ", G-Sets " . (int)($snap["gsets"] ?? 0)
+            . ", God Sets " . (int)($snap["god_sets"] ?? 0)
             . ", avg gear tier " . round((float)($snap["avg_tier"] ?? 0), 2);
-        $out[] = "- XP ground " . number_format((int)$f["totals"]["xp_ground"])
-            . ", XP spent at Enchanter " . number_format((int)$f["totals"]["xp_spent"])
-            . ", books bought " . $f["totals"]["books_bought"]
-            . ", applied " . $f["totals"]["books_applied"]
-            . ", envoys " . $f["totals"]["envoy_chests"]
-            . ", bosses " . $f["totals"]["boss_kills"]
-            . ", KOTH " . $f["totals"]["koth_wins"]
-            . ", lootboxes opened " . $f["totals"]["lootboxes_opened"];
+        $out[] = "- XP ground " . number_format((int)($t["xp_ground"] ?? 0))
+            . ", XP spent at Enchanter " . number_format((int)($t["xp_spent"] ?? 0))
+            . ", books bought " . (int)($t["books_bought"] ?? 0)
+            . ", applied " . (int)($t["books_applied"] ?? 0)
+            . ", envoys " . (int)($t["envoy_chests"] ?? 0)
+            . ", bosses " . (int)($t["boss_kills"] ?? 0)
+            . ", KOTH " . (int)($t["koth_wins"] ?? 0)
+            . ", lootboxes opened " . (int)($t["lootboxes_opened"] ?? 0);
         $out[] = "- Objective " . ($f["objective"] ?? "complete_gset")
             . ", morale " . round((float)($f["morale"] ?? 0.7), 2)
             . ", reputation " . round((float)($f["reputation"] ?? 0), 1)
-            . ", claimed land " . (int)($f["claimed_land"] ?? 0)
-            . ", recruits " . (int)($f["totals"]["recruits"] ?? 0)
-            . ", set bottleneck: " . ($snap["set_progress"]["reason"] ?? "");
-        $out[] = "- Warzone " . round($f["totals"]["warzone_seconds"] / 3600, 1)
-            . "h, kills " . $f["totals"]["kills"] . ", deaths " . $f["totals"]["deaths"]
-            . ", AH sold " . $f["totals"]["ah_sold"] . ", bought " . $f["totals"]["ah_bought"]
-            . ", proposals " . $f["totals"]["proposals"]
-            . ", ally calls " . $f["totals"]["ally_calls"];
+            . ", claimed land " . (int)($snap["claimed_land"] ?? 0)
+            . ", recruits " . (int)($t["recruits"] ?? 0)
+            . ", set bottleneck: " . (($snap["set_progress"]["reason"] ?? "") !== ""
+                ? $snap["set_progress"]["reason"]
+                : "no bottleneck recorded — treated as reporting defect");
+        $out[] = "- Warzone " . round(((int)($t["warzone_seconds"] ?? 0)) / 3600, 1)
+            . "h, kills " . (int)($t["kills"] ?? 0) . ", deaths " . (int)($t["deaths"] ?? 0)
+            . ", AH sold " . (int)($t["ah_sold"] ?? 0) . ", bought " . (int)($t["ah_bought"] ?? 0)
+            . ", proposals " . (int)($t["proposals"] ?? 0)
+            . ", ally calls " . (int)($t["ally_calls"] ?? 0);
         $out[] = "";
     }
     $out[] = "Hoxton (player faction): raided " . $sim["hoxton_raids"]
@@ -2090,7 +2196,25 @@ function lifecycleSimMultiSeed() : array{
             "complete_gset" => $completeG, "vault_sum" => $sim["vault_sum"],
             "conservation_ok" => $sim["conservation_ok"],
             "duration_seconds" => $sim["duration_seconds"],
+            "step_seconds" => (int)$sim["step_seconds"], "coarse" => (bool)$sim["coarse"],
+            "summary_hash" => lifecycleSimSummaryHash($sim),
             "final_timestamp" => (int)$sim["checkpoints"]["final"]["timestamp"]];
     }
     return $out;
+}
+
+/** Deterministic summary hash of a scenario outcome (inputs excluded). */
+function lifecycleSimSummaryHash(array $sim) : string{
+    $summary = ["vault_sum" => $sim["vault_sum"], "sinks" => $sim["sinks"],
+        "pieces" => count($sim["pieces"]), "listings" => count($sim["listings"]),
+        "battles" => count($sim["battles"]), "betrayals" => $sim["betrayals"],
+        "factions" => []];
+    foreach($sim["checkpoints"]["final"]["factions"] as $fid => $snap){
+        $summary["factions"][$fid] = [$snap["vault"], $snap["members"],
+            $snap["cosmic_sets"], $snap["gsets"], $snap["god_sets"],
+            round((float)$snap["avg_tier"], 3), $snap["equipment"]["total"],
+            $snap["totals"]["kills"] ?? 0, $snap["totals"]["xp_ground"] ?? 0];
+    }
+    ksort($summary["factions"]);
+    return hash("sha256", json_encode($summary, JSON_THROW_ON_ERROR));
 }

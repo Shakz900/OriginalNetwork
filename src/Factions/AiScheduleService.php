@@ -69,6 +69,7 @@ final class AiScheduleService{
         "distribution" => 900,  // equipment distribution sweep
         "restock" => 1800,      // potions/scrolls restocking
         "trading" => 900,       // direct trade / sell-back negotiation scan
+        "social" => 1800,       // social party proposal scan (staggered)
     ];
     /** Global AI AH listing rate limit: at most one AI listing per this many seconds (+jitter). */
     public const GLOBAL_LISTING_INTERVAL = 90;

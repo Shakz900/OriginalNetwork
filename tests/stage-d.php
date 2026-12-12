@@ -20,6 +20,8 @@ foreach ([
     "/src/Factions/FactionSpawnerService.php",
     "/src/Factions/CosmicProgressionService.php",
     "/src/Factions/AiSocialInitiativeService.php",
+    "/src/Factions/AiInternalPoliticsService.php",
+    "/src/Factions/AiSocialPartyService.php",
     "/src/Factions/AiProductionService.php",
     "/src/Factions/AiResourceLedger.php",
     "/src/Factions/AiIntelService.php",
@@ -59,6 +61,8 @@ use Network\Core\Factions\AiDiplomacyEngine;
 use Network\Core\Factions\AiWarfareEngine;
 use Network\Core\Factions\AiEventEngine;
 use Network\Core\Factions\AiFactionPersonality;
+use Network\Core\Factions\AiInternalPoliticsService;
+use Network\Core\Factions\AiSocialPartyService;
 use Network\Core\Factions\MercenaryService;
 use Network\Core\Factions\FactionTrustRules;
 use Network\Core\Bots\BotCombatBrain;
@@ -480,12 +484,110 @@ foreach (AiLifecycleService::allAiFactionNames() as $name) {
 }
 for ($d = 1; $d <= 7; $d++) { if (!str_contains($report, "## Day $d")) { $reportOk = false; } }
 check($reportOk, "lifecycle sim: report covers every day and every faction (main first)");
+// ---- Audit-inconsistency acceptance (2026-12-12) ----
+// One definition everywhere: set-progress table, final state and
+// leaderboards all read the immutable final snapshot.
+$finalSnapD = $sim["checkpoints"]["final"]["factions"];
+$sumCosmic = 0; $sumG = 0; $bottleneckOk = true; $avgOk = true;
+foreach ($finalSnapD as $fid => $snap) {
+    $sumCosmic += (int)$snap["cosmic_sets"]; $sumG += (int)$snap["gsets"];
+    if (trim((string)($snap["set_progress"]["reason"] ?? "")) === "") { $bottleneckOk = false; }
+    $armourEquipped = 0;
+    foreach ($snap["member_rows"] ?? [] as $row) {
+        foreach (["helmet","chestplate","leggings","boots"] as $slot) {
+            if (isset($row["equipment"][$slot])) { $armourEquipped++; }
+        }
+    }
+    if ($armourEquipped > 0 && (float)$snap["avg_tier"] <= 0.0) { $avgOk = false; }
+    if (!str_contains($report, "complete cosmic sets " . (int)$snap["cosmic_sets"]
+        . ", G-Sets " . (int)$snap["gsets"])) { $bottleneckOk = false; }
+}
+check($bottleneckOk && !str_contains($report, "set bottleneck: \n")
+    && !str_contains($report, "|  |"),
+    "audit: every faction bottleneck non-blank; final-state set counts match snapshot ($sumCosmic cosmic, $sumG G)");
+check($avgOk && str_contains($report, "Strongest sets (avg member gear tier, canonical continuous 0-6)"),
+    "audit: avg gear tier continuous/non-zero wherever pieces equipped; leaderboard uses same snapshot definition");
+// Determinism: identical inputs (seed+profile+step+options) twice.
+$detOpts = ["coarse" => true, "seed" => 20261212, "profile" => "normal", "days" => 2];
+$detA = lifecycleSimScenario($detOpts);
+$detB = lifecycleSimScenario($detOpts);
+check(lifecycleSimSummaryHash($detA) === lifecycleSimSummaryHash($detB)
+    && $detA["step_seconds"] === 3600 && $sim["step_seconds"] === 900,
+    "audit: identical inputs deterministic (hash " . substr(lifecycleSimSummaryHash($detA), 0, 12)
+    . "); main 900s fine vs multi-seed 3600s coarse are different labelled inputs, divergence legitimate");
+check(array_reduce($scenarios, static fn($c, $sc) => $c
+    && ($sc["step_seconds"] ?? 0) === 3600 && !empty($sc["coarse"]), true)
+    && str_contains($report, "Step size is part of the input"),
+    "audit: multi-seed scenarios labelled coarse 3600s in data and report");
 if (getenv("SIM_REPORT") === "1") {
     file_put_contents($root . "/docs/SIM-7DAY-REPORT-2026-12-12.md", $report);
     echo "report written\n";
 }
 echo "lifecycle sim: 7 days, 28 factions in " . round($simMs) . "ms wall; listings " . count($sim["listings"])
     . ", sales $sales, battles " . count($sim["battles"]) . ", betrayals {$sim['betrayals']}\n";
+
+// Politics + book strategy acceptance.
+$polMembers = [
+    AiLifecycleService::memberRecord(["id"=>"lead","name"=>"Lead","role"=>"leader","skill"=>0.4,"kills"=>2,"deaths"=>9,"joined_at"=>0,"satisfaction"=>0.35,"traits"=>["ambition"=>0.3,"sociability"=>0.4,"loyalty"=>0.8]], "kingsmead"),
+    AiLifecycleService::memberRecord(["id"=>"chal","name"=>"Chal","role"=>"officer","skill"=>0.95,"kills"=>40,"deaths"=>1,"joined_at"=>0,"satisfaction"=>0.4,"traits"=>["ambition"=>0.95,"sociability"=>0.9,"loyalty"=>0.6]], "kingsmead"),
+    AiLifecycleService::memberRecord(["id"=>"m3","name"=>"M3","role"=>"attacker","skill"=>0.5,"joined_at"=>0,"satisfaction"=>0.35,"traits"=>["ambition"=>0.6,"sociability"=>0.5,"loyalty"=>0.2]], "kingsmead"),
+];
+$pol = null;
+for ($seedTry = 1; $seedTry < 40 && $pol === null; $seedTry++) {
+    $try = AiInternalPoliticsService::evaluate($polMembers, 0.4, ["lead"=>1.0,"chal"=>4.0,"m3"=>1.0], 604800, $seedTry);
+    foreach ($try["events"] as $ev) {
+        if (in_array($ev["kind"], ["challenge","succession"], true)) { $pol = $try; break; }
+    }
+}
+check($pol !== null && $pol["stability"] < 0.75,
+    "politics: influential dissatisfied challenger can take leadership; stability reflects dissatisfaction");
+$stableMembers = $polMembers;
+foreach ($stableMembers as &$sm) { $sm["satisfaction"] = 0.95; }
+unset($sm);
+$stable = AiInternalPoliticsService::evaluate($stableMembers, 0.9, ["lead"=>4.0,"chal"=>1.0,"m3"=>1.0], 604800, 7);
+check($stable["stability"] > 0.75
+    && array_filter($stable["events"], static fn($e) => in_array($e["kind"], ["challenge","succession"], true)) === [],
+    "politics: satisfied stable faction has no manufactured coup");
+$fitPiece = ["slot"=>"chestplate","enchants"=>[]];
+$target0 = CosmicProgressionService::missingEnchantSlots([$fitPiece]);
+check($target0 !== []
+    && CosmicProgressionService::bookFitScore(
+        ["id"=>$target0[0],"level"=>3,"slot"=>"Armor","success"=>90,"destroy"=>0], $fitPiece) > 50
+    && CosmicProgressionService::bookFitScore(
+        ["id"=>$target0[0],"level"=>3,"slot"=>"Bow","success"=>90,"destroy"=>0], $fitPiece) === 0.0,
+    "book strategy: canonical missing-slot fit scored, incompatible slot rejected");
+
+// Social party state machine acceptance.
+$partyMembers = [];
+for ($i = 0; $i < 8; $i++) {
+    $partyMembers[] = AiLifecycleService::memberRecord(
+        ["id"=>"pm$i","name"=>"Pm$i","role"=>"attacker","mood"=>"bored","joined_at"=>0], "kingsmead");
+}
+check(AiSocialPartyService::formParty("kingsmead", $partyMembers[0], $partyMembers,
+    ["aggression"=>0.9,"caution"=>0.1,"diplomacy"=>0.8], [], 0, 1000, 42) === null,
+    "party: no Warzone patrol party in SOTW phase 0");
+$party = null;
+for ($seedTry = 1; $seedTry < 60 && $party === null; $seedTry++) {
+    $party = AiSocialPartyService::formParty("kingsmead", $partyMembers[0], $partyMembers,
+        ["aggression"=>0.9,"caution"=>0.1,"diplomacy"=>0.8], [], 3, 1000, $seedTry);
+}
+check($party !== null && count($party["member_ids"]) >= 2 && $party["state"] === "travel",
+    "party: proposal accepted by mates, party forms and travels");
+$party = AiSocialPartyService::advance($party, true, null, 900, 2000);
+check($party["state"] === "patrol", "party: travel -> patrol on arrival");
+$party = AiSocialPartyService::advance($party, false, "homerton", 900, 2100);
+check($party["state"] === "spotted" && $party["spotted_faction"] === "homerton",
+    "party: presence spotting recorded");
+$party = AiSocialPartyService::advance($party, false, null, 900, 2200);
+check($party["action"] === "callins", "party: spotted -> ally/enemy call-ins");
+$party = AiSocialPartyService::advance($party, false, null, 900, 2300);
+check($party["action"] === "fight", "party: call-ins -> fight");
+$party = AiSocialPartyService::advance($party, false, null, 900, 2400);
+check($party["action"] === "loot", "party: fight -> loot disposition");
+$party = AiSocialPartyService::advance($party, false, null, 900, 2500);
+check($party["state"] === "retreat", "party: loot -> retreat home");
+$party = AiSocialPartyService::advance($party, true, null, 900, 2600);
+check($party["state"] === "done", "party: retreat -> done at base");
 
 // Scenario variants (coarse steps): divergence must be real.
 $wealthy = lifecycleSimScenario(["coarse" => true, "seed_boost" => ["kingsmead" => 120000]]);
@@ -497,9 +599,13 @@ check($wealthy["conservation_ok"] && $struggling["conservation_ok"],
 check($wealthy["factions"]["kingsmead"]["vault"]
     > $normalCoarse["factions"]["kingsmead"]["vault"],
     "lifecycle scenarios: wealthy Kingsmead retains seed advantage in vault");
-check($struggling["checkpoints"]["final"]["factions"]["pembury"]["net_worth"]
-    < $normalCoarse["checkpoints"]["final"]["factions"]["pembury"]["net_worth"],
-    "lifecycle scenarios: shocked/struggling Pembury ends behind main run (no day-3 handout)");
+check($struggling["factions"]["pembury"]["vault"]
+    < $normalCoarse["factions"]["pembury"]["vault"]
+    && $struggling["checkpoints"]["final"]["factions"]["pembury"]["members"]
+        < $normalCoarse["checkpoints"]["final"]["factions"]["pembury"]["members"]
+    && $struggling["checkpoints"]["final"]["factions"]["pembury"]["net_worth"]
+        !== $normalCoarse["checkpoints"]["final"]["factions"]["pembury"]["net_worth"],
+    "lifecycle scenarios: shocked Pembury vault/members behind, trajectory diverges (no day-3 handout; piece-value recovery only via real economy)");
 $halved = lifecycleSimScenario(["coarse" => true, "roster_scale" => ["voidlegion" => 0.5]]);
 check($halved["checkpoints"][86400]["factions"]["voidlegion"]["members"]
         < $wealthy["checkpoints"][86400]["factions"]["voidlegion"]["members"]

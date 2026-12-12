@@ -71,6 +71,8 @@ final class FactionCampaignService extends Task{
     private array $aiEventAssignments=[];
     /** AI raid parties hunting player factions (see stageAiRaidOnPlayerFaction). */
     private array $aiRaidParties=[];
+    /** Live social parties: faction id => AiSocialPartyService record. */
+    private array $socialParties=[];
     /** NPC entity id => last seen health, for noticing when a player hits them. */
     private array $agentLastHealth=[];
     /** @var array<array-key, mixed> */
@@ -278,8 +280,8 @@ final class FactionCampaignService extends Task{
         if($changed || $this->tick%6000===0){$this->save();}
     }
 
-    /** Re-dress a faction's visible scout/worker/builder in its best gear tier. */
-    private function reequipVisibleAgents(string $factionId,int $tier) : void{
+    /** Re-dress visible scout/worker/builder from each member's registry equipment. */
+    private function reequipVisibleAgents(string $factionId,?int $tier=null) : void{
         $roles=$this->aiAgents[$factionId]??[];
         $faction=null;
         foreach($this->factions as $candidate){if((string)$candidate["id"]===$factionId){$faction=$candidate;break;}}
@@ -290,9 +292,11 @@ final class FactionCampaignService extends Task{
             if(!$npc instanceof Human || $npc->isClosed() || !$npc->isAlive()){continue;}
             $memberIndex=$role==="scout"?3:($role==="worker"?4:1);
             $member=$faction["members"][$memberIndex]??$faction["members"][0];
-            $this->equipAgentGear($npc,$tier,(string)($member["archetype"]??"attack"),(string)$personality["gear_focus"]);
-            $stats=self::gearTierStats($tier,(string)$personality["gear_focus"]);
-            $npc->setNameTag("\xC2\xA7b".$member["name"]." \xC2\xA77[\xC2\xA7f".$faction["name"]." \xC2\xA78| \xC2\xA7e".strtoupper($role)." \xC2\xA78| \xC2\xA76".$stats["set_name"]."\xC2\xA77]");
+            $memberTier=(int)round(AiLifecycleService::memberGearTier($member,$this->plugin->getAiLifecycle()?->pieces() ?? []));
+            $label=$this->dressFromRegistry($npc,$member);
+            $stats=self::gearTierStats($memberTier,(string)$personality["gear_focus"]);
+            $npc->setMaxHealth((int)round($stats["health"]));
+            $npc->setNameTag("\xC2\xA7b".$member["name"]." \xC2\xA77[\xC2\xA7f".$faction["name"]." \xC2\xA78| \xC2\xA7e".strtoupper($role)." \xC2\xA78| \xC2\xA76".$label."\xC2\xA77]");
         }
         unset($agent);
     }
@@ -321,38 +325,50 @@ final class FactionCampaignService extends Task{
         if($changed){ $this->save(); }
     }
 
-    private function equipCaptainProgression(Human $npc,array $member,string $factionId=""):void{
-        $tier=max(0,min(4,(int)($member["gear_tier"]??0)));
-        $archetype=(string)($member["archetype"]??"tank");
-        if($tier>=4){
-            $loadout=CosmicLoadoutService::createLoadout($archetype);
-            if(count($loadout)>=5){
-                $npc->getArmorInventory()->setHelmet($loadout[0]);
-                $npc->getArmorInventory()->setChestplate($loadout[1]);
-                $npc->getArmorInventory()->setLeggings($loadout[2]);
-                $npc->getArmorInventory()->setBoots($loadout[3]);
-                $npc->getInventory()->setItem(0,$loadout[4]);
-                if(isset($loadout[5])){$npc->getInventory()->setItem(1,$loadout[5]);}
-                return;
-            }
+    /**
+     * Dress a visible NPC from the member's EQUIPPED registry pieces
+     * (2026-12-12): armour/weapon visuals are the exact set/slot/
+     * enchants the registry says they wear — empty slot = nothing
+     * worn, never a generic tier costume. Returns display set label.
+     */
+    public function dressFromRegistry(Human $npc,array $member) : string{
+        $pieces=$this->plugin->getAiLifecycle()?->pieces() ?? [];
+        $setters=["helmet"=>"setHelmet","chestplate"=>"setChestplate","leggings"=>"setLeggings","boots"=>"setBoots"];
+        $labels=[];
+        foreach($setters as $slot=>$setter){
+            $pid=$member["equipment"][$slot]??null;
+            $piece=$pid!==null?($pieces[$pid]??null):null;
+            $item=$piece!==null?\Network\Core\Gear\CosmicItemFactory::pieceItem(
+                isset($piece["set"])&&is_string($piece["set"])?$piece["set"]:null,$slot,null,
+                is_array($piece["enchants"]??null)?$piece["enchants"]:[]):null;
+            $npc->getArmorInventory()->$setter($item??VanillaItems::AIR());
+            if($piece!==null){ $labels[]=(string)($piece["set_name"]??"Cosmic"); }
         }
-        // No vanilla armour ladder: agents wear their equipped
-        // cosmic set pieces (registry), or nothing yet while gearing.
-        $helmets=[VanillaItems::AIR(),VanillaItems::AIR(),VanillaItems::AIR(),VanillaItems::AIR()];
-        $chest=[VanillaItems::AIR(),VanillaItems::AIR(),VanillaItems::AIR(),VanillaItems::AIR()];
-        $legs=[VanillaItems::AIR(),VanillaItems::AIR(),VanillaItems::AIR(),VanillaItems::AIR()];
-        $boots=[VanillaItems::AIR(),VanillaItems::AIR(),VanillaItems::AIR(),VanillaItems::AIR()];
-        $npc->getArmorInventory()->setHelmet($helmets[$tier]);
-        $npc->getArmorInventory()->setChestplate($chest[$tier]);
-        $npc->getArmorInventory()->setLeggings($legs[$tier]);
-        $npc->getArmorInventory()->setBoots($boots[$tier]);
-        if($archetype==="bow"){
+        $weaponId=$member["equipment"]["weapon"]??null;
+        $weapon=$weaponId!==null?($pieces[$weaponId]??null):null;
+        if($weapon!==null){
+            $wItem=\Network\Core\Gear\CosmicItemFactory::pieceItem(null,"weapon",
+                isset($weapon["weapon_kind"])&&is_string($weapon["weapon_kind"])?$weapon["weapon_kind"]:"sword",
+                is_array($weapon["enchants"]??null)?$weapon["enchants"]:[]);
+            if($wItem!==null){ $npc->getInventory()->setItem(0,$wItem); }
+            if(($weapon["weapon_kind"]??"")==="bow"){ $npc->getInventory()->setItem(1,VanillaItems::ARROW()->setCount(64)); }
+        }elseif(($member["archetype"]??"")==="bow" || ($member["role"]??"")==="archer"){
             $npc->getInventory()->setItem(0,VanillaItems::BOW());
             $npc->getInventory()->setItem(1,VanillaItems::ARROW()->setCount(64));
         }else{
-            $npc->getInventory()->setItem(0,$tier>=2?VanillaItems::DIAMOND_SWORD():VanillaItems::IRON_SWORD());
+            $npc->getInventory()->setItem(0,VanillaItems::IRON_SWORD());
             $npc->getInventory()->setItem(1,VanillaItems::GOLDEN_APPLE()->setCount(8));
         }
+        $status=AiLifecycleService::memberSetStatus($member,$pieces);
+        if($status["god"]){ return "God Set"; }
+        if($status["gset"]!==null){ return CosmicProgressionService::setName($status["gset"])." G-Set"; }
+        if($status["cosmic_set"]!==null){ return CosmicProgressionService::setName($status["cosmic_set"])." Set"; }
+        return $labels!==[]?implode("/ ",array_unique($labels))." pieces":"Ungeared";
+    }
+
+    private function equipCaptainProgression(Human $npc,array $member,string $factionId=""):void{
+        $tier=max(0,min(4,(int)($member["gear_tier"]??0)));
+        $this->dressFromRegistry($npc,$member);
         // Consumables in the same slots the agent heal helper reads.
         $npc->getInventory()->setItem(2,VanillaItems::GOLDEN_APPLE()->setCount(4));
         $npc->getInventory()->setItem(3,VanillaItems::SPLASH_POTION()->setType(PotionType::STRONG_HEALING())->setCount(2));
@@ -366,10 +382,10 @@ final class FactionCampaignService extends Task{
     }
 
     /**
-     * Visible gear stats for a gear tier — the grind -> gear -> God Sets
-     * ladder, made physical. Tier 0 leather, 1 iron, 2 diamond, 3 enchanted
-     * diamond, 4 a full God Set (GearService god items, Protection IV /
-     * Sharpness V). Damage focus hits harder, tank focus survives longer.
+     * Visible gear stats for a gear tier — cosmic progression only:
+     * 0 ungeared, 1 cosmic pieces, 2 enchanted cosmic, 3 G-Set,
+     * 4 God Set. Visuals come from the registry (dressFromRegistry);
+     * this only scales health/damage. Damage focus hits harder.
      * Returns ["health"=>float,"damage"=>float,"set_name"=>string].
      */
     public static function gearTierStats(int $tier,string $focus="balanced") : array{
@@ -381,36 +397,32 @@ final class FactionCampaignService extends Task{
         return [
             "health"=>$health,
             "damage"=>$damage,
-            "set_name"=>["Leather","Iron","Diamond","Enchanted Diamond","God Set"][$tier],
+            "set_name"=>["Ungeared","Cosmic","Enchanted Cosmic","G-Set","God Set"][$tier],
         ];
     }
 
-    /** Armour pieces for a gear tier (tier 4 is the God Set). */
+    /** Armour pieces for a gear tier: registry dressing is authoritative;
+     *  generic fallback is empty (ungeared) below God, god pieces at 4. */
     public static function gearTierArmour(int $tier) : array{
         $tier=max(0,min(4,$tier));
         if($tier>=4){
             return [GearService::godHelmet(),GearService::godChestplate(),GearService::godLeggings(),GearService::godBoots()];
         }
-        $sets=[
-            [VanillaItems::LEATHER_CAP(),VanillaItems::LEATHER_TUNIC(),VanillaItems::LEATHER_PANTS(),VanillaItems::LEATHER_BOOTS()],
-            [VanillaItems::IRON_HELMET(),VanillaItems::IRON_CHESTPLATE(),VanillaItems::IRON_LEGGINGS(),VanillaItems::IRON_BOOTS()],
-            [VanillaItems::DIAMOND_HELMET(),VanillaItems::DIAMOND_CHESTPLATE(),VanillaItems::DIAMOND_LEGGINGS(),VanillaItems::DIAMOND_BOOTS()],
-            [VanillaItems::DIAMOND_HELMET(),VanillaItems::DIAMOND_CHESTPLATE(),VanillaItems::DIAMOND_LEGGINGS(),VanillaItems::DIAMOND_BOOTS()],
-        ];
-        $pieces=$sets[$tier];
-        if($tier>=3){
-            // Enchanted diamond: Protection II / Unbreaking II, visible on hover.
-            foreach($pieces as $piece){
-                $piece->addEnchantment(new EnchantmentInstance(VanillaEnchantments::PROTECTION(),2));
-                $piece->addEnchantment(new EnchantmentInstance(VanillaEnchantments::UNBREAKING(),2));
-            }
-        }
-        return $pieces;
+        return [VanillaItems::AIR(),VanillaItems::AIR(),VanillaItems::AIR(),VanillaItems::AIR()];
     }
 
     /** Dress an NPC in its faction's current gear tier, with potions/apples to use. */
-    private function equipAgentGear(Human $npc,int $tier,string $archetype,string $focus) : void{
+    private function equipAgentGear(Human $npc,int $tier,string $archetype,string $focus,?array $member=null) : void{
         $tier=max(0,min(4,$tier));
+        if($member!==null){
+            $this->dressFromRegistry($npc,$member);
+            $npc->getInventory()->setItem(2,VanillaItems::GOLDEN_APPLE()->setCount(4));
+            $npc->getInventory()->setItem(3,VanillaItems::SPLASH_POTION()->setType(PotionType::STRONG_HEALING())->setCount(2));
+            $stats=self::gearTierStats($tier,$focus);
+            $npc->setMaxHealth((int)round($stats["health"]));
+            if($npc->getHealth()>(float)$stats["health"]){$npc->setHealth((float)$stats["health"]);}
+            return;
+        }
         if($tier>=4){
             $loadout=CosmicLoadoutService::createLoadout($archetype);
             if(count($loadout)>=5){
@@ -694,7 +706,141 @@ final class FactionCampaignService extends Task{
             return $summary;
         }
         unset($faction);
+        // Player faction (e.g. Hoxton) is not a campaign roster faction:
+        // loot must still land — pieces register stored under that
+        // faction id, consumables deposit to its gear chest. Never
+        // silently vanish after a chest was cleared (2026-12-12 fix).
+        foreach($descriptors as $descriptor){
+            if(($descriptor["kind"]??"")==="piece" && $lifecycle!==null){
+                $piece=$lifecycle->registerAcquiredPiece($factionId,$descriptor,$source,$acquiredBy,$now,["source"=>$source]);
+                $summary["pieces"][]=$piece;
+                continue;
+            }
+            $item=(string)($descriptor["item"]??"");
+            if($item==="" || !CosmicProgressionService::isCosmicMarketItem($item)){ continue; }
+            $count=max(1,(int)($descriptor["count"]??1));
+            $chest=$this->plugin->getFactionGearChest();
+            $real=\Network\Core\Gear\CosmicItemFactory::fromKey($item);
+            for($i=0;$i<$count;$i++){
+                if($real!==null && $chest!==null){ $chest->deposit($factionId,clone $real); }
+            }
+            $summary["items"][$item]=($summary["items"][$item]??0)+$count;
+        }
         return $summary;
+    }
+
+    /**
+     * Issue a registry piece already owned by a faction to the member
+     * strategic distribution chooses, or keep it stored as a spare.
+     * Used by AH purchases, sell-back settlement and loot disposition
+     * so every acquisition path distributes through one authority.
+     * Returns issued member name, or null when stored / unknown.
+     */
+    public function distributeRegistryPiece(string $factionId,string $pieceId,int $now,string $context="peace") : ?string{
+        $lifecycle=$this->plugin->getAiLifecycle();
+        if($lifecycle===null){ return null; }
+        $piece=$lifecycle->piece($pieceId);
+        if($piece===null || (string)($piece["faction"]??"")!==$factionId){ return null; }
+        foreach($this->factions as &$faction){
+            if((string)$faction["id"]!==$factionId){ continue; }
+            $members=[];
+            foreach($faction["members"] as $member){ $members[]=AiLifecycleService::memberRecord($member,$factionId); }
+            $faction["members"]=$members;
+            $choice=AiLifecycleService::distributionChoice($faction["members"],$piece,$lifecycle->pieces(),$context,$now);
+            if($choice===null){
+                $lifecycle->transitionPiece($pieceId,"stored",null,$now,"stored_spare");
+                unset($faction); $this->save(); return null;
+            }
+            $issued=null;
+            foreach($faction["members"] as &$member){
+                if((string)$member["id"]!==$choice["member_id"]){ continue; }
+                $slot=(string)$piece["slot"];
+                $previous=$member["equipment"][$slot]??null;
+                if($previous!==null && (string)$previous!==$pieceId){
+                    $member["previous_equipment"][$slot]=$previous;
+                    $lifecycle->transitionPiece((string)$previous,"stored",null,$now,"replaced_by_cosmic_piece");
+                }
+                $member["equipment"][$slot]=$pieceId;
+                $member["received"][]=$pieceId;
+                $member["gear_tier"]=(int)round(AiLifecycleService::memberGearTier($member,$lifecycle->pieces()));
+                $lifecycle->transitionPiece($pieceId,"equipped",(string)$member["id"],$now,"issued: ".$choice["reason"]);
+                $issued=(string)($member["name"]??"");
+            }
+            unset($member,$faction); $this->save();
+            $this->reequipVisibleAgents($factionId);
+            return $issued;
+        }
+        unset($faction);
+        // Non-campaign (player) faction: piece stays stored in registry.
+        $lifecycle->transitionPiece($pieceId,"stored",null,$now,"stored_player_faction");
+        return null;
+    }
+
+    /**
+     * Adopt a cosmic piece bought from a player listing (no registry
+     * identity yet): register it with provenance + enchants read from
+     * the real item, then distribute strategically.
+     */
+    public function adoptExternalPiece(string $factionId,array $descriptor,array $enchants,string $source,string $acquiredBy,int $now) : ?array{
+        $lifecycle=$this->plugin->getAiLifecycle();
+        if($lifecycle===null){ return null; }
+        $piece=$lifecycle->registerAcquiredPiece($factionId,$descriptor,$source,$acquiredBy,$now,
+            ["source"=>$source],$enchants);
+        $issued=$this->distributeRegistryPiece($factionId,(string)$piece["id"],$now);
+        $piece=$lifecycle->piece((string)$piece["id"]) ?? $piece;
+        $piece["issued_to"]=$issued;
+        return $piece;
+    }
+
+    /**
+     * Sell-back settlement through escrow semantics (2026-12-12):
+     * negotiation rounds via AiSocialInitiativeService, then the
+     * agreed price is debited from the victim vault into escrow hold,
+     * the registry piece transfers back + distributes, and the winner
+     * is credited minus the 2% escrow fee (sink). Any failure refunds
+     * the hold exactly. Player factions never settle here — player
+     * escrow is immune and stays on the player escrow authority.
+     *
+     * @return array{settled:bool,price:int,fee:int,reason:string,issued_to:?string}
+     */
+    public function settleSellBack(string $winnerId,string $victimId,string $pieceId,int $askPrice,int $seed,int $now) : array{
+        $fail=static fn(string $r) : array => ["settled"=>false,"price"=>0,"fee"=>0,"reason"=>$r,"issued_to"=>null];
+        $lifecycle=$this->plugin->getAiLifecycle();
+        if($lifecycle===null){ return $fail("no lifecycle registry"); }
+        $piece=$lifecycle->piece($pieceId);
+        if($piece===null || (string)($piece["faction"]??"")!==$winnerId){ return $fail("piece not held by winner faction"); }
+        $campaignIds=array_map(static fn($f)=>(string)$f["id"],$this->factions);
+        if(!in_array($winnerId,$campaignIds,true) || !in_array($victimId,$campaignIds,true)){
+            return $fail("sell-back settles AI-to-AI only; player escrow is separate and immune");
+        }
+        $ask=max(1,$askPrice); $agreed=null; $reason="no agreement";
+        for($round=0;$round<3;$round++){
+            $neg=AiSocialInitiativeService::sellBackNegotiation($ask,(int)($piece["value"]??5000),
+                $this->factionVault($victimId),AiFactionPersonality::traits($victimId),
+                AiFactionPersonality::traits($winnerId),$seed+$round*7919);
+            $reason=$neg["reason"];
+            if($neg["accepted"]){ $agreed=(int)$neg["counter"]; break; }
+            if((int)$neg["counter"]<1){ break; }
+            $ask=(int)round(($ask+(int)$neg["counter"])/2);
+        }
+        if($agreed===null || $agreed<1){ return $fail($reason); }
+        // Escrow hold: victim funds leave the vault before the piece moves.
+        if(!$this->adjustFactionVault($victimId,-$agreed)){ return $fail("victim vault cannot cover agreed price"); }
+        if(!$lifecycle->transferPiece($pieceId,$victimId,"stored",null,$now,"sell_back_escrow_settled")){
+            $this->adjustFactionVault($victimId,$agreed);
+            return $fail("registry transfer failed; escrow hold refunded");
+        }
+        $fee=(int)floor($agreed*0.02);
+        if(!$this->adjustFactionVault($winnerId,$agreed-$fee)){
+            $lifecycle->transferPiece($pieceId,$winnerId,"stored",null,$now,"sell_back_reversed");
+            $this->adjustFactionVault($victimId,$agreed);
+            return $fail("winner credit failed; escrow reversed exactly");
+        }
+        $issued=$this->distributeRegistryPiece($victimId,$pieceId,$now,"defence");
+        $this->plugin->getHistory()->record("ai_sell_back",$winnerId,$victimId,$victimId,
+            AiLifecycleService::displayName($victimId)." bought back ".(string)$piece["name"]
+            ." from ".AiLifecycleService::displayName($winnerId)." for $".number_format($agreed)." via escrow",5);
+        return ["settled"=>true,"price"=>$agreed,"fee"=>$fee,"reason"=>$reason,"issued_to"=>$issued];
     }
 
     /** Cosmic consumable inventory of a faction (item key => count). */
@@ -793,18 +939,62 @@ final class FactionCampaignService extends Task{
                     break;
                 }
             }
+            // Internal politics on the same authority as simulation.
+            $gearById=[];
+            foreach($faction["members"] as $pm){
+                $gearById[(string)$pm["id"]]=AiLifecycleService::memberPieceTierValue($pm,$lifecycle->pieces());
+            }
+            $politics=AiInternalPoliticsService::evaluate($faction["members"],
+                (float)($faction["morale"]??0.7),$gearById,$now,crc32($factionId."politics".intdiv($now,900)));
+            $faction["stability"]=$politics["stability"];
+            $faction["morale"]=max(0.1,min(1.0,(float)($faction["morale"]??0.7)+$politics["morale_delta"]));
+            foreach($politics["events"] as $pev){
+                if(in_array($pev["kind"],["challenge","succession"],true)){
+                    AiInternalPoliticsService::applyLeadershipChange($faction["members"],$pev);
+                    $this->plugin->getHistory()->record("ai_leadership",$factionId,$factionId,$factionId,
+                        $faction["name"].": ".$pev["text"],6);
+                    $this->announceAiChat($factionId,(string)$faction["name"],"leadership","","",true);
+                }
+            }
+            $faction["stored_books"]=is_array($faction["stored_books"]??null)?$faction["stored_books"]:[];
             $applied=0;
             foreach($faction["members"] as &$member){
                 if($applied>=3){ break; }
                 $pieces=$lifecycle->pieces();
+                // Candidate set pieces are the enchanting focus.
+                $progress=AiLifecycleService::setProgress($faction["members"],$pieces,$factionId);
                 $target=null;
-                foreach(["chestplate","helmet","leggings","boots","weapon"] as $slot){
-                    $pieceId=$member["equipment"][$slot]??null;
-                    $piece=$pieceId!==null?($pieces[$pieceId]??null):null;
-                    if($piece!==null && ($piece["tier"]??"")!=="god"){ $target=$piece; break; }
+                if((int)($progress["candidate"]["have"]??0)>=2){
+                    foreach($faction["members"] as $candMember){
+                        if((string)$candMember["id"]!==(string)$progress["candidate"]["member_id"]){ continue; }
+                        foreach(["helmet","chestplate","leggings","boots"] as $slot){
+                            $pieceId=$candMember["equipment"][$slot]??null;
+                            $piece=$pieceId!==null?($pieces[$pieceId]??null):null;
+                            if($piece===null || ($piece["set"]??null)!==$progress["candidate"]["set"]){ continue; }
+                            if(($piece["tier"]??"")==="god"){ continue; }
+                            if($target===null || count($piece["enchants"]??[])<count($target["enchants"]??[])){ $target=$piece; }
+                        }
+                    }
+                }
+                if($target===null){
+                    foreach(["chestplate","helmet","leggings","boots","weapon"] as $slot){
+                        $pieceId=$member["equipment"][$slot]??null;
+                        $piece=$pieceId!==null?($pieces[$pieceId]??null):null;
+                        if($piece!==null && ($piece["tier"]??"")!=="god"){ $target=$piece; break; }
+                    }
                 }
                 if($target===null){ continue; }
-                $tier=null;
+                // Stored revealed books first, best canonical fit.
+                $book=null; $tier=null;
+                $factionPieces=array_values(array_filter($lifecycle->piecesForFaction($factionId),
+                    static fn($pc)=>in_array($pc["status"]??"",["equipped","stored"],true)));
+                usort($factionPieces,static fn($a,$b)=>
+                    (($b["id"]??"")===$target["id"])<=>((($a["id"]??"")===$target["id"])));
+                $bestBook=CosmicProgressionService::bestStoredBook($faction["stored_books"],$factionPieces);
+                if($bestBook!==null){
+                    $book=$bestBook["book"]; $target=$bestBook["piece"]; $tier=(string)$book["tier"];
+                    array_splice($faction["stored_books"],$bestBook["index"],1);
+                }
                 foreach(array_keys($faction["cosmic_inventory"]??[]) as $itemKey){
                     if(str_starts_with((string)$itemKey,"book_voucher_")){
                         $tier=substr((string)$itemKey,13);
@@ -823,11 +1013,13 @@ final class FactionCampaignService extends Task{
                     $member["xp_spent"]=(int)($member["xp_spent"]??0)+$cost;
                     $summary["xp_spent"]+=$cost;
                 }
-                $member["books_bought"]=(int)($member["books_bought"]??0)+1;
-                $summary["books_bought"]++;
-                $book=CosmicProgressionService::redeemBook($tier,$definitions,
-                    crc32($factionId.$member["id"].$now.$applied));
-                if($book===null){ continue; }
+                if($book===null){
+                    $member["books_bought"]=(int)($member["books_bought"]??0)+1;
+                    $summary["books_bought"]++;
+                    $book=CosmicProgressionService::redeemBook($tier,$definitions,
+                        crc32($factionId.$member["id"].$now.$applied));
+                    if($book===null){ continue; }
+                }
                 $protected=!empty($target["holy_protected"]);
                 if(!$protected && in_array((string)($target["tier"]??""),["gset","god"],true)
                     && (int)($faction["cosmic_inventory"]["white_scroll"]??0)>=1){
@@ -857,8 +1049,13 @@ final class FactionCampaignService extends Task{
                     $member["books_failed"]=(int)($member["books_failed"]??0)+1;
                 }else{
                     if($outcome["outcome"]==="incompatible"){
-                        $key="enchant_book_".$tier;
-                        $faction["cosmic_inventory"][$key]=(int)($faction["cosmic_inventory"][$key]??0)+1;
+                        // Keep the revealed book: it may fit another
+                        // piece later or trade to a faction it fits.
+                        if(count($faction["stored_books"])<24){ $faction["stored_books"][]=$book; }
+                        else{
+                            $key="enchant_book_".$tier;
+                            $faction["cosmic_inventory"][$key]=(int)($faction["cosmic_inventory"][$key]??0)+1;
+                        }
                     }else{
                         $member["books_failed"]=(int)($member["books_failed"]??0)+1;
                     }
@@ -2425,6 +2622,8 @@ final class FactionCampaignService extends Task{
             }
             $this->raidSessions[$uuid]["last_shot"]=$this->tick;
         }
+        if($this->tick%200===0){$this->maybeStartSocialParties();}
+        $this->updateSocialParties();
         $this->updateHomeWaypoints();
         $this->updateFactionSentries();
         $this->updateCompanions();
@@ -2433,6 +2632,245 @@ final class FactionCampaignService extends Task{
         $this->updateWorldEvents();
         if($this->tick%1200===0&&$this->activeSkirmish===[]){$this->startAutonomousSkirmish();$this->maybeStageAiPlayerRaids();}
     }
+    /**
+     * Live social parties (2026-12-12): bored members propose a
+     * Warzone patrol in faction chat, mates accept/decline, the party
+     * travels (scout NPC steered to Warzone), patrols, spots whoever
+     * is actually present, calls allies/enemies in, fights through
+     * resolveBattle, retreats home, and dispositions loot. Same
+     * decision authorities as simulation; SOTW gates preserved.
+     */
+    private function maybeStartSocialParties():void{
+        if(!$this->mapReady || $this->world===null){ return; }
+        $phase=AiLifecycleService::phaseIndex($this->plugin->seasonAgeSeconds());
+        if($phase<1){ return; }
+        $now=time();
+        foreach($this->factions as $faction){
+            $fid=(string)$faction["id"];
+            if(isset($this->socialParties[$fid])){ continue; }
+            if(!$this->plugin->getAiSchedule()->claim($fid,"social",$now)){ continue; }
+            $traits=AiFactionPersonality::traits($fid);
+            $proposer=null;
+            foreach($faction["members"] as $m){
+                $m=AiLifecycleService::memberRecord($m,$fid);
+                if(AiSocialInitiativeService::propose($m,$traits,["phase"=>$phase],
+                    crc32($fid."social".$now.$m["id"]))==="warzone_patrol"){
+                    $proposer=$m; break;
+                }
+            }
+            if($proposer===null){ continue; }
+            $pieces=$this->plugin->getAiLifecycle()?->pieces() ?? [];
+            $gearById=[];
+            foreach($faction["members"] as $m){
+                $gearById[(string)$m["id"]]=AiLifecycleService::memberPieceTierValue(
+                    AiLifecycleService::memberRecord($m,$fid),$pieces);
+            }
+            $party=AiSocialPartyService::formParty($fid,$proposer,$faction["members"],
+                $traits,$gearById,$phase,$now,crc32($fid."party".$now));
+            $line=AiSocialInitiativeService::proposalLine((string)$proposer["name"],
+                "warzone_patrol",crc32($fid.$now));
+            $this->plugin->getServer()->broadcastMessage("§8[§b".$faction["name"]."§8] §f".$line);
+            if($party===null){
+                $this->plugin->getServer()->broadcastMessage("§8[§b".$faction["name"]."§8] §7nobody was up for it");
+                continue;
+            }
+            $spawn=$this->world->getSpawnLocation();
+            $angle=(crc32($fid) % 360) * M_PI / 180.0;
+            $party["rally_x"]=(float)$spawn->x+cos($angle)*40.0;
+            $party["rally_z"]=(float)$spawn->z+sin($angle)*40.0;
+            $party["waypoint"]=0;
+            $this->socialParties[$fid]=$party;
+            $this->plugin->getHistory()->record("ai_social_party",$fid,$fid,$fid,
+                $faction["name"]." party of ".count($party["member_ids"])
+                ." formed after ".$proposer["name"]." proposed a Warzone patrol",4);
+        }
+    }
+
+    private function updateSocialParties():void{
+        if($this->world===null || $this->socialParties===[]){ return; }
+        $now=time();
+        $phase=AiLifecycleService::phaseIndex($this->plugin->seasonAgeSeconds());
+        foreach($this->socialParties as $fid=>&$party){
+            $scout=$this->aiAgents[$fid]["scout"]["npc"]??null;
+            $faction=null;
+            foreach($this->factions as $f){ if((string)$f["id"]===$fid){ $faction=$f; break; } }
+            if($faction===null){ unset($this->socialParties[$fid]); continue; }
+            $arrived=false; $spotted=null;
+            if($scout instanceof Human && !$scout->isClosed()){
+                $pos=$scout->getPosition();
+                if($party["state"]==="travel" || $party["state"]==="patrol"){
+                    $wx=(float)($party["rally_x"]??$pos->x); $wz=(float)($party["rally_z"]??$pos->z);
+                    if($party["state"]==="patrol"){
+                        $wp=(int)($party["waypoint"]??0);
+                        $wx+=cos($wp*1.7)*25.0; $wz+=sin($wp*1.7)*25.0;
+                    }
+                    $dist=$this->steerAiAgent($scout,$wx,$wz,0.22);
+                    $arrived=$dist<=3.0;
+                    if($party["state"]==="patrol" && $arrived){
+                        $party["waypoint"]=(int)($party["waypoint"]??0)+1;
+                    }
+                    // Presence spotting only: real agents/players near scout.
+                    foreach($this->aiAgents as $otherId=>$roles){
+                        if($otherId===$fid){ continue; }
+                        $other=$roles["scout"]["npc"]??null;
+                        if($other instanceof Human && !$other->isClosed()
+                            && $pos->distanceSquared($other->getPosition())<=48.0*48.0
+                            && $this->plugin->getAiFactionDirector()->getRelation($fid,(string)$otherId)!=="ally"){
+                            $spotted=(string)$otherId; break;
+                        }
+                    }
+                }elseif($party["state"]==="retreat"){
+                    $dist=$this->steerAiAgent($scout,(float)$faction["base_x"]+0.5,(float)$faction["base_z"]+0.5,0.24);
+                    $arrived=$dist<=3.0;
+                }
+            }else{
+                // No visible scout (demoted): party still travels on
+                // schedule time, spotting only via other parties present.
+                $arrived=$now-(int)$party["state_at"]>=300;
+                if($party["state"]==="patrol"){
+                    foreach($this->socialParties as $otherId=>$otherParty){
+                        if($otherId!==$fid && in_array($otherParty["state"],["travel","patrol"],true)
+                            && $this->plugin->getAiFactionDirector()->getRelation($fid,(string)$otherId)!=="ally"){
+                            $spotted=(string)$otherId; break;
+                        }
+                    }
+                }
+            }
+            $party=AiSocialPartyService::advance($party,$arrived,$spotted,900,$now);
+            if($party["action"]==="spotted"){
+                $this->plugin->getServer()->broadcastMessage("§8[§b".$faction["name"]."§8] §fspotted "
+                    .AiLifecycleService::displayName((string)$party["spotted_faction"])." in warzone, calling it in");
+                $this->plugin->getHistory()->record("ai_party_spotted",$fid,(string)$party["spotted_faction"],$fid,
+                    $faction["name"]." patrol spotted ".AiLifecycleService::displayName((string)$party["spotted_faction"])." by presence in the Warzone",5);
+            }elseif($party["action"]==="callins"){
+                $party["ally_members"]=$this->socialCallIns($fid,(string)$party["spotted_faction"],$phase,$now,true);
+                $party["enemy_members"]=$this->socialCallIns((string)$party["spotted_faction"],$fid,$phase,$now,false);
+            }elseif($party["action"]==="fight"){
+                $this->resolveSocialPartyFight($fid,$party,$now);
+            }elseif($party["action"]==="done"){
+                unset($this->socialParties[$fid]);
+                continue;
+            }
+            $this->socialParties[$fid]=$party;
+        }
+        unset($party);
+    }
+
+    /** Ally/enemy call-ins: allied factions decide via allyCallDecision. */
+    private function socialCallIns(string $forFaction,string $againstFaction,int $phase,int $now,bool $gank):array{
+        $extra=[];
+        foreach($this->factions as $f){
+            $allyId=(string)$f["id"];
+            if($allyId===$forFaction || $allyId===$againstFaction){ continue; }
+            if($this->plugin->getAiFactionDirector()->getRelation($forFaction,$allyId)!=="ally"){ continue; }
+            $decision=AiSocialInitiativeService::allyCallDecision($gank?"gank":"help",
+                AiFactionPersonality::traits($allyId),40.0,600.0,2.0,1.0,
+                count($f["members"]),crc32($allyId."call".$now),$phase);
+            if(!$decision["come"]){ continue; }
+            $this->plugin->getServer()->broadcastMessage("§8[§b".$f["name"]."§8] §f".$decision["reason"]);
+            foreach(array_slice($f["members"],0,min(3,(int)$decision["party"])) as $m){
+                $extra[]=(string)$m["id"];
+            }
+            break; // one allied faction answers per call
+        }
+        return $extra;
+    }
+
+    private function resolveSocialPartyFight(string $fid,array &$party,int $now):void{
+        $enemyId=(string)($party["spotted_faction"]??"");
+        $lifecycle=$this->plugin->getAiLifecycle();
+        if($lifecycle===null || $enemyId===""){ return; }
+        $collect=function(array $ids) : array{
+            $out=[];
+            foreach($this->factions as $f){
+                foreach($f["members"] as $m){
+                    if(in_array((string)$m["id"],$ids,true)){
+                        $out[]=AiLifecycleService::memberRecord($m,(string)$f["id"]);
+                    }
+                }
+            }
+            return $out;
+        };
+        $attackers=$collect(array_merge($party["member_ids"],$party["ally_members"]??[]));
+        $enemyParty=$this->socialParties[$enemyId]??null;
+        $defenderIds=$enemyParty["member_ids"]??[];
+        if($defenderIds===[]){
+            foreach($this->factions as $f){
+                if((string)$f["id"]===$enemyId){
+                    $defenderIds=array_map(static fn($m)=>(string)$m["id"],array_slice($f["members"],0,4));
+                }
+            }
+        }
+        $defenders=$collect(array_merge($defenderIds,$party["enemy_members"]??[]));
+        if($attackers===[] || $defenders===[]){ return; }
+        $battle=AiLifecycleService::resolveBattle($attackers,$defenders,$lifecycle->pieces(),
+            AiFactionPersonality::traits($fid),AiFactionPersonality::traits($enemyId),
+            $now,crc32($fid.$enemyId.$now),$fid,$enemyId,"warzone_patrol");
+        // Write member outcomes back to rosters.
+        foreach(array_merge($attackers,$defenders) as $updated){
+            foreach($this->factions as &$f){
+                foreach($f["members"] as &$m){
+                    if((string)$m["id"]===(string)$updated["id"]){ $m=array_merge($m,$updated); }
+                }
+                unset($m);
+            }
+            unset($f);
+        }
+        $winnerFaction=$battle["winner"]==="attacker"?$fid:$enemyId;
+        $party["retreated"]=$battle["retreated"]==="attacker";
+        $this->plugin->getHistory()->record("ai_party_fight",$fid,$enemyId,$winnerFaction,
+            AiLifecycleService::displayName($fid)." patrol fought ".AiLifecycleService::displayName($enemyId)
+            ." in the Warzone: ".count($battle["kills"])." kills, ".$battle["turning_point"],7);
+        // Loot disposition for fallen equipped pieces.
+        foreach($battle["kills"] as $kill){
+            $victimFaction=(string)$kill["victim_faction"];
+            $killerFaction=(string)$kill["killer_faction"];
+            foreach($kill["victim_equipment"] as $pieceId){
+                $piece=$lifecycle->piece((string)$pieceId);
+                if($piece===null){ continue; }
+                foreach($this->factions as &$f){
+                    foreach($f["members"] as &$m){
+                        foreach($m["equipment"]??[] as $slot=>$pid){
+                            if((string)$pid===(string)$pieceId){ unset($m["equipment"][$slot]); }
+                        }
+                    }
+                    unset($m);
+                }
+                unset($f);
+                $lifecycle->transferPiece((string)$pieceId,$killerFaction,"stored",null,$now,"looted_warzone_patrol");
+                $disp=AiSocialInitiativeService::lootDisposition($piece,false,
+                    AiFactionPersonality::traits($killerFaction),$this->factionVault($victimFaction),
+                    crc32((string)$pieceId.$now));
+                if($disp["action"]==="sell_back"){
+                    $this->settleSellBack($killerFaction,$victimFaction,(string)$pieceId,
+                        (int)$disp["ask_price"],crc32((string)$pieceId."sb"),$now);
+                }elseif($disp["action"]==="keep"){
+                    $this->distributeRegistryPiece($killerFaction,(string)$pieceId,$now,"war");
+                }elseif($disp["action"]==="ah"){
+                    $item=\Network\Core\Gear\CosmicItemFactory::pieceItem(
+                        isset($piece["set"])&&is_string($piece["set"])?$piece["set"]:null,
+                        (string)$piece["slot"],
+                        isset($piece["weapon_kind"])&&is_string($piece["weapon_kind"])?$piece["weapon_kind"]:null,
+                        is_array($piece["enchants"]??null)?$piece["enchants"]:[]);
+                    $ah=$this->plugin->getAuctionHouse();
+                    if($item!==null && $ah!==null){
+                        $lifecycle->transitionPiece((string)$pieceId,"listed",null,$now,"loot_ah_listing");
+                        if($ah->listForFaction($killerFaction,AiLifecycleService::displayName($killerFaction),
+                            $item,max(1,(int)$disp["ask_price"]),(string)$pieceId)===null){
+                            $lifecycle->transitionPiece((string)$pieceId,"stored",null,$now,"loot_ah_refused");
+                        }
+                    }
+                }
+                $party["loot"][]=(string)$piece["name"]." (".$disp["action"].")";
+            }
+        }
+        if($enemyParty!==null){
+            $this->socialParties[$enemyId]["state"]="retreat";
+            $this->socialParties[$enemyId]["state_at"]=$now;
+        }
+        $this->save();
+    }
+
     /** Spawn and steer visible AI faction workers, builders and scouts. */
     private function updateAiFactionAgents() : void{
         if(!$this->mapReady || $this->world===null || !$this->plugin->getAdminControls()->isCampaignsEnabled()){return;}
@@ -2533,6 +2971,7 @@ final class FactionCampaignService extends Task{
             "health"=>$npc instanceof Human?$npc->getHealth():null,
             "max_health"=>$npc instanceof Human?$npc->getMaxHealth():null,
             "gear_tier"=>(int)($member["gear_tier"]??0),
+            "equipment"=>is_array($member["equipment"]??null)?$member["equipment"]:[],
             "task"=>$role,"task_progress"=>array_intersect_key($agent,array_flip(["phase","node","step","target_id","expansion_step","centre_x","centre_z"])),
             "inventory"=>$inventory,
         ];
@@ -2658,12 +3097,14 @@ final class FactionCampaignService extends Task{
                 $spawnX=(float)($record["x"]??$def["x"]);$spawnZ=(float)($record["z"]??$def["z"]);
                 $spawnY=(float)($record["y"]??($this->floorY+1));
                 $snapshot=["member_id"=>(string)($member["id"]??""),"name"=>(string)($member["name"]??$role),
-                    "x"=>$spawnX,"y"=>$spawnY,"z"=>$spawnZ,"gear_tier"=>(int)($member["gear_tier"]??0),"task"=>$role];
+                    "x"=>$spawnX,"y"=>$spawnY,"z"=>$spawnZ,"gear_tier"=>(int)($member["gear_tier"]??0),
+                    "equipment"=>is_array($member["equipment"]??null)?$member["equipment"]:[],
+                    "task"=>$role];
                 if(!$states->claimPhysical($id,$role,$snapshot,$now)){continue;}
                 $saved=$states->record($id,$role)??$snapshot;
                 $npc=$this->createAiAgent((string)($member["name"]??$def["label"]),$faction["name"],$def["label"],
                     new Location((float)$saved["x"],(float)($saved["y"]??($this->floorY+1)),(float)$saved["z"],$this->world,0.0,0.0),
-                    $def["tool"],(int)($member["gear_tier"]??0),(string)$personality["gear_focus"],(string)($member["archetype"]??"attack"));
+                    $def["tool"],(int)($member["gear_tier"]??0),(string)$personality["gear_focus"],(string)($member["archetype"]??"attack"),$member);
                 $stats=self::gearTierStats((int)($member["gear_tier"]??0),(string)$personality["gear_focus"]);
                 $npc->setMaxHealth((float)$stats["health"]);
                 $health=$saved["health"]??null;
@@ -2675,12 +3116,12 @@ final class FactionCampaignService extends Task{
         }
     }
 
-    private function createAiAgent(string $name,string $factionName,string $role,Location $location,\pocketmine\item\Item $tool,int $tier=0,string $focus="balanced",string $archetype="attack") : Human{
+    private function createAiAgent(string $name,string $factionName,string $role,Location $location,\pocketmine\item\Item $tool,int $tier=0,string $focus="balanced",string $archetype="attack",?array $member=null) : Human{
         $npc=new \Network\Core\Bots\BotHuman($location,BotMatchService::createBotSkin());
         $stats=self::gearTierStats($tier,$focus);
         $npc->setNameTag("\xC2\xA7b".$name." \xC2\xA77[\xC2\xA7f".$factionName." \xC2\xA78| \xC2\xA7e".$role." \xC2\xA78| \xC2\xA76".$stats["set_name"]."\xC2\xA77]");
         $npc->setNameTagVisible(true);$npc->setNameTagAlwaysVisible(true);
-        $this->equipAgentGear($npc,$tier,$archetype,$focus);
+        $this->equipAgentGear($npc,$tier,$archetype,$focus,$member);
         // Keep the requested tool in hand when it is not the gear weapon.
         if($tool->getTypeId()!==VanillaItems::IRON_SWORD()->getTypeId() && $tool->getTypeId()!==VanillaItems::BOW()->getTypeId()){
             $npc->getInventory()->setItem(0,$tool);
@@ -3551,33 +3992,32 @@ final class FactionCampaignService extends Task{
         }
         if($best === null){ return null; }
         $x = (int)$best["x"]; $y = (int)$best["y"]; $z = (int)$best["z"];
-        $claimed = false;
         $tile = $this->world->getTileAt($x, $y, $z);
-        if($tile instanceof Chest && (str_contains($tile->getName(), "Warzone Envoy Drop")
-            || str_contains($tile->getName(), "Heroic Envoy Drop"))){
-            $claimed = true;
-            $tile->getInventory()->clearAll();
-        }
-        $loot = [];
-        foreach($this->envoyChests as $i => $entry){
-            if((int)($entry["x"] ?? -1) === $x && (int)($entry["z"] ?? -1) === $z){
-                $loot = is_array($entry["loot"] ?? null) ? $entry["loot"] : [];
-                unset($this->envoyChests[$i]);
-            }
-        }
-        $this->envoyChests = array_values($this->envoyChests);
+        $claimed = $tile instanceof Chest && (str_contains($tile->getName(), "Warzone Envoy Drop")
+            || str_contains($tile->getName(), "Heroic Envoy Drop"));
         if(!$claimed){ return null; }
-        $this->world->setBlockAt($x, $y, $z, VanillaBlocks::AIR());
-        $this->plugin->getFactionTerritory()->addPoints("player:" . $factionId, 150, "Envoy contested: " . (string)($best["tier"] ?? "simple") . " chest looted by " . $memberName);
-        $this->plugin->getAiFactionDirector()->addFactionXp($factionId, 30, "envoy contested");
-        $this->plugin->getHistory()->record("ai_envoy_loot", $factionId, $factionId, $factionId, $memberName . " looted a " . (string)($best["tier"] ?? "simple") . " Envoy chest before the players got to it", 5);
+        $loot = is_array($best["loot"] ?? null) ? $best["loot"] : [];
         if($loot === []){
             $loot = CosmicProgressionService::lootRoll("envoy", (string)($best["tier"] ?? "simple"),
                 crc32($factionId . $x . $z . $this->tick),
                 AiLifecycleService::phaseIndex($this->plugin->seasonAgeSeconds()));
         }
-        $this->grantCosmicLoot($factionId, $loot, "envoy", $memberName, time());
-        return ["tier" => (string)($best["tier"] ?? "simple"), "x" => $x, "y" => $y, "z" => $z, "loot" => $loot];
+        // Grant FIRST (player factions included); only clear the chest
+        // once loot has actually landed. Empty grant = no claim.
+        $grant = $this->grantCosmicLoot($factionId, $loot, "envoy", $memberName, time());
+        if($grant["pieces"] === [] && $grant["items"] === []){ return null; }
+        $tile->getInventory()->clearAll();
+        foreach($this->envoyChests as $i => $entry){
+            if((int)($entry["x"] ?? -1) === $x && (int)($entry["z"] ?? -1) === $z){
+                unset($this->envoyChests[$i]);
+            }
+        }
+        $this->envoyChests = array_values($this->envoyChests);
+        $this->world->setBlockAt($x, $y, $z, VanillaBlocks::AIR());
+        $this->plugin->getFactionTerritory()->addPoints("player:" . $factionId, 150, "Envoy contested: " . (string)($best["tier"] ?? "simple") . " chest looted by " . $memberName);
+        $this->plugin->getAiFactionDirector()->addFactionXp($factionId, 30, "envoy contested");
+        $this->plugin->getHistory()->record("ai_envoy_loot", $factionId, $factionId, $factionId, $memberName . " looted a " . (string)($best["tier"] ?? "simple") . " Envoy chest before the players got to it", 5);
+        return ["tier" => (string)($best["tier"] ?? "simple"), "x" => $x, "y" => $y, "z" => $z, "loot" => $loot, "grant" => $grant];
     }
     /** Leading team's capture progress, 0-1 (progress / 6000 ticks). 0 when no KOTH is active. */
     public function getKothProgress():float{
@@ -4312,7 +4752,7 @@ final class FactionCampaignService extends Task{
             $npc=new \Network\Core\Bots\BotHuman(new Location((int)$faction["base_x"]+$fx*(7.0+$i*2.0)+0.5,$this->floorY+1,(int)$faction["base_z"]+$fz*(7.0+$i*2.0)+0.5,$this->world,0.0,0.0),BotMatchService::createBotSkin());
             $npc->setNameTag("§c".$member["name"]." §7[§6".$faction["name"]." §7| §cRAIDER§7]");
             $npc->setNameTagVisible(true);$npc->setNameTagAlwaysVisible(true);
-            $this->equipAgentGear($npc,$leaderTier,$weapon==="bow"?"bow":"attack",(string)$personality["gear_focus"]);
+            $this->equipAgentGear($npc,(int)($member["gear_tier"]??0),$weapon==="bow"?"bow":"attack",(string)$personality["gear_focus"],$member);
             $npc->spawnToAll();
             $units[]=["npc"=>$npc,"weapon"=>$weapon,"next_attack"=>0,"next_shot"=>0,"next_pearl"=>0,"next_heal"=>0];
         }
@@ -4553,15 +4993,13 @@ final class FactionCampaignService extends Task{
                 $teamColor=$team===0?"\xC2\xA7b":"\xC2\xA7c";
                 $npc->setNameTag($teamColor.$member["name"]." \xC2\xA77[".$faction["name"]." | ".strtoupper($role)."]");
                 $npc->setNameTagVisible(true);$npc->setNameTagAlwaysVisible(true);
-                $npc->getInventory()->setItem(0,$weapon==="bow"?VanillaItems::BOW():($factionTier>=4?GearService::godSword():($factionTier>=2?VanillaItems::DIAMOND_SWORD():VanillaItems::IRON_SWORD())));
-                $npc->getInventory()->setItem(1,VanillaItems::ARROW()->setCount(64));
+                $this->dressFromRegistry($npc,$member);
+                if($weapon==="bow" && !isset($member["equipment"]["weapon"])){
+                    $npc->getInventory()->setItem(0,VanillaItems::BOW());
+                    $npc->getInventory()->setItem(1,VanillaItems::ARROW()->setCount(64));
+                }
                 $npc->getInventory()->setItem(2,VanillaItems::GOLDEN_APPLE()->setCount($isWar?5:2));
                 $npc->getInventory()->setItem(3,VanillaItems::SPLASH_POTION()->setType(PotionType::STRONG_HEALING())->setCount(2));
-                $armour=self::gearTierArmour($factionTier);
-                $npc->getArmorInventory()->setHelmet($armour[0]);
-                $npc->getArmorInventory()->setChestplate($armour[1]);
-                $npc->getArmorInventory()->setLeggings($armour[2]);
-                $npc->getArmorInventory()->setBoots($armour[3]);
                 $npc->setMaxHealth((int)round($factionStats["health"]));
                 $npc->setHealth((float)$factionStats["health"]);
                 $npc->spawnToAll();

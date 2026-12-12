@@ -326,6 +326,78 @@ final class CosmicProgressionService{
     }
 
     /**
+     * How well a revealed book fits a piece (2026-12-12 book-slot
+     * strategy): 0 = cannot apply; canonical-build match and level
+     * score highest, so factions spend/store/trade books by fit to
+     * the candidate set's missing slots instead of first-fit scatter.
+     *
+     * @param array<string,mixed> $book @param array<string,mixed> $piece
+     */
+    public static function bookFitScore(array $book, array $piece) : float{
+        $kind = ($piece["slot"] ?? "") === "weapon"
+            ? (string)($piece["weapon_kind"] ?? "sword") : (string)($piece["slot"] ?? "");
+        $check = EnchantmentKnowledge::canApply($piece["enchants"] ?? [],
+            (string)($book["id"] ?? ""), (int)($book["level"] ?? 1),
+            (string)($book["slot"] ?? ""), $kind);
+        if(!$check["ok"]){ return 0.0; }
+        $score = 10.0 + (int)($book["level"] ?? 1) * 2.0
+            + (int)($book["success"] ?? 50) / 10.0
+            - (int)($book["destroy"] ?? 0) / 5.0;
+        foreach(EnchantmentKnowledge::targetFor($kind) as $want){
+            if((string)$want["id"] === (string)($book["id"] ?? "")){
+                $score += 50.0; // canonical missing slot for this piece
+                if((int)($book["level"] ?? 1) >= (int)$want["level"]){ $score += 15.0; }
+                break;
+            }
+        }
+        return round($score, 2);
+    }
+
+    /**
+     * Best stored book for the given pieces (candidate pieces first
+     * in $pieces order is honoured by a priority bonus).
+     *
+     * @param array<int,array<string,mixed>> $storedBooks
+     * @param array<int,array<string,mixed>> $pieces priority-ordered
+     * @return array{index:int,book:array<string,mixed>,piece:array<string,mixed>,score:float}|null
+     */
+    public static function bestStoredBook(array $storedBooks, array $pieces) : ?array{
+        $best = null;
+        foreach($storedBooks as $i => $book){
+            foreach($pieces as $priority => $piece){
+                $score = self::bookFitScore($book, $piece);
+                if($score <= 0){ continue; }
+                $score += max(0, 20 - $priority * 2);
+                if($best === null || $score > $best["score"]){
+                    $best = ["index" => $i, "book" => $book, "piece" => $piece, "score" => $score];
+                }
+            }
+        }
+        return $best;
+    }
+
+    /**
+     * Missing canonical enchant slots across candidate pieces — what
+     * targeted AH book buying / inter-faction trading should hunt.
+     *
+     * @param array<int,array<string,mixed>> $pieces
+     * @return array<int,string> enchant ids still missing
+     */
+    public static function missingEnchantSlots(array $pieces) : array{
+        $missing = [];
+        foreach($pieces as $piece){
+            $kind = ($piece["slot"] ?? "") === "weapon"
+                ? (string)($piece["weapon_kind"] ?? "sword") : (string)($piece["slot"] ?? "");
+            foreach(EnchantmentKnowledge::targetFor($kind) as $want){
+                if((int)(($piece["enchants"] ?? [])[$want["id"]] ?? 0) < (int)$want["level"]){
+                    $missing[(string)$want["id"]] = true;
+                }
+            }
+        }
+        return array_keys($missing);
+    }
+
+    /**
      * Redeem a book voucher of $tier into a revealed book: random
      * enchant of that tier from the real catalogue, random level,
      * success 45-100, destroy 0-25 — exactly the player redeem rates

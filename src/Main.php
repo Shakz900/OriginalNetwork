@@ -26,6 +26,7 @@ use Network\Core\Events\ArcadeService;
 use Network\Core\Factions\AiProductionService;
 use Network\Core\Factions\AiScheduleService;
 use Network\Core\Factions\AiIntelService;
+use Network\Core\Factions\AiLifecycleService;
 use Network\Core\Factions\MercenaryService;
 use Network\Core\Factions\MercenaryLiveService;
 use Network\Core\Factions\RaidStatusService;
@@ -1213,8 +1214,27 @@ final class Main extends PluginBase{
                     "soul_gem" => 1, "lootbox" => 1] as $key => $want){
                     $shortage[$key] = max(0, $want - (int)($inventory[$key] ?? 0));
                 }
+                // Targeted book buying: candidate missing canonical
+                // slots make book tiers a genuine shortage.
+                $piecesAll = $this->aiLifecycle?->pieces() ?? [];
+                $progress = AiLifecycleService::setProgress($needMembers, $piecesAll, $factionId);
+                if((int)($progress["candidate"]["have"] ?? 0) >= 2){
+                    $candPieces = [];
+                    foreach($needMembers as $nm){
+                        if((string)($nm["id"] ?? "") !== (string)$progress["candidate"]["member_id"]){ continue; }
+                        foreach($nm["equipment"] ?? [] as $pid){
+                            if(isset($piecesAll[$pid])){ $candPieces[] = $piecesAll[$pid]; }
+                        }
+                    }
+                    if(\Network\Core\Factions\CosmicProgressionService::missingEnchantSlots($candPieces) !== []){
+                        foreach(["elite", "ultimate", "legendary"] as $bt){
+                            $shortage["enchant_book_" . $bt] = max($shortage["enchant_book_" . $bt] ?? 0, 1);
+                            $shortage["book_voucher_" . $bt] = max($shortage["book_voucher_" . $bt] ?? 0, 1);
+                        }
+                    }
+                }
                 $need = AiLifecycleService::buyNeed($itemName, $needMembers,
-                    $this->aiLifecycle?->pieces() ?? [], $shortage, 99);
+                    $piecesAll, $shortage, 99);
                 if(!$need["need"]){ continue; }
                 $discount = max(0, $recorded - $price);
                 $confidence = min(0.95, 0.5 + ($recorded > 0 ? $discount / $recorded : 0.0));
@@ -1274,9 +1294,17 @@ final class Main extends PluginBase{
         }
         if($candidateKey === null){
             foreach($pieces as $piece){
-                if(($piece["faction_id"] ?? "") !== $factionId){ continue; }
+                if((string)($piece["faction"] ?? $piece["faction_id"] ?? "") !== $factionId){ continue; }
                 if(($piece["status"] ?? "") !== "stored"){ continue; }
                 if(AiLifecycleService::buyNeed((string)$piece["name"], $ownMembers, $pieces, [], 99)["need"]){ continue; }
+                $spares = 0;
+                foreach($pieces as $other){
+                    if((string)($other["faction"] ?? $other["faction_id"] ?? "") === $factionId
+                        && ($other["status"] ?? "") === "stored"
+                        && ($other["slot"] ?? "") === ($piece["slot"] ?? "")){ $spares++; }
+                }
+                if(!AiLifecycleService::isSurplusPiece($ownMembers, $piece, $pieces, $spares,
+                    $this->seasonAgeSeconds())){ continue; }
                 $candidatePiece = $piece;
                 break;
             }
@@ -1308,7 +1336,7 @@ final class Main extends PluginBase{
         }elseif(!$this->factionCampaign->takeCosmicItem($factionId, (string)$candidateKey)){
             return;
         }
-        if($ah->listForFaction($factionId, $factionName, $item, max(1, $marketPrice)) === null){
+        if($ah->listForFaction($factionId, $factionName, $item, max(1, $marketPrice), $candidatePiece !== null ? (string)$candidatePiece["id"] : null) === null){
             if($candidatePiece !== null){
                 $this->aiLifecycle?->transitionPiece((string)$candidatePiece["id"], "stored", null, $now, "ah_listing_refused");
             }else{
