@@ -11,6 +11,7 @@ use RuntimeException;
  */
 final class ServerHistoryService{
     private string $path;
+    /** @var array<array-key, mixed> */
     private array $data = [];
     private const MAX_EVENTS = 1200;
     private const MAX_MEMORIES = 80;

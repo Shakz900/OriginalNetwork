@@ -12,6 +12,7 @@ final class FactionRecruitmentService{
     public const APPLICATION_EXPIRY_SECONDS = 7 * 86400;
 
     private string $path;
+    /** @var array<array-key, mixed> */
     private array $state = ["version"=>1,"applications"=>[],"lff"=>[]];
 
     public function __construct(private Main $plugin){

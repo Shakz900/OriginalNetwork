@@ -26,7 +26,7 @@ use RuntimeException;
  * Pure except for the JSON store; covered by tests/base-upgrades.php.
  */
 final class BaseDefenceRegistry{
-    /** @var array{version: int, reverse_layers: array<string, int>, sand_walls: array<string, string>} */
+    /** @var array{version: int, reverse_layers: array<string, int>, reverse_layer_levels: array<string, int>, sand_walls: array<string, string>} */
     private array $state = ["version" => 1, "reverse_layers" => [], "reverse_layer_levels" => [], "sand_walls" => []];
     private string $path;
 

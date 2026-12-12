@@ -12,6 +12,7 @@ final class PracticeMatch{
     private MatchStatus $status = MatchStatus::WAITING;
     private ?string $winnerTeam = null;
     private ?int $endedAt = null;
+    /** @var array<array-key, mixed> */
     private array $participants = [];
 
     public function __construct(

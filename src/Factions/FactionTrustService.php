@@ -11,6 +11,7 @@ use RuntimeException;
 
 final class FactionTrustService implements Listener{
 
+    /** @var array<array-key, mixed> */
     private array $state = ["version" => 1, "trusted" => [], "audit" => []];
     private string $path;
 
@@ -39,19 +40,45 @@ final class FactionTrustService implements Listener{
         return $this->plugin->getDatabase()->getFactionForPlayer($player->getUniqueId()->toString());
     }
 
+    private int $lastBlockedAuditAt = 0;
     private function audit(string $factionId, string $actor, string $target, string $action) : void{
+        // Blocked-access clicks can arrive many times a second; one
+        // persisted audit row per 10s is evidence enough and stops a
+        // click-spam disk-write DoS.
+        if($action === "blocked_container_access"){
+            if(time() - $this->lastBlockedAuditAt < 10){ return; }
+            $this->lastBlockedAuditAt = time();
+        }
         $this->state["audit"][] = ["time" => time(), "faction" => $factionId, "actor" => $actor, "target" => $target, "action" => $action];
         if(count($this->state["audit"]) > 300){ $this->state["audit"] = array_slice($this->state["audit"], -300); }
         $this->save();
     }
 
-    public function trust(Player $actor, string $targetName, bool $allow, int $tier = FactionTrustRules::TIER_CHEST) : void{
+    public function trust(Player $actor, string $targetName, bool $allow, int $tier = FactionTrustRules::TIER_CHEST, int $expiryHours = 0) : void{
         $faction = $this->faction($actor);
         if($faction === null || !in_array($faction["role"], ["leader", "officer"], true)){
             $actor->sendMessage("§cOnly faction leaders and officers can manage trusted container access."); return;
         }
         $target = $this->plugin->getServer()->getPlayerExact($targetName);
-        if($target === null){ $actor->sendMessage("§cThat player must be online to be added to the trust list."); return; }
+        if($target === null){
+            // Revoking must work offline (a griefer who logged out
+            // keeps access otherwise); granting still needs the
+            // online player so identity is certain.
+            if(!$allow){
+                $fid0 = (string)$faction["faction_id"];
+                foreach($this->state["trusted"][$fid0] ?? [] as $uid => $grant){
+                    if(strcasecmp((string)($grant["name"] ?? ""), $targetName) === 0){
+                        unset($this->state["trusted"][$fid0][$uid]);
+                        $this->audit($fid0, $actor->getName(), (string)$grant["name"], "trust_revoke_offline");
+                        $actor->sendMessage("§e" . $grant["name"] . " no longer has faction container access (revoked while offline).");
+                        return;
+                    }
+                }
+                $actor->sendMessage("§cNo trusted user named " . $targetName . " in your faction.");
+                return;
+            }
+            $actor->sendMessage("§cThat player must be online to be added to the trust list."); return;
+        }
         $targetFaction = $this->faction($target);
         if(($targetFaction["faction_id"] ?? null) === $faction["faction_id"]){
             $actor->sendMessage("§eFaction members already have access to faction containers."); return;
@@ -60,10 +87,14 @@ final class FactionTrustService implements Listener{
         $fid = (string)$faction["faction_id"];
         $this->state["trusted"][$fid] ??= [];
         $tier = max(FactionTrustRules::TIER_CHEST, min(FactionTrustRules::TIER_VAULT, $tier));
-        if($allow){ $this->state["trusted"][$fid][$id] = ["name" => $target->getName(), "granted_by" => $actor->getName(), "time" => time(), "tier" => $tier]; }
+        if($allow){
+            $grant = ["name" => $target->getName(), "granted_by" => $actor->getName(), "time" => time(), "tier" => $tier];
+            if($expiryHours > 0){ $grant["expires_at"] = time() + $expiryHours * 3600; }
+            $this->state["trusted"][$fid][$id] = $grant;
+        }
         else{ unset($this->state["trusted"][$fid][$id]); }
         $this->audit($fid, $actor->getName(), $target->getName(), $allow ? "trust_grant" : "trust_revoke");
-        $actor->sendMessage($allow ? "§a" . $target->getName() . " can now open faction " . ($tier >= FactionTrustRules::TIER_VAULT ? "chests and vaults (tier 2)." : "chests (tier 1; vaults stay locked).") : "§e" . $target->getName() . " no longer has faction chest access.");
+        $actor->sendMessage($allow ? "§a" . $target->getName() . " can now open faction " . ($tier >= FactionTrustRules::TIER_VAULT ? "containers and vaults (tier 2" : "containers (tier 1; vaults stay locked") . ($expiryHours > 0 ? ", expires in " . $expiryHours . "h" : "") . ")." : "§e" . $target->getName() . " no longer has faction container access.");
         $target->sendMessage($allow ? "§aYou were granted tier " . $tier . " access to " . $faction["name"] . " faction containers." : "§cYour access to " . $faction["name"] . " faction containers was revoked.");
     }
 
@@ -78,7 +109,7 @@ final class FactionTrustService implements Listener{
 
     public function onInteract(PlayerInteractEvent $event) : void{
         $block = $event->getBlock();
-        if(!in_array($block->getName(), ["Chest", "Trapped Chest", "Barrel"], true)){ return; }
+        if(!FactionTrustRules::isContainer($block->getName())){ return; }
         $player = $event->getPlayer();
         $worldName = $player->getWorld()->getFolderName();
         $allowedWorld = (string)$this->plugin->getConfig()->getNested("worlds.factions", "cosmic_warzone");
@@ -95,6 +126,28 @@ final class FactionTrustService implements Listener{
             ? "§cThis vault needs tier 2 trust. Ask its leader for /f trust <you> 2."
             : "§cThis faction container is locked. Ask its leader for access.");
         $this->audit($owner, $player->getName(), "", "blocked_container_access");
+    }
+
+    /** /f trust list — who holds what tier, and until when. */
+    public function showTrustList(Player $player) : void{
+        $faction = $this->faction($player);
+        if($faction === null || !in_array($faction["role"], ["leader", "officer"], true)){
+            $player->sendMessage("§cOnly faction leaders and officers can view the trust list."); return;
+        }
+        $fid = (string)$faction["faction_id"];
+        $now = time();
+        $player->sendMessage("§6§lFACTION TRUST LIST");
+        $shown = 0;
+        foreach($this->state["trusted"][$fid] ?? [] as $grant){
+            $tier = FactionTrustRules::tierOf(is_array($grant) ? $grant : null, $now);
+            $expires = (int)($grant["expires_at"] ?? 0);
+            $player->sendMessage("§f" . ($grant["name"] ?? "?") . " §7— tier " . $tier
+                . ($tier === 0 ? " §c(expired)" : "")
+                . " §8granted by " . ($grant["granted_by"] ?? "?")
+                . ($expires > 0 && $tier > 0 ? " §8expires " . date("d/m H:i", $expires) : ""));
+            $shown++;
+        }
+        if($shown === 0){ $player->sendMessage("§7Nobody is trusted yet. /f trust <player> [1|2] [hours]"); }
     }
 
     public function showAudit(Player $player) : void{

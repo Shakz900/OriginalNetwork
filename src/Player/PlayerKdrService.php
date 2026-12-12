@@ -15,6 +15,7 @@ use RuntimeException;
  * 0/0, shown as "0.00 [0:0]".
  */
 final class PlayerKdrService{
+    /** @var array<array-key, mixed> */
     private array $state = ["version" => 1, "players" => []];
     private string $path;
 

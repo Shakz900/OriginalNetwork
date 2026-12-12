@@ -32,6 +32,7 @@ final class AiIntelService{
         "player_tip"=>[0.55,86400],   // credibility-weighted
         "rumour"=>[0.35,43200],       // unverified chatter
     ];
+    /** @var array<array-key, mixed> */
     private array $state=["version"=>1,"reports"=>[]]; // holder => subject => list
     private string $path;
     public function __construct(string $path){

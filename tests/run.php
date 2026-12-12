@@ -14,6 +14,7 @@ require_once __DIR__ . '/../src/Matchmaking/MatchmakingQueue.php';
 require_once __DIR__ . '/../src/Bots/BotDifficulty.php';
 require_once __DIR__ . '/../src/Bots/BotRole.php';
 require_once __DIR__ . '/../src/Bots/BotTargetScorer.php';
+require_once __DIR__ . '/../src/Bots/PathfindingBudget.php';
 require_once __DIR__ . '/../src/Bots/BotPathfinder.php';
 require_once __DIR__ . '/../src/Bots/BotFormation.php';
 require_once __DIR__ . '/../src/Bots/BotAction.php';

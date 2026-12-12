@@ -8,6 +8,7 @@ use pocketmine\player\Player;
 use RuntimeException;
 
 final class EconomyService{
+    /** @var array<array-key, mixed> */
     private array $state = ["version" => 1, "balances" => [], "faction_balances" => [], "ledger" => []];
     private string $path;
 

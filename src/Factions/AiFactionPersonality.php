@@ -197,11 +197,11 @@ final class AiFactionPersonality{
             "reserve_fraction" => round(0.10 + $t["caution"] * 0.35 + $t["economic_discipline"] * 0.15, 3),
             // AH list price = base value x markup. Greedy lists high and
             // waits; disciplined lists near market and turns stock over.
-            "sell_markup" => round(1.15 + $t["greed"] * 0.9 - $t["economic_discipline"] * 0.25, 3),
+            "sell_markup" => round(0.94 + $t["greed"] * 0.34 - $t["economic_discipline"] * 0.10, 3),
             // Buy from AH only when price <= recorded value x threshold.
             // Traders pounce on underpriced stock; cautious factions
             // need a deep discount; aggressive pay up for gear now.
-            "buy_threshold" => round(0.55 + $t["greed"] * 0.25 + $t["aggression"] * 0.35 - $t["caution"] * 0.15, 3),
+            "buy_threshold" => round(0.82 + $t["greed"] * 0.18 + $t["aggression"] * 0.22 - $t["caution"] * 0.12, 3),
             // Share of free funds risked on jackpot per draw.
             "jackpot_share" => round(max(0.0, $t["risk_appetite"] * 0.18 - $t["economic_discipline"] * 0.08), 3),
             "recipe_order" => match($archetype){
@@ -234,12 +234,28 @@ final class AiFactionPersonality{
      * from price vs recorded value, reserve, and personality. This is
      * the live AH-buy gate — expectedValue/willTradeWith feed it.
      */
-    public static function marketDecision(string $factionId, int $vault, int $price, int $recordedValue) : string{
+    /**
+     * Reserve/budget-aware discretionary spend gate (spy/merc/bounty):
+     * a single purchase may not exceed $maxShare of the vault nor dip
+     * into the personality emergency reserve. This is the deflation
+     * brake — $25k spies and $19k mercs against ~$700 item prices
+     * drained vaults faster than trade could refill them when the
+     * only gate was "vault >= 2x cost".
+     */
+    public static function canAffordDiscretionary(string $factionId, int $vault, int $cost, float $maxShare = 0.20) : bool{
+        if($cost <= 0 || $vault < $cost){ return false; }
+        if($cost > (int)floor($vault * $maxShare)){ return false; }
+        $reserve = (int)floor($vault * self::economicProfile($factionId)["reserve_fraction"]);
+        return $vault - $cost >= $reserve;
+    }
+    public static function marketDecision(string $factionId, int $vault, int $price, int $recordedValue, float $demandIndex = 0.0) : string{
         if($price < 1 || $recordedValue < 1){ return "ignore"; }
         $profile = self::economicProfile($factionId);
         $reserve = (int)floor($vault * $profile["reserve_fraction"]);
         if($vault - $price < $reserve){ return "hold"; }
-        if($price <= (int)floor($recordedValue * $profile["buy_threshold"])){ return "buy"; }
+        // Hot items (real recent demand) are worth paying nearer market for.
+        $threshold = $profile["buy_threshold"] + min(0.18, $demandIndex * 0.06);
+        if($price <= (int)floor($recordedValue * $threshold)){ return "buy"; }
         return "ignore";
     }
 }

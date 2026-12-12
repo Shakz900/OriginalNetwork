@@ -792,6 +792,78 @@ final class Database{
     }
 
     /**
+     * Overall practice leaderboard across kits: weighted by games
+     * played so a single lucky duel cannot top the board. Derived
+     * from practice_ratings (the per-kit authority) — the aggregate
+     * practice_profiles.rating field is dead and never used here.
+     * @return list<array{uuid:string,name:string,rating:int,wins:int,losses:int,best_streak:int,kits:int}>
+     */
+    public function getPracticeLeaderboardOverall(int $limit = 10) : array{
+        $statement = $this->connection->prepare(
+            "SELECT r.uuid, COALESCE(p.last_name, r.uuid) AS name,
+                    CAST(SUM(r.rating * (r.wins + r.losses)) / MAX(1, SUM(r.wins + r.losses)) AS INTEGER) AS rating,
+                    SUM(r.wins) AS wins, SUM(r.losses) AS losses,
+                    MAX(r.best_streak) AS best_streak, COUNT(*) AS kits
+             FROM practice_ratings r LEFT JOIN players p ON p.uuid = r.uuid
+             GROUP BY r.uuid HAVING SUM(r.wins + r.losses) >= 3
+             ORDER BY rating DESC, wins DESC LIMIT :limit"
+        );
+        if($statement === false){ throw new RuntimeException("Unable to prepare overall practice leaderboard query"); }
+        $statement->bindValue(":limit", max(1, $limit), SQLITE3_INTEGER);
+        $rows = [];
+        $result = $statement->execute();
+        if($result instanceof SQLite3Result){
+            while(($row = $result->fetchArray(SQLITE3_ASSOC)) !== false){
+                $rows[] = ["uuid" => (string)$row["uuid"], "name" => (string)$row["name"],
+                    "rating" => (int)$row["rating"], "wins" => (int)$row["wins"],
+                    "losses" => (int)$row["losses"], "best_streak" => (int)$row["best_streak"],
+                    "kits" => (int)$row["kits"]];
+            }
+        }
+        return $rows;
+    }
+
+    /** Kits that actually have ranked results (for /practice top validation). @return list<string> */
+    public function getPracticeKits() : array{
+        $result = $this->connection->query("SELECT DISTINCT kit_id FROM practice_ratings ORDER BY kit_id");
+        $kits = [];
+        if($result instanceof SQLite3Result){
+            while(($row = $result->fetchArray(SQLITE3_ASSOC)) !== false){ $kits[] = (string)$row["kit_id"]; }
+        }
+        return $kits;
+    }
+
+    /**
+     * A player's own leaderboard placement for a kit (1-based), or
+     * null when unranked in that kit. Ties share the better place.
+     * @return array{place:int,rating:int,wins:int,losses:int,total:int}|null
+     */
+    public function getPracticeRank(string $uuid, string $kitId) : ?array{
+        $statement = $this->connection->prepare(
+            "SELECT rating, wins, losses FROM practice_ratings WHERE uuid = :uuid AND kit_id = :kit"
+        );
+        if($statement === false){ throw new RuntimeException("Unable to prepare practice rank query"); }
+        $statement->bindValue(":uuid", $uuid, SQLITE3_TEXT);
+        $statement->bindValue(":kit", strtolower($kitId), SQLITE3_TEXT);
+        $result = $statement->execute();
+        $row = $result instanceof SQLite3Result ? $result->fetchArray(SQLITE3_ASSOC) : false;
+        if(!is_array($row)){ return null; }
+        $rating = (int)$row["rating"];
+        $count = $this->connection->prepare(
+            "SELECT COUNT(*) AS ahead, (SELECT COUNT(*) FROM practice_ratings WHERE kit_id = :kit) AS total
+             FROM practice_ratings WHERE kit_id = :kit AND rating > :rating"
+        );
+        if($count === false){ throw new RuntimeException("Unable to prepare practice rank count query"); }
+        $count->bindValue(":kit", strtolower($kitId), SQLITE3_TEXT);
+        $count->bindValue(":rating", $rating, SQLITE3_INTEGER);
+        $cResult = $count->execute();
+        $cRow = $cResult instanceof SQLite3Result ? $cResult->fetchArray(SQLITE3_ASSOC) : false;
+        return ["place" => (is_array($cRow) ? (int)$cRow["ahead"] : 0) + 1,
+            "rating" => $rating, "wins" => (int)$row["wins"], "losses" => (int)$row["losses"],
+            "total" => is_array($cRow) ? (int)$cRow["total"] : 0];
+    }
+
+    /**
      * Settle one extra team-match participant (audit fix): a team win/loss
      * must move every teammate's Elo, not just the first winner/loser uuid
      * recorded by recordPracticeDuel. The caller computes $ratingAfter

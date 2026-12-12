@@ -128,7 +128,7 @@ check(AiFactionPersonality::marketDecision($buyer,200000,90000,60000)==="ignore"
 // Scenario F: 20 factions, different strategies from same market.
 $decisions=[];$markups=[];$budgets=[];
 foreach(array_slice($ids,0,20) as $id){
-    $decisions[]=AiFactionPersonality::marketDecision($id,150000,40000,60000);
+    $decisions[]=AiFactionPersonality::marketDecision($id,150000,57000,60000);
     $p=AiFactionPersonality::economicProfile($id);
     $markups[]=round($p["sell_markup"],2); $budgets[]=json_encode($p["budget"]);
 }

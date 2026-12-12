@@ -8,6 +8,7 @@ use pocketmine\player\Player;
 use RuntimeException;
 
 final class FactionProgressionService{
+    /** @var array<array-key, mixed> */
     private array $state = ["version" => 1, "factions" => []];
     private string $path;
 

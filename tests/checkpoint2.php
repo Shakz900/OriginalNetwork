@@ -93,7 +93,7 @@ check(count($traitsA) >= 20, "checkpoint2: 20-trait personality vector present")
 // Same listing, same vault: decisions must not be identical across all.
 $decisions = [];
 foreach ($byArchetype as $fid) {
-    $decisions[] = AiFactionPersonality::marketDecision($fid, 200000, 7000, 10000);
+    $decisions[] = AiFactionPersonality::marketDecision($fid, 200000, 9500, 10000);
 }
 check(count(array_unique($decisions)) > 1, "checkpoint2: same market situation, personalities decide differently (" . implode(",", $decisions) . ")");
 check(AiFactionPersonality::marketDecision($byArchetype["trader"], 6000, 5000, 10000) === "hold", "checkpoint2: reserve blocks buying when vault would breach it");

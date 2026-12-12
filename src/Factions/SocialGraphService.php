@@ -51,8 +51,8 @@ final class SocialGraphService{
     /** Inflation moves the recorded price this far toward the sale price. */
     public const INFLATION_STEP = 0.25;
 
-    /** @var array{version: int, relations: array<string, array<string, mixed>>, gossip: array<int, array<string, mixed>>, marketPrices: array<string, int>, memories: array<int, array<string, mixed>>, debts: array<string, int>, godGear: array<string, array<string, mixed>>} */
-    private array $state = ["version" => 1, "relations" => [], "gossip" => [], "marketPrices" => [], "memories" => [], "debts" => [], "godGear" => [], "contextual" => []];
+    /** @var array{version: int, relations: array<string, array<string, mixed>>, gossip: array<int, array<string, mixed>>, marketPrices: array<string, int>, memories: array<int, array<string, mixed>>, debts: array<string, int>, godGear: array<string, array<string, mixed>>, contextual: array<string, array<string, array<int, array<string, mixed>>>>, marketDemand: array<string, array<string, mixed>>} */
+    private array $state = ["version" => 1, "relations" => [], "gossip" => [], "marketPrices" => [], "memories" => [], "debts" => [], "godGear" => [], "contextual" => [], "marketDemand" => []];
     private string $path;
     private int $batchDepth = 0;
     private bool $batchDirty = false;
@@ -67,7 +67,7 @@ final class SocialGraphService{
         $decoded = json_decode((string)file_get_contents($this->path), true);
         if(!is_array($decoded) || ($decoded["version"] ?? null) !== 1 || !is_array($decoded["relations"] ?? null)){
             @copy($this->path, $this->path . ".corrupt-" . time() . ".bak");
-            $this->state = ["version" => 1, "relations" => [], "gossip" => [], "marketPrices" => [], "memories" => [], "debts" => [], "godGear" => [], "contextual" => []];
+            $this->state = ["version" => 1, "relations" => [], "gossip" => [], "marketPrices" => [], "memories" => [], "debts" => [], "godGear" => [], "contextual" => [], "marketDemand" => []];
             $this->save(); return;
         }
         $this->state = array_replace($this->state, $decoded);
@@ -268,13 +268,17 @@ final class SocialGraphService{
     public function godGear() : array{ return $this->state["godGear"] ?? []; }
 
     /** Recorded market price for an item (learned from real sales), or null. */
+    /** Canonical market key: "Diamond Sword", "diamond_sword" and "diamond sword" are one market. */
+    public static function marketKey(string $item) : string{
+        return trim(preg_replace('/[^a-z0-9]+/', '_', strtolower($item)) ?? '', '_');
+    }
     public function recordedPrice(string $item) : ?int{
-        $price = $this->state["marketPrices"][$item] ?? null;
+        $price = $this->state["marketPrices"][self::marketKey($item)] ?? $this->state["marketPrices"][$item] ?? null;
         return $price === null ? null : (int)$price;
     }
 
     public function setRecordedPrice(string $item, int $price) : void{
-        $this->state["marketPrices"][$item] = max(1, $price);
+        $this->state["marketPrices"][self::marketKey($item)] = max(1, $price);
         $this->save();
     }
 
@@ -300,19 +304,57 @@ final class SocialGraphService{
      * sale price. A normal sale at/below the recorded price just sets
      * the recorded price to the sale price (the market learns).
      */
-    public function recordSale(string $item, int $price, int $buyerFunds, int $now) : ?int{
+    /** Demand half-life: a sale's pull on production/pricing fades over ~3 days. */
+    public const DEMAND_HALF_LIFE_SECONDS = 259200;
+    /**
+     * Decayed demand index for an item (0 = nobody buying, ~1 = steady
+     * recent sales, >2 = hot). Player purchases weigh 1.0, AI-faction
+     * purchases 0.4: player demand is the economy's real external
+     * signal and must steer AI production/pricing (2026-12-12 economy
+     * pass — previously recorded prices only ratcheted DOWN, so AI
+     * earnings deflated every sale).
+     */
+    public function demandIndex(string $item, int $now) : float{
+        $row = $this->state["marketDemand"][self::marketKey($item)] ?? null;
+        if(!is_array($row)){ return 0.0; }
+        $age = max(0, $now - (int)($row["at"] ?? $now));
+        return round((float)($row["score"] ?? 0.0) * pow(0.5, $age / self::DEMAND_HALF_LIFE_SECONDS), 4);
+    }
+    /** Price a seller should ask given recorded price + live demand. */
+    public function demandAdjustedPrice(string $item, int $basePrice, int $now) : int{
+        $demand = $this->demandIndex($item, $now);
+        // Cold item: discount up to 8% to move it. Hot item: up to +35%.
+        $factor = $demand <= 0.05 ? 0.92 : min(1.35, 0.98 + $demand * 0.14);
+        return max(1, (int)round($basePrice * $factor));
+    }
+    public function recordSale(string $item, int $price, int $buyerFunds, int $now, string $buyerKind = "player") : ?int{
+        // Demand first: every real sale is a demand signal, whoever bought.
+        $weight = $buyerKind === "faction" ? 0.4 : 1.0;
+        $score = $this->demandIndex($item, $now) + $weight;
+        $this->state["marketDemand"][self::marketKey($item)] = ["score" => round(min(6.0, $score), 4), "at" => $now];
         $recorded = $this->recordedPrice($item);
         if($recorded === null){
             $this->setRecordedPrice($item, $price);
             return null;
         }
-        if($price >= (int)round($recorded * self::OVERPRICED_MULTIPLE) && $buyerFunds >= self::RICH_BUYER_FUNDS){
-            $new = (int)round($recorded + ($price - $recorded) * self::INFLATION_STEP);
+        // Two-way EMA (bounded +-20% per sale): the recorded price
+        // learns from sales in BOTH directions. The old rule set it to
+        // any lower sale price and never raised it for a normal sale,
+        // a one-way ratchet that deflated AI earnings over time.
+        $step = $buyerFunds >= self::RICH_BUYER_FUNDS && $price >= (int)round($recorded * self::OVERPRICED_MULTIPLE)
+            ? self::INFLATION_STEP : 0.18;
+        $target = (int)round($recorded + ($price - $recorded) * $step);
+        $new = max((int)floor($recorded * 0.8), min((int)ceil($recorded * 1.2), $target));
+        $new = max(1, $new);
+        if($new !== $recorded){
             $this->setRecordedPrice($item, $new);
-            $this->spreadGossip("price", "market", $item . " sold for $" . number_format($price) . " — market price now $" . number_format($new), $now);
-            return $new;
+            if($price >= (int)round($recorded * self::OVERPRICED_MULTIPLE) && $buyerFunds >= self::RICH_BUYER_FUNDS){
+                $this->spreadGossip("price", "market", $item . " sold for $" . number_format($price) . " — market price now $" . number_format($new), $now);
+                return $new;
+            }
+        }else{
+            $this->save();
         }
-        if($price < $recorded){ $this->setRecordedPrice($item, $price); }
         return null;
     }
 

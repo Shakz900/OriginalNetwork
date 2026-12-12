@@ -37,16 +37,21 @@ use pocketmine\world\Position;
 use pocketmine\world\World;
 use RuntimeException;
 final class FactionCampaignService extends Task{
+    /** @var array<array-key, mixed> */
     private array $factions=[];
+    /** @var array<array-key, mixed> */
     private array $raidSessions=[];
+    /** @var array<array-key, mixed> */
     private array $builtBases=[];
+    /** @var array<array-key, mixed> */
     private array $sentries=[];
+    /** @var array<array-key, mixed> */
     private array $companions=[];
     /** @var array<int, array{npc: Human, faction: array, target_x: float, target_z: float, arrived: bool}> */
     private array $landRushUnits=[];
     private bool $landRushActive=false;
     private int $landRushStartedTick=0;
-    /** @var array{factions: array{0: int, 1: int}, units: array<int, array{npc: Human, team: int, weapon: string, next_attack: int, next_shot: int}>, started: int}|array{} */
+    /** @var array<array-key, mixed> */
     private array $activeSkirmish=[];
     /** @var array<int, array{war_started:int, wall_index:int, x:int, y:int, z:int, tnt:PrimedTNT}> */
     private array $siegeCharges=[];
@@ -56,6 +61,7 @@ final class FactionCampaignService extends Task{
     /** @var array<string, array<string, array<string, mixed>>> */
     private array $aiAgents=[];
     private ?AiAgentStateService $agentStates=null;
+    /** @var array<array-key, mixed> */
     private array $activeKoth=[];
     /** Faction id => tick of its last gear investment (throttled, see below). */
     private array $lastGearInvestment=[];
@@ -67,14 +73,18 @@ final class FactionCampaignService extends Task{
     private array $aiRaidParties=[];
     /** NPC entity id => last seen health, for noticing when a player hits them. */
     private array $agentLastHealth=[];
+    /** @var array<array-key, mixed> */
     private array $sentryLastHealth=[];
     /** Faction name => [uuid, until-tick] of the player its captain is avenging. */
     private array $sentryAttacker=[];
+    /** @var array<array-key, mixed> */
     private array $sentryGrudgeTick=[];
     /** Faction id => tick until which its agents converge on an attacked teammate. */
     private array $aiSupportCall=[];
+    /** @var array<array-key, mixed> */
     private ?array $activeBoss=null;
     private int $nextBossTick=36000;
+    /** @var array<array-key, mixed> */
     private array $envoyChests=[];
     private int $nextEnvoyTick=36000;
     private int $nextKothTick=24000;
@@ -522,10 +532,10 @@ final class FactionCampaignService extends Task{
         foreach($player->getArmorInventory()->getContents() as $item){
             $name=strtolower($item->getCustomName());
             if(str_contains($name,"god")){$score+=4.0;}
-            elseif($item->getTypeId()===(method_exists(VanillaItems::class,"NETHERITE_HELMET")?VanillaItems::NETHERITE_HELMET()->getTypeId():-1)
-                ||$item->getTypeId()===(method_exists(VanillaItems::class,"NETHERITE_CHESTPLATE")?VanillaItems::NETHERITE_CHESTPLATE()->getTypeId():-2)
-                ||$item->getTypeId()===(method_exists(VanillaItems::class,"NETHERITE_LEGGINGS")?VanillaItems::NETHERITE_LEGGINGS()->getTypeId():-3)
-                ||$item->getTypeId()===(method_exists(VanillaItems::class,"NETHERITE_BOOTS")?VanillaItems::NETHERITE_BOOTS()->getTypeId():-4)){$score+=3.0;}
+            elseif($item->getTypeId()===(VanillaItems::NETHERITE_HELMET()->getTypeId())
+                ||$item->getTypeId()===(VanillaItems::NETHERITE_CHESTPLATE()->getTypeId())
+                ||$item->getTypeId()===(VanillaItems::NETHERITE_LEGGINGS()->getTypeId())
+                ||$item->getTypeId()===(VanillaItems::NETHERITE_BOOTS()->getTypeId())){$score+=3.0;}
             elseif(in_array($item->getTypeId(),[VanillaItems::DIAMOND_HELMET()->getTypeId(),VanillaItems::DIAMOND_CHESTPLATE()->getTypeId(),VanillaItems::DIAMOND_LEGGINGS()->getTypeId(),VanillaItems::DIAMOND_BOOTS()->getTypeId()],true)){$score+=2.0;}
             elseif(in_array($item->getTypeId(),[VanillaItems::IRON_HELMET()->getTypeId(),VanillaItems::IRON_CHESTPLATE()->getTypeId(),VanillaItems::IRON_LEGGINGS()->getTypeId(),VanillaItems::IRON_BOOTS()->getTypeId()],true)){$score+=1.0;}
             ++$pieces;
@@ -866,7 +876,7 @@ final class FactionCampaignService extends Task{
             if($this->world->getBlockAt((int)$f["base_x"]+$entryX*12,$vaultY+4,(int)$f["base_z"]+$entryZ*12)->getTypeId()!==$waterId){
                 throw new RuntimeException("Missing water-filled armored vault entrance for ".$f["name"]);
             }
-            if(method_exists(VanillaBlocks::class,"MONSTER_SPAWNER")&&$this->world->getBlockAt((int)$f["base_x"]-3,$vaultY+9,(int)$f["base_z"]-3)->getTypeId()!==VanillaBlocks::MONSTER_SPAWNER()->getTypeId()){
+            if($this->world->getBlockAt((int)$f["base_x"]-3,$vaultY+9,(int)$f["base_z"]-3)->getTypeId()!==VanillaBlocks::MONSTER_SPAWNER()->getTypeId()){
                 throw new RuntimeException("Missing spawner room for ".$f["name"]);
             }
             $cx=(int)$f["base_x"];$cz=(int)$f["base_z"];
@@ -1306,7 +1316,7 @@ final class FactionCampaignService extends Task{
             }
         }
         // Spawner chamber: suspended cages over a central water-fed drop shaft.
-        $spawnerAvailable=method_exists(VanillaBlocks::class,"MONSTER_SPAWNER");
+        $spawnerAvailable=true;
         for($x=-3;$x<=2;$x+=5){
             for($z=-3;$z<=2;$z+=5){
                 for($dx=0;$dx<=1;++$dx){
@@ -1334,11 +1344,7 @@ final class FactionCampaignService extends Task{
                 $world->setBlockAt($cx+$dx,$vy+8,$cz+$dz,VanillaBlocks::WATER());
             }
         }
-        if(method_exists(VanillaBlocks::class,"HOPPER")){
-            $world->setBlockAt($cx,$vy+3,$cz,VanillaBlocks::HOPPER());
-        }else{
-            $world->setBlockAt($cx,$vy+3,$cz,VanillaBlocks::IRON_BARS());
-        }
+        $world->setBlockAt($cx,$vy+3,$cz,VanillaBlocks::HOPPER());
         // Storage / brewing / enchanting level.
         // Four paired rows of double chests for faction storage.
         foreach([[-4,-4],[-3,-4],[-4,-2],[-3,-2],[3,2],[4,2],[3,4],[4,4]] as [$dx,$dz]){
@@ -1359,11 +1365,7 @@ final class FactionCampaignService extends Task{
         for($x=-8;$x<=7;++$x){
             for($z=-8;$z<=7;++$z){
                 $world->setBlockAt($cx+$x,$vy+14,$cz+$z,VanillaBlocks::WATER());
-                if(method_exists(VanillaBlocks::class,"OBSIDIAN_SLAB")){
-                    $world->setBlockAt($cx+$x,$vy+15,$cz+$z,VanillaBlocks::OBSIDIAN_SLAB());
-                }else{
-                    $world->setBlockAt($cx+$x,$vy+15,$cz+$z,VanillaBlocks::OBSIDIAN());
-                }
+                $world->setBlockAt($cx+$x,$vy+15,$cz+$z,VanillaBlocks::OBSIDIAN());
             }
         }
         // Six spaced defensive rings, checker-patterned obsidian/cobblestone.
@@ -1853,26 +1855,15 @@ final class FactionCampaignService extends Task{
     }
     /** Coloured wool when the runtime exposes it; gold is the safe fallback (same guard pattern as MONSTER_SPAWNER / OBSIDIAN_SLAB elsewhere). */
     private static function dyedWool(DyeColor $color):Block{
-        if(method_exists(VanillaBlocks::class,"WOOL")){
-            $block=VanillaBlocks::WOOL();
-            if(method_exists($block,"setColor")){$block->setColor($color);}
-            return $block;
-        }
-        return VanillaBlocks::GOLD();
+        $block = VanillaBlocks::WOOL(); $block->setColor($color); return $block;
     }
     /** Coloured glass when the runtime exposes it; plain glass is the safe fallback. */
     private static function dyedGlass(DyeColor $color):Block{
-        if(method_exists(VanillaBlocks::class,"STAINED_GLASS")){
-            $block=VanillaBlocks::STAINED_GLASS();
-            if(method_exists($block,"setColor")){$block->setColor($color);}
-            return $block;
-        }
-        return VanillaBlocks::GLASS();
+        $block = VanillaBlocks::STAINED_GLASS(); $block->setColor($color); return $block;
     }
     /** Freestanding named sign. The text is best-effort: if the runtime sign-tile API differs, the sign stays blank and the build continues. */
     private function placeNamedSign(World $world,int $x,int $y,int $z,string $line1,string $line2):void{
-        if(!method_exists(VanillaBlocks::class,"OAK_SIGN")){return;}
-        $world->setBlockAt($x,$y,$z,VanillaBlocks::OAK_SIGN());
+                $world->setBlockAt($x,$y,$z,VanillaBlocks::OAK_SIGN());
         try{
             $tile=$world->getTileAt($x,$y,$z);
             if($tile instanceof Sign){
@@ -2341,7 +2332,7 @@ final class FactionCampaignService extends Task{
     private function reconcileAiFactionAgents() : void{
         $states=$this->agentStates();$now=time();
         $server=$this->plugin->getServer();
-        $tps=method_exists($server,"getTicksPerSecond")?(float)$server->getTicksPerSecond():20.0;
+        $tps=(float)$server->getTicksPerSecond();
         $fullNow=0;
         foreach($this->aiAgents as $roles){foreach($roles as $agent){if(($agent["npc"]??null) instanceof Human&&!$agent["npc"]->isClosed()){$fullNow++;}}}
         foreach($this->factions as $faction){
@@ -2943,7 +2934,7 @@ final class FactionCampaignService extends Task{
             }
             $cap=$this->world->getBlockAt($x,$y+3,$z);
             $capIsGlass=$cap->getTypeId()===VanillaBlocks::GLASS()->getTypeId();
-            if(!$capIsGlass && method_exists(VanillaBlocks::class,"STAINED_GLASS")){
+            if(!$capIsGlass){
                 $capIsGlass=$cap->getTypeId()===VanillaBlocks::STAINED_GLASS()->getTypeId();
             }
             if($capIsGlass){$this->world->setBlockAt($x,$y+3,$z,VanillaBlocks::AIR());}
@@ -3985,6 +3976,7 @@ final class FactionCampaignService extends Task{
         $this->despawnCompanions($uuid);
     }
     public function handleDeath(Player $player):void{$uuid=$player->getUniqueId()->toString();$s=$this->raidSessions[$uuid]??null;if($s===null){return;}foreach($s["defenders"] as $npc){if(!$npc->isClosed()){$npc->close();}}$this->pendingRestore[$uuid]=$s["snapshot"]??null;unset($this->raidSessions[$uuid]);}
+    /** @var array<array-key, mixed> */
     private array $pendingRestore=[];
     public function handleRespawn(Player $player):void{$uuid=$player->getUniqueId()->toString();$snapshot=$this->pendingRestore[$uuid]??null;if($snapshot!==null){unset($this->pendingRestore[$uuid]);$this->plugin->getScheduler()->scheduleDelayedTask(new \pocketmine\scheduler\ClosureTask(function()use($player,$snapshot):void{$snapshot->restore($player);}),2);}}
     /**
@@ -4192,6 +4184,7 @@ final class FactionCampaignService extends Task{
         $ux=$dx/$length;$uz=$dz/$length;$rx=-$uz;$rz=$ux;
         $perTeam=$isWar?10:2;
         $siege=[];
+        $battleX=($ax+$bx)/2.0;$battleZ=($az+$bz)/2.0;
         if($isWar){
             [$frontX,$frontZ,$rightX,$rightZ]=$this->getBaseFacing($fb);
             $campX=$bx+$frontX*14.0;$campZ=$bz+$frontZ*14.0;
@@ -4206,8 +4199,6 @@ final class FactionCampaignService extends Task{
                 "war_started"=>$this->tick
             ];
             $this->buildSiegeGate($siege);
-        }else{
-            $battleX=($ax+$bx)/2.0;$battleZ=($az+$bz)/2.0;
         }
         $units=[];
         // Event AI entity cap (2026-12-11, EventAiCap): a war fields 20
@@ -4217,7 +4208,7 @@ final class FactionCampaignService extends Task{
         // into a lagging server. The cap is per team so a degraded battle
         // stays balanced instead of filling one side first.
         $server = $this->plugin->getServer();
-        $tps = method_exists($server, "getTicksPerSecond") ? (float)$server->getTicksPerSecond() : 20.0;
+        $tps=(float)$server->getTicksPerSecond();
         $eventAiBudget = EventAiCap::budgetForTps($tps);
         if($eventAiBudget === 0){
             $this->plugin->getLogger()->info("Skirmish skipped: TPS " . $tps . " below the event AI cap floor.");

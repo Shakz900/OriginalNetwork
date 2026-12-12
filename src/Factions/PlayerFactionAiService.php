@@ -118,8 +118,8 @@ final class PlayerFactionAiService{
      */
     public const PLAYSTYLES = ["grinder", "eventer", "gambler", "trader", "saver", "spender"];
 
-    /** @var array{version: int, members: array<string, array<string, mixed>>, banners: array<string, array<string, mixed>>, helpCalls: array<int, array<string, mixed>>, nextHelpCallId: int, deliveries: array<string, array<int, array<string, mixed>>>, declines: array<string, int>, offers: array<string, array<int, array<string, mixed>>>, alliedResponders: array<int, array<string, mixed>>} */
-    private array $state = ["version" => 1, "members" => [], "banners" => [], "helpCalls" => [], "nextHelpCallId" => 1, "deliveries" => [], "declines" => [], "offers" => [], "alliedResponders" => []];
+    /** @var array{version: int, members: array<string, array<string, mixed>>, banners: array<string, array<string, mixed>>, helpCalls: array<int, array<string, mixed>>, nextHelpCallId: int, deliveries: array<string, array<int, array<string, mixed>>>, declines: array<string, int>, offers: array<string, array<int, array<string, mixed>>>, alliedResponders: array<int, array<string, mixed>>, jobs: array<string, array<string, mixed>>, errands: array<string, array<string, mixed>>} */
+    private array $state = ["version" => 1, "members" => [], "banners" => [], "helpCalls" => [], "nextHelpCallId" => 1, "deliveries" => [], "declines" => [], "offers" => [], "alliedResponders" => [], "jobs" => [], "errands" => []];
     /** @var array<string, \pocketmine\entity\Human> allied responder entities by index key */
     private array $alliedResponderEntities = [];
     private string $path;
@@ -142,7 +142,7 @@ final class PlayerFactionAiService{
         $decoded = json_decode((string)file_get_contents($this->path), true);
         if(!is_array($decoded) || ($decoded["version"] ?? null) !== 1 || !is_array($decoded["members"] ?? null)){
             @copy($this->path, $this->path . ".corrupt-" . time() . ".bak");
-            $this->state = ["version" => 1, "members" => [], "banners" => [], "helpCalls" => [], "nextHelpCallId" => 1, "deliveries" => [], "declines" => [], "offers" => [], "alliedResponders" => []];
+            $this->state = ["version" => 1, "members" => [], "banners" => [], "helpCalls" => [], "nextHelpCallId" => 1, "deliveries" => [], "declines" => [], "offers" => [], "alliedResponders" => [], "jobs" => [], "errands" => []];
             $this->save(); return;
         }
         $this->state = array_replace($this->state, $decoded);

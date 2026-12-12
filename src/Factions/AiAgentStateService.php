@@ -32,6 +32,7 @@ final class AiAgentStateService{
     public const TIER_CLIENT_ONLY="client_only";
     public const TIER_SIMULATED="simulated";
     public const RESPAWN_SECONDS=120;
+    /** @var array<array-key, mixed> */
     private array $state=["version"=>1,"agents"=>[]];
     public function __construct(private string $path){ $this->load(); }
     private function load():void{

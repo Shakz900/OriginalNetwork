@@ -18,6 +18,7 @@ use pocketmine\world\Position;
 use RuntimeException;
 
 final class FactionDiplomacyService implements Listener{
+    /** @var array<array-key, mixed> */
     private array $state = ["version" => 1, "relations" => [], "requests" => [], "homes" => [], "focus" => []];
     private string $path;
     /** UUIDs currently carrying the focus highlight (in-memory only). */

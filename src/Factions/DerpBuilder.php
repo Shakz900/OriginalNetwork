@@ -164,34 +164,26 @@ final class DerpBuilder{
     public static function resolveBlock(string $key): \pocketmine\block\Block{
         if(str_starts_with($key, "glass:")){
             // Same palette + guard pattern as FactionCampaignService::dyedGlass.
-            if(method_exists(VanillaBlocks::class, "STAINED_GLASS")){
-                $block = VanillaBlocks::STAINED_GLASS();
-                if(method_exists($block, "setColor")){ $block->setColor(self::paletteColor((int)substr($key, 6))); }
-                return $block;
-            }
-            return VanillaBlocks::GLASS();
+            $block = VanillaBlocks::STAINED_GLASS();
+            $block->setColor(self::paletteColor((int)substr($key, 6)));
+            return $block;
         }
         if(str_starts_with($key, "wool:")){
             // Same palette + guard pattern as FactionCampaignService::dyedWool.
-            if(method_exists(VanillaBlocks::class, "WOOL")){
-                $block = VanillaBlocks::WOOL();
-                if(method_exists($block, "setColor")){ $block->setColor(self::paletteColor((int)substr($key, 5))); }
-                return $block;
-            }
-            return VanillaBlocks::GOLD();
+            $block = VanillaBlocks::WOOL();
+            $block->setColor(self::paletteColor((int)substr($key, 5)));
+            return $block;
         }
         return match($key){
             "obsidian" => VanillaBlocks::OBSIDIAN(),
             "water" => VanillaBlocks::WATER(),
             "cobweb" => VanillaBlocks::COBWEB(),
-            "sign" => method_exists(VanillaBlocks::class, "OAK_SIGN") ? VanillaBlocks::OAK_SIGN() : VanillaBlocks::AIR(),
+            "sign" => VanillaBlocks::OAK_SIGN(),
             // Tripwire (string) and open fence gates are the visible
             // obstacle layers; if the server API lacks them, fall back to
             // cobweb / iron bars so the layer still exists physically.
-            "tripwire" => method_exists(VanillaBlocks::class, "TRIPWIRE") ? VanillaBlocks::TRIPWIRE() : VanillaBlocks::COBWEB(),
-            "fence_gate_open" => method_exists(VanillaBlocks::class, "OAK_FENCE_GATE")
-                ? VanillaBlocks::OAK_FENCE_GATE()->setOpen(true)
-                : VanillaBlocks::IRON_BARS(),
+            "tripwire" => VanillaBlocks::TRIPWIRE(),
+            "fence_gate_open" => VanillaBlocks::OAK_FENCE_GATE()->setOpen(true),
             default => VanillaBlocks::AIR(),
         };
     }

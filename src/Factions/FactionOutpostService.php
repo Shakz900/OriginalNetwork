@@ -29,9 +29,11 @@ use RuntimeException;
  * factions.outpost_tier ("trainee" default) and switchable via setTier().
  */
 final class FactionOutpostService extends Task{
+    /** @var array<array-key, mixed> */
     private array $state = ["version" => 1, "outposts" => [], "progress" => [], "tiered" => ["tier" => "trainee", "owner" => "", "progress" => 0.0, "paid_at" => 0, "last_tick" => 0, "deathbans" => []]];
     private string $path;
     private int $ticks = 0;
+    /** @var array<array-key, mixed> */
     private array $points = [];
     /** Live tiered-outpost monsters (entity objects, pruned when dead/closed). */
     private array $tieredMonsters = [];

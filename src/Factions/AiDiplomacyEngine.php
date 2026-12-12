@@ -34,13 +34,53 @@ final class AiDiplomacyEngine{
             default=>"decline",
         };
     }
-    /** Should we abandon/betray an existing ally? Only when value collapsed AND personality permits. */
-    public static function abandonDecision(array $traits,float $allianceValue,int $allyWeakness,int $lootOpportunity) : array{
-        $temptation=($traits["betrayal_willingness"]??0.3)*60+min(30,$lootOpportunity/5000)+$allyWeakness*0.3;
-        $loyalty=($traits["loyalty"]??0.5)*70+max(0.0,$allianceValue);
-        $action=$temptation>$loyalty+35?"betray":($allianceValue<5?"abandon":"support");
+    /**
+     * Should we abandon/betray an existing ally? (2026-12-12 betrayal
+     * pass.) Diagnosis of zero betrayals: the only live caller passed
+     * loot=0 and theirBetrayals=0 hardcoded, alliance value almost
+     * never fell below the betray gate, and the sim never re-evaluated
+     * alliances at all — betrayal was structurally near-impossible,
+     * not merely rare. Now every term is a real input:
+     *  - relationship deterioration: allianceValue + opinion + their
+     *    past betrayals of us;
+     *  - incentive: believed loot (intel estimate only, 0 when
+     *    unknown — never omniscient), ally weakness, our desperation;
+     *  - risk/loyalty: loyalty trait, shared enemies, alliance age,
+     *    positive opinion, ally relative strength (retaliation risk).
+     * Betrayal additionally REQUIRES a deteriorated relationship
+     * (value < 10 and opinion < 15): a contented ally is never
+     * betrayed for loot alone, and a stable run with zero betrayals
+     * is a correct outcome, not a quota to fill. No randomness here.
+     * $context: opinion, shared_enemies, alliance_age_days,
+     * their_betrayals, desperation (0..1), ally_strength_ratio.
+     */
+    public static function abandonDecision(array $traits,float $allianceValue,int $allyWeakness,int $lootOpportunity,array $context=[]) : array{
+        $opinion=(float)($context["opinion"]??0.0);
+        $shared=(int)($context["shared_enemies"]??0);
+        $ageDays=(float)($context["alliance_age_days"]??0.0);
+        $theirBetrayals=(int)($context["their_betrayals"]??0);
+        $desperation=max(0.0,min(1.0,(float)($context["desperation"]??0.0)));
+        $ratio=(float)($context["ally_strength_ratio"]??1.0);
+        $temptation=($traits["betrayal_willingness"]??0.3)*55
+            +min(25.0,$lootOpportunity/8000.0)
+            +max(0,min(100,$allyWeakness))*0.25
+            +$desperation*20.0
+            +max(0.0,-$opinion)*0.35
+            +$theirBetrayals*12.0;
+        $loyalty=($traits["loyalty"]??0.5)*80
+            +max(0.0,$allianceValue)*0.8
+            +$shared*8.0
+            +min(20.0,$ageDays*1.5)
+            +max(0.0,$opinion)*0.25
+            +min(25.0,max(0.0,$ratio-0.7)*30.0)*(0.5+($traits["caution"]??0.5));
+        $deteriorated=$allianceValue<10.0 && $opinion<15.0;
+        $action=($deteriorated && $temptation>$loyalty+35.0)?"betray"
+            :($allianceValue<5?"abandon":"support");
         return ["action"=>$action,"temptation"=>round($temptation,1),"loyalty"=>round($loyalty,1),
-            "explanation"=>ucfirst($action).": temptation ".round($temptation,1)." vs loyalty ".round($loyalty,1).", alliance value ".round($allianceValue,1)."."];
+            "explanation"=>ucfirst($action).": temptation ".round($temptation,1)." vs loyalty ".round($loyalty,1)
+                .", alliance value ".round($allianceValue,1).", opinion ".round($opinion,1)
+                .", loot believed $".number_format($lootOpportunity).", desperation ".round($desperation,2)
+                .", shared enemies ".$shared.", alliance age ".round($ageDays,1)."d."];
     }
     /** Peace terms after a war: reparations scaled by damage + greed/diplomacy. */
     public static function peaceTerms(array $traits,int $damageDone,int $winnerVault) : array{

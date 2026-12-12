@@ -224,9 +224,18 @@ final class AiProductionService{
      * already holds 2+ of the item) or the market pays well above base
      * value. Returns "keep" or "sell".
      */
-    public static function keepOrSell(string $item, int $heldCount, float $avgGearTier, float $targetTier, ?int $marketPrice, int $baseValue) : string{
+    public static function keepOrSell(string $item, int $heldCount, float $avgGearTier, float $targetTier, ?int $marketPrice, int $baseValue, float $demandIndex = 0.0) : string{
         if($heldCount >= 2 && $avgGearTier >= $targetTier){ return "sell"; }
         if($marketPrice !== null && $marketPrice >= (int)round($baseValue * 1.5)){ return "sell"; }
+        // Real demand at a fair price: sell even below gear target —
+        // the income funds the next gear piece; hoarding surplus into
+        // a hot market starved faction earning (economy pass). A very
+        // under-geared faction still keeps its first pieces.
+        if($demandIndex >= 1.0 && $marketPrice !== null && $marketPrice >= (int)round($baseValue * 0.95) && $avgGearTier >= 1.5){ return "sell"; }
+        // Surplus produced for sale at a genuinely profitable price
+        // sells even cold — otherwise no listing ever bootstraps
+        // demand and earning stalls at zero.
+        if($marketPrice !== null && $marketPrice >= (int)round($baseValue * 1.1) && $avgGearTier >= 1.0){ return "sell"; }
         if($avgGearTier < $targetTier){ return "keep"; }
         if($marketPrice !== null && $marketPrice < $baseValue){ return "keep"; }
         return $heldCount === 0 ? "keep" : "sell";
@@ -388,6 +397,34 @@ final class AiProductionService{
             $costs[$map[$res]] = ($costs[$map[$res]] ?? 0) + (int)$need;
         }
         return $costs;
+    }
+
+    /**
+     * Expected margin score for producing $recipeId for sale: demand-
+     * adjusted market value of the output minus input opportunity cost
+     * (reference prices). Player demand steers WHICH recipe a faction
+     * runs, not just its price. Pure; $recordedPrices/$demand keyed by
+     * SocialGraphService::marketKey.
+     */
+    public static function recipeMarginScore(string $recipeId, array $recordedPrices, array $demand) : float{
+        $recipe = self::RECIPES[$recipeId] ?? null;
+        if($recipe === null){ return -INF; }
+        $key = SocialGraphService::marketKey((string)$recipe["output"]);
+        $unit = (int)($recordedPrices[$key] ?? $recipe["value"]);
+        $d = (float)($demand[$key] ?? 0.0);
+        $factor = $d <= 0.05 ? 0.92 : min(1.35, 0.98 + $d * 0.14);
+        $revenue = $unit * $factor * (int)$recipe["outputCount"] * 0.95; // after 5% AH fee
+        $inputCost = 0.0;
+        // Opportunity cost of inputs at their own recipe unit values
+        // (diamond 100, iron ingot 10, gold ingot 20, ores half that),
+        // market ingredients at reference price.
+        $unitValues = ["diamond" => 100, "iron_ingot" => 10, "gold_ingot" => 20,
+            "diamond_ore" => 50, "iron_ore" => 5, "gold_ore" => 10,
+            "diamond_chestplate" => 900];
+        foreach($recipe["inputs"] as $res => $need){
+            $inputCost += (int)$need * (int)($unitValues[$res] ?? self::INGREDIENT_SOURCES[$res]["reference_price"] ?? 0);
+        }
+        return round($revenue - $inputCost, 2);
     }
 
     /** Production-stockpile view of a director stockpile, 1:1, no multipliers. */

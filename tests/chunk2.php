@@ -187,7 +187,8 @@ check($prod->gather("poor", "iron_ore", 999999) === 10000 - 52, "production: gat
 $prod->setFactionState("capped", 0, ["iron_ore" => 9999]);
 check($prod->gather("capped", "iron_ore", 500) === 1, "production: stockpile caps at 10,000 per resource");
 check(AiProductionService::keepOrSell("diamond_sword", 3, 5.0, 4.0, 900, 500) === "sell", "production: surplus gear above base value is sold");
-check(AiProductionService::keepOrSell("diamond_sword", 0, 2.0, 4.0, 600, 500) === "keep", "production: gear the faction still needs is kept when the market does not pay well above value");
+check(AiProductionService::keepOrSell("diamond_sword", 0, 2.0, 4.0, 520, 500) === "keep", "production: gear the faction still needs is kept when the market does not pay well above value");
+check(AiProductionService::keepOrSell("diamond_sword", 0, 2.0, 4.0, 600, 500) === "sell", "production: profitable surplus (1.2x base) sells even below gear target — income funds next piece (economy pass)");
 check(AiProductionService::keepOrSell("diamond_sword", 1, 5.0, 4.0, 100, 500) === "keep", "production: a below-value market price keeps the item");
 $payload = AiProductionService::ahListingPayload("nebulakings", $made, 600);
 check($payload["productionId"] === $made["productionId"] && $payload["price"] === 600, "production: AH listing payload carries the production id");

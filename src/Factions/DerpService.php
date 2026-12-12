@@ -265,7 +265,7 @@ final class DerpService{
     /** Current server TPS (20.0 when the server API does not report it). */
     private function tps() : float{
         $server = $this->plugin->getServer();
-        return method_exists($server, "getTicksPerSecond") ? (float)$server->getTicksPerSecond() : 20.0;
+        return (float)$server->getTicksPerSecond();
     }
 
     /** TPS guard with hysteresis: a worse mode must persist 10s before it applies. */
@@ -433,7 +433,7 @@ final class DerpService{
     /** Skirmish enemy: the owner's scout target, else the nearest other derp faction. */
     private function pickSkirmishEnemy(string $factionId): string{
         $director = $this->plugin->getAiFactionDirector();
-        $state = method_exists($director, "getFactionState") ? $director->getFactionState($factionId) : [];
+        $state = $director->getFactionState($factionId);
         $target = (string)($state["scout_target"] ?? "");
         if($target !== "" && $target !== $factionId){ return $target; }
         $factions = $this->plugin->getFactionCampaign()->getFactions();

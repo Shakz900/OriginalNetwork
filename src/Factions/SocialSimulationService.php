@@ -14,9 +14,12 @@ use RuntimeException;
  */
 final class SocialSimulationService{
     private string $path;
+    /** @var array<array-key, mixed> */
     private array $data = [];
     private int $lastGlobalThread = 0;
+    /** @var array<array-key, mixed> */
     private array $lastReplyByPlayer = [];
+    /** @var array<array-key, mixed> */
     private array $personalities = [
         ["name"=>"VaultKing","style"=>"merchant","lines"=>["blaze spawner still available?","price is firm unless you buy two","need a trusted mm for this one"]],
         ["name"=>"ToxicVex","style"=>"trash-talk","lines"=>["you lot went quiet after that fight","say it with your chest in warzone","that base is not holding till reset"]],

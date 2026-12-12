@@ -13,6 +13,7 @@ final class FactionService{
     /** Single default member cap: config has no factions.maximum-members key, so both join paths must agree. Wiki gives no max-member number. */
     private const DEFAULT_MAX_MEMBERS = 15;
 
+    /** @var array<array-key, mixed> */
     private array $pendingInvites = [];
 
     public function __construct(private Main $plugin){}

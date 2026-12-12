@@ -220,6 +220,7 @@ final class Main extends PluginBase{
     private CosmicEnchantService $cosmicEnchantService;
     private CosmicSummonService $cosmicSummons;
     private CosmicGSetProcListener $gsetProcListener;
+    /** @var array<array-key, mixed> */
     private array $cosmicCatalog = [];
     private FactionService $factions;
     private FactionRecruitmentService $factionRecruitment;
@@ -523,6 +524,11 @@ final class Main extends PluginBase{
             // at most once per 5 minutes per player (SpawnLifeService caps it).
             $this->spawnLife = new SpawnLifeService($this);
             $this->getScheduler()->scheduleRepeatingTask($this->spawnLife, SpawnLifeService::PERIOD_TICKS);
+            // Pathfinding budget resets every tick (2.5ms / 6 routes,
+            // TPS-scaled) — see PathfindingBudget.
+            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(SafeTick::wrap(function() : void{
+                \Network\Core\Bots\PathfindingBudget::beginTick($this->getServer()->getTick(), $this->getServer()->getTicksPerSecond());
+            }, $safeLog, "pathfindingBudget")), 1);
             $this->getScheduler()->scheduleRepeatingTask($this->factionCampaign, 1);
             $this->milestones = new MilestoneService($this->getDataFolder() . "milestones.json");
             $this->endService = new EndService($this, $this->milestones);
@@ -1160,7 +1166,7 @@ final class Main extends PluginBase{
                 $recorded = $itemName !== "" ? $this->socialGraph?->recordedPrice($itemName) : null;
                 if($recorded === null || $recorded < 1){ continue; }
                 if(!str_starts_with($seller, "faction:") && !AiProductionService::willTradeWith($prodMem->playerMemory($factionId, $seller))){ continue; }
-                if(\Network\Core\Factions\AiFactionPersonality::marketDecision($factionId, $vault, $price, $recorded) !== "buy"){ continue; }
+                if(\Network\Core\Factions\AiFactionPersonality::marketDecision($factionId, $vault, $price, $recorded, $this->socialGraph?->demandIndex($itemName, $now) ?? 0.0) !== "buy"){ continue; }
                 $discount = max(0, $recorded - $price);
                 $confidence = min(0.95, 0.5 + ($recorded > 0 ? $discount / $recorded : 0.0));
                 if(\Network\Core\Factions\AiFactionBrain::expectedValue($confidence, $discount, $price) <= 0.0){ continue; }
@@ -1194,12 +1200,27 @@ final class Main extends PluginBase{
         if(!$this->aiSchedule->listingEligible($factionId, $now)){ return; }
         $reserve = AiScheduleService::reserveFor($factionId, (string)($director->getFactionState($factionId)["goal"] ?? "grind"));
         $stockpile = $director->getStockpile($factionId);
-        $recipeChosen = null; $costsChosen = null;
+        // Recipe choice by expected margin under LIVE demand (player
+        // purchases steer production), personality order as tiebreak.
+        // Only surplus-affordable recipes compete; a negative-margin
+        // recipe is not run for sale at all.
+        $recipeChosen = null; $costsChosen = null; $bestScore = null;
+        $recordedPrices = []; $demandByItem = [];
+        foreach(AiProductionService::RECIPES as $r){
+            $out = (string)$r["output"];
+            $rp = $this->socialGraph?->recordedPrice($out);
+            if($rp !== null){ $recordedPrices[\Network\Core\Factions\SocialGraphService::marketKey($out)] = $rp; }
+            $demandByItem[\Network\Core\Factions\SocialGraphService::marketKey($out)] = $this->socialGraph?->demandIndex($out, $now) ?? 0.0;
+        }
         foreach(\Network\Core\Factions\AiFactionPersonality::economicProfile($factionId)["recipe_order"] as $recipe){
             $costs = AiProductionService::directorCosts($recipe);
             if($costs === null){ continue; }
             if(!AiScheduleService::canSpendSurplus($stockpile, $costs, $reserve)){ continue; }
-            $recipeChosen = $recipe; $costsChosen = $costs; break;
+            $score = AiProductionService::recipeMarginScore($recipe, $recordedPrices, $demandByItem);
+            if($score <= 0){ continue; }
+            if($bestScore === null || $score > $bestScore + 1.0){
+                $bestScore = $score; $recipeChosen = $recipe; $costsChosen = $costs;
+            }
         }
         if($recipeChosen === null || $costsChosen === null){ return; }
         if(!$this->aiSchedule->claim($factionId, "produce", $now)){ return; }
@@ -1228,11 +1249,18 @@ final class Main extends PluginBase{
         // Market price is the RECORDED price when the living-world graph
         // has one (a rich buy inflates it; production shifts toward what
         // is now valuable). Otherwise the 1.5x base-value default.
-        $marketPrice = $this->socialGraph?->recordedPrice($itemName) ?? (int)round($value * \Network\Core\Factions\AiFactionPersonality::economicProfile($factionId)["sell_markup"]);
+        $recordedPrice = $this->socialGraph?->recordedPrice($itemName);
+        $demand = $this->socialGraph?->demandIndex($itemName, $now) ?? 0.0;
+        // Demand adjustment OR personality markup, never both stacked
+        // (stacking priced AI listings ~25% over recorded and no
+        // player/AI buyer would touch them).
+        $baseAsk = $recordedPrice ?? (int)round($value * \Network\Core\Factions\AiFactionPersonality::economicProfile($factionId)["sell_markup"]);
+        $marketPrice = $this->socialGraph !== null
+            ? $this->socialGraph->demandAdjustedPrice($itemName, $baseAsk, $now) : $baseAsk;
         // Real roster gear tier (Stage D) — was hardcoded 2.0, which
         // made keep/sell blind to actual progression.
         $avgTier = $this->factionCampaign->averageGearTier($factionId);
-        $decision = AiProductionService::keepOrSell($itemName, 0, $avgTier, 4.0, $marketPrice, $value);
+        $decision = AiProductionService::keepOrSell($itemName, 0, $avgTier, 4.0, $marketPrice, $value, $demand);
         if($decision !== "sell"){
             // Kept gear is issued to the weakest member: production
             // becomes real gear progression, not a vanished item.

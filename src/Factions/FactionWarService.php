@@ -12,6 +12,7 @@ use pocketmine\player\Player;
 use RuntimeException;
 
 final class FactionWarService implements Listener{
+    /** @var array<array-key, mixed> */
     private array $state = ["version" => 1, "stats" => [], "recent_kills" => []];
     private string $path;
 

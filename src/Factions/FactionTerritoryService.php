@@ -13,6 +13,7 @@ use pocketmine\player\Player;
 use RuntimeException;
 
 final class FactionTerritoryService implements Listener{
+    /** @var array<array-key, mixed> */
     private array $state = ["version" => 1, "claims" => [], "power" => [], "wealth" => [], "points" => [], "last_breach" => [], "last_ftop_payout" => 0, "last_ftop_weekly_payout" => 0, "base_floor_y" => [], "eotw" => ["stage" => 0, "next_tick" => 0, "frozen_top" => false]];
     private string $path;
 

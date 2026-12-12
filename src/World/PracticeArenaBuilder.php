@@ -11,12 +11,7 @@ final class PracticeArenaBuilder{
     private static array $built=[];
     /** Coloured glass when the runtime exposes it; plain glass is the safe fallback. */
     private static function dyedGlass(DyeColor $color):Block{
-        if(method_exists(VanillaBlocks::class,"STAINED_GLASS")){
-            $block=VanillaBlocks::STAINED_GLASS();
-            if(method_exists($block,"setColor")){$block->setColor($color);}
-            return $block;
-        }
-        return VanillaBlocks::GLASS();
+        $block = VanillaBlocks::STAINED_GLASS(); $block->setColor($color); return $block;
     }
     public static function buildPractice(World $world):Position{
         $spawn=$world->getSafeSpawn();$cx=(int)floor($spawn->x);$cz=(int)floor($spawn->z);$floor=(int)floor($spawn->y)-1;

@@ -120,9 +120,7 @@ final class SpawnNpcService{
             // Stationary shopkeeper-style NPCs: never wander, never fall off
             // the spaceship (the wiki changelog records the real Sweeper
             // falling into the warzone as a bug).
-            if(method_exists($npc, "setImmobile")){
-                $npc->setImmobile(true);
-            }
+            $npc->setImmobile(true);
             $npc->spawnToAll();
             $this->spawned[$role] = $npc;
             self::$rolesByRuntimeId[$npc->getId()] = $role;

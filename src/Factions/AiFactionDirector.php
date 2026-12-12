@@ -15,6 +15,7 @@ use RuntimeException;
  */
 final class AiFactionDirector{
     private string $path;
+    /** @var array<array-key, mixed> */
     private array $state = ["version"=>1,"factions"=>[],"active_wars"=>[],"relations"=>[],"campaigns"=>[],"last_diplomacy"=>0];
 
     private StrategicAiGateway $aiGateway;
@@ -413,12 +414,34 @@ final class AiFactionDirector{
                 $opinion=$graph!==null?$graph->opinionOf($aid,$bid,$now):0.0;
                 $allyEst=$this->plugin->getAiIntel()->estimateStrength($aid,$bid,$now);
                 $allyStrength=$allyEst!==null?$allyEst["strength"]:150.0;
-                $eval=AiDiplomacyEngine::allianceValue(AiFactionPersonality::traits($aid),$opinion,$shared,$allyStrength,count($a["members"])*10+(int)($a["power"]??0),0);
-                $decision=AiDiplomacyEngine::abandonDecision(AiFactionPersonality::traits($aid),$eval["value"],max(0,(int)round(100-$allyStrength/3)),0);
+                $ourStrength=count($a["members"])*10+(int)($a["power"]??0);
+                // Real betrayal inputs (was loot=0/theirBetrayals=0
+                // hardcoded): believed loot from intel only (unknown
+                // stockpile = 0, never server truth), past betrayals
+                // from the social graph, alliance age from the
+                // relation record, desperation from our real vault.
+                $knowledge=$this->plugin->getAiIntel()->knowledge($aid,$bid,$now);
+                $loot=0;
+                if(is_array($knowledge["stockpile_est"]??null)){
+                    foreach($knowledge["stockpile_est"] as $amt){ $loot+=(int)$amt*40; }
+                }elseif(is_numeric($knowledge["stockpile_est"]??null)){
+                    $loot=(int)$knowledge["stockpile_est"]*40;
+                }
+                $theirBetrayals=$graph!==null?(int)($graph->relationship($aid,$bid)["betrayals"]??0):0;
+                $since=(int)($this->state["relations"][$this->relationKey($aid,$bid)]["since"]??$now);
+                $vault=$this->plugin->getFactionCampaign()->factionVault($aid);
+                $desperation=$vault<5000?1.0:($vault<15000?0.6:($vault<30000?0.3:0.0));
+                $eval=AiDiplomacyEngine::allianceValue(AiFactionPersonality::traits($aid),$opinion,$shared,$allyStrength,$ourStrength,$theirBetrayals);
+                $weakness=(int)round(max(0.0,min(100.0,100.0-($allyStrength/max(1.0,(float)$ourStrength))*60.0)));
+                $decision=AiDiplomacyEngine::abandonDecision(AiFactionPersonality::traits($aid),$eval["value"],$weakness,$loot,[
+                    "opinion"=>$opinion,"shared_enemies"=>$shared,
+                    "alliance_age_days"=>max(0.0,($now-$since)/86400.0),
+                    "their_betrayals"=>$theirBetrayals,"desperation"=>$desperation,
+                    "ally_strength_ratio"=>$allyStrength/max(1.0,(float)$ourStrength)]);
                 if($decision["action"]==="abandon"&&$eval["value"]<5){
                     $this->setRelation($aid,$bid,"neutral","alliance re-evaluated: ".$eval["explanation"]);
                     $this->plugin->getHistory()->record("ai_alliance_lapsed",$aid,$bid,$aid,$a["name"]." let its alliance with ".$b["name"]." lapse — ".$eval["explanation"],3);
-                }elseif($decision["action"]==="betray"&&$eval["value"]<0){
+                }elseif($decision["action"]==="betray"){
                     $this->setRelation($aid,$bid,"enemy","betrayal: ".$decision["explanation"]);
                     $graph?->recordContextual($bid,$aid,"betrayal","witnessed",0,$now,"alliance betrayed");
                     $graph?->recordBetrayal($aid,$bid,$now);
@@ -957,7 +980,7 @@ final class AiFactionDirector{
             }elseif($plan["action"]==="hire_mercenaries"){
                 $mercs=$this->plugin->getMercenaries();
                 $cost=$mercs!==null?MercenaryService::totalCost("grunt",1):null;
-                if($mercs!==null && $cost!==null && $cost<=$plan["budget"] && $campaign->adjustFactionVault($id,-$cost)){
+                if($mercs!==null && $cost!==null && $cost<=$plan["budget"] && AiFactionPersonality::canAffordDiscretionary($id,$vault,$cost,0.25) && $campaign->adjustFactionVault($id,-$cost)){
                     $cid=$mercs->hire($id,"grunt",1,$id,$now);
                     if($cid>0){
                         $this->plugin->getHistory()->record("ai_retaliation_mercenary",$id,$subject,$id,
@@ -1079,7 +1102,7 @@ final class AiFactionDirector{
             foreach($existing as $c){if((string)$c["target"]===$targetId){$contract=$c;break;}}
             if($contract===null){
                 $cost=SpyService::costFor(SpyService::KIND_SCOUT)??25000;
-                if($campaign->factionVault($id)<$cost*2){continue;}
+                if(!AiFactionPersonality::canAffordDiscretionary($id,$campaign->factionVault($id),$cost,0.20)){continue;}
                 if(!$campaign->adjustFactionVault($id,-$cost)){continue;}
                 $cid=$spies->startContract($id,$targetId,SpyService::KIND_SCOUT,$now);
                 if($cid<=0){$campaign->adjustFactionVault($id,$cost);continue;}

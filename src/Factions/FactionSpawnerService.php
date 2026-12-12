@@ -122,6 +122,7 @@ final class FactionSpawnerService extends Task{
         return $found;
     }
 
+    /** @var array<array-key, mixed> */
     private array $state = ["version" => 1, "spawners" => []];
     private string $path;
     private int $ticks = 0;

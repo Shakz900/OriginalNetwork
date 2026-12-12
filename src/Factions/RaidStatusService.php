@@ -33,7 +33,7 @@ use RuntimeException;
 final class RaidStatusService{
     public const DURATION_SECONDS = 900; // 15 minutes
 
-    /** @var array{version: int, statuses: array<string, array<string, mixed>>} */
+    /** @var array{version: int, statuses: array<string, array<string, mixed>>, spawn_on_join: array<string, int>} */
     private array $state = ["version" => 1, "statuses" => [], "spawn_on_join" => []];
     private string $path;
 

@@ -399,9 +399,9 @@ final class CannoningService implements Listener{
     private function applySelectiveBlast(\pocketmine\world\World $world, Vector3 $centre, string $type) : void{
         $radius = (int)ceil(CustomTntRegistry::radius($type));
         $cx = (int)floor($centre->x); $cy = (int)floor($centre->y); $cz = (int)floor($centre->z);
-        $spawnerId = method_exists(VanillaBlocks::class, "MONSTER_SPAWNER") ? VanillaBlocks::MONSTER_SPAWNER()->getTypeId() : -1;
+        $spawnerId = VanillaBlocks::MONSTER_SPAWNER()->getTypeId();
         $gravityIds = [VanillaBlocks::SAND()->getTypeId(), VanillaBlocks::GRAVEL()->getTypeId()];
-        if(method_exists(VanillaBlocks::class, "RED_SAND")){ $gravityIds[] = VanillaBlocks::RED_SAND()->getTypeId(); }
+        $gravityIds[] = VanillaBlocks::RED_SAND()->getTypeId();
         for($x = $cx - $radius; $x <= $cx + $radius; ++$x){
             for($y = $cy - $radius; $y <= $cy + $radius; ++$y){
                 for($z = $cz - $radius; $z <= $cz + $radius; ++$z){

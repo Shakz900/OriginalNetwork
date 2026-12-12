@@ -12,7 +12,7 @@ use pocketmine\player\Player;
 final class VirtualGlass{
     public static function pane(DyeColor $color, string $name, array $lore = []) : Item{
         $pane = VanillaBlocks::STAINED_GLASS_PANE();
-        if(method_exists($pane, "setColor")){ $pane->setColor($color); }
+        $pane->setColor($color);
         $item = $pane->asItem();
         $item->setCustomName($name);
         if($lore !== []){ $item->setLore($lore); }

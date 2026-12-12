@@ -109,6 +109,7 @@ final class EndService extends Task{
     private bool $islandBuilt = false;
     /** Entry/exit portal bounds (EndPortalRules format) once built, else null. */
     private ?array $entryPortalBounds = null;
+    /** @var array<array-key, mixed> */
     private ?array $exitPortalBounds = null;
     private bool $spawnPortalBuilt = false;
     private ?Human $dragon = null;
@@ -209,10 +210,8 @@ final class EndService extends Task{
         // End mob spawner (wiki: the End is built for grinding; killing End
         // monsters shortens the End Envoy timer). A real monster-spawner
         // block anchors EndMobSpawnerService, which spawns the mobs around it.
-        if(method_exists(VanillaBlocks::class, "MONSTER_SPAWNER")){
-            $world->setBlockAt($cx + 10, $y + 1, $cz, VanillaBlocks::MONSTER_SPAWNER());
-            $this->placeNamedSign($world, $cx + 10, $y + 2, $cz + 1, "END SPAWNER", "Slay mobs, speed the Envoy");
-        }
+        $world->setBlockAt($cx + 10, $y + 1, $cz, VanillaBlocks::MONSTER_SPAWNER());
+        $this->placeNamedSign($world, $cx + 10, $y + 2, $cz + 1, "END SPAWNER", "Slay mobs, speed the Envoy");
         // Titan Altar (wiki: the End is home to the Titan Altar): obsidian
         // platform with gold corners, east of the pedestal.
         $ax = $cx + 15;
@@ -245,8 +244,7 @@ final class EndService extends Task{
     }
 
     private function placeNamedSign(World $world, int $x, int $y, int $z, string $line1, string $line2) : void{
-        if(!method_exists(VanillaBlocks::class, "OAK_SIGN")){ return; }
-        $world->setBlockAt($x, $y, $z, VanillaBlocks::OAK_SIGN());
+                $world->setBlockAt($x, $y, $z, VanillaBlocks::OAK_SIGN());
         try{
             $tile = $world->getTileAt($x, $y, $z);
             if($tile instanceof Sign){
@@ -263,13 +261,7 @@ final class EndService extends Task{
      * the bounds listener), else obsidian as a last resort.
      */
     private static function portalBlock() : \pocketmine\block\Block{
-        if(method_exists(VanillaBlocks::class, "END_PORTAL")){
-            return VanillaBlocks::END_PORTAL();
-        }
-        if(method_exists(VanillaBlocks::class, "NETHER_PORTAL")){
-            return VanillaBlocks::NETHER_PORTAL();
-        }
-        return VanillaBlocks::OBSIDIAN();
+        return VanillaBlocks::END_PORTAL();
     }
 
     /**
