@@ -503,11 +503,25 @@ final class CosmicEnchantItemCodec{
         $armorPiece = self::armorPieceOf($item);
         $dyed = $armorPiece !== null && self::isDyedLeather($item);
         $item->setLore(array_merge(self::buildGearLore($item->getLore(), $vanilla, $enchantments, $tiers, $effectiveFlavour, $armorPiece, $dyed), self::trailerLines($item)));
+        $count = count($enchantments);
         if($storedName !== null){
-            $count = count($enchantments);
-            $item->setCustomName(CosmicLoreRules::NAME_COLOR . CosmicLoreRules::stripCodes($storedName) . ($count > 0 ? CosmicLoreRules::countSuffix($count) : ""));
+            $item->setCustomName(CosmicLoreRules::gearName($storedName, $count));
+        }elseif($count > 0 && ($armorPiece !== null || self::isWeapon($item))){
+            // Gear renaming for all gear (Checkpoint 2.1): plain gear
+            // that gains enchants gets gold name + [count] too, keeping
+            // any player-chosen base name.
+            $base = $item->hasCustomName() ? $item->getCustomName() : (method_exists($item, "getVanillaName") ? $item->getVanillaName() : $item->getName());
+            $item->setCustomName(CosmicLoreRules::gearName($base, $count));
         }
         return self::writeEnchantsNbt($item, $enchantments);
+    }
+
+    public static function isWeapon(Item $item) : bool{
+        $name = strtolower(method_exists($item, "getVanillaName") ? $item->getVanillaName() : $item->getName());
+        foreach(["sword", "axe", "bow"] as $kind){
+            if(str_contains($name, $kind)){ return true; }
+        }
+        return false;
     }
 
     /** Armour piece kind from the item type name, or null. */

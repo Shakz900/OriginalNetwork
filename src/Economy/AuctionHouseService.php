@@ -144,6 +144,7 @@ final class AuctionHouseService{
             "seller_uuid" => $uuid,
             "seller_name" => $player->getName(),
             "item" => ItemCodec::encode($item),
+            "item_name" => $name,
             "price" => $price,
             "created_at" => $now,
             "expires_at" => $now + self::EXPIRY_SECONDS,
@@ -176,6 +177,7 @@ final class AuctionHouseService{
             "seller_uuid" => $sellerKey,
             "seller_name" => $factionName . " (AI Faction)",
             "item" => ItemCodec::encode($item),
+            "item_name" => $item->getName(),
             "price" => $price,
             "created_at" => $now,
             "expires_at" => $now + self::EXPIRY_SECONDS,
@@ -295,6 +297,61 @@ final class AuctionHouseService{
                 $seller->sendMessage("§6§lAUCTION HOUSE §r§aYour §f" . $item->getName() . " §asold for §f$" . number_format($price) . " §7(fee $" . number_format($fee) . ", you received $" . number_format($proceeds) . ")§a.");
             }
         }
+    }
+
+    /**
+     * AI faction buys a listing (Checkpoint 2.1 marketplace): same
+     * settlement as buy() — vault debited, seller credited minus 5%
+     * fee, item delivered exactly once (faction gear chest). Refuses
+     * own listings and unaffordable prices; any failure refunds and
+     * restores the listing, so money/items can never duplicate.
+     */
+    public function buyForFaction(string $factionId, int $id) : bool{
+        $this->sweepExpired();
+        $listing = $this->state["listings"][$id] ?? null;
+        if($listing === null){ return false; }
+        $price = (int)($listing["price"] ?? 0);
+        $sellerUuid = (string)($listing["seller_uuid"] ?? "");
+        if($price < 1 || $sellerUuid === "faction:" . $factionId){ return false; }
+        $item = ItemCodec::decode($listing["item"] ?? null);
+        if($item === null){ unset($this->state["listings"][$id]); $this->save(); return false; }
+        $campaign = $this->plugin->getFactionCampaign();
+        if(!$campaign->adjustFactionVault($factionId, -$price)){ return false; }
+        unset($this->state["listings"][$id]);
+        $this->save();
+        $fee = \Network\Core\Gear\CosmicBuffResolver::ahFee($price, self::FEE_RATE, false);
+        $proceeds = $price - $fee;
+        $paid = str_starts_with($sellerUuid, "faction:")
+            ? $campaign->adjustFactionVault(substr($sellerUuid, 8), $proceeds)
+            : $this->plugin->getEconomy()->credit($sellerUuid, $proceeds, "Auction House sale #" . $id);
+        $chest = $this->plugin->getFactionGearChest();
+        $delivered = $paid && $chest !== null && $chest->deposit($factionId, $item);
+        if(!$delivered){
+            // Roll back exactly: refund vault, restore listing. If the
+            // seller was already paid but delivery failed, claw back.
+            if($paid){
+                if(str_starts_with($sellerUuid, "faction:")){
+                    $campaign->adjustFactionVault(substr($sellerUuid, 8), -$proceeds);
+                }else{
+                    $this->plugin->getEconomy()->credit($sellerUuid, -$proceeds, "Auction House sale reversal #" . $id);
+                }
+            }
+            $campaign->adjustFactionVault($factionId, $price);
+            $this->state["listings"][$id] = $listing;
+            $this->save();
+            return false;
+        }
+        $graph = $this->plugin->getSocialGraph();
+        if($graph !== null){
+            $graph->recordSale($item->getName(), $price, $campaign->factionVault($factionId) + $price, time());
+        }
+        if(!str_starts_with($sellerUuid, "faction:")){
+            $seller = $this->plugin->getServer()->getPlayerByUUID(Uuid::fromString($sellerUuid));
+            if($seller instanceof Player){
+                $seller->sendMessage("§6§lAUCTION HOUSE §r§aYour §f" . $item->getName() . " §asold for §f$" . number_format($price) . " §7to an AI faction (fee $" . number_format($fee) . ", you received $" . number_format($proceeds) . ")§a.");
+            }
+        }
+        return true;
     }
 
     /** Move listings past their 24h expiry into the seller's returns box. */

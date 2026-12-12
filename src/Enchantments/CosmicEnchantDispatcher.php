@@ -330,7 +330,13 @@ final class CosmicEnchantDispatcher{
         switch($kind){
             case "dmg_boost":
             case "bleed_synergy":
-                return CosmicEnchantEffectCalculator::damageMultiplierForProc($id, $level, $ctx);
+                $mult = CosmicEnchantEffectCalculator::damageMultiplierForProc($id, $level, $ctx);
+                // Screenshot ref-02: "+150% damage to <target> for 10s"
+                // when a proc at least doubles-and-a-half the hit.
+                if($mult >= 2.5 && $attacker instanceof Player){
+                    $attacker->sendMessage(CombatProcMessages::damageBoost($victim instanceof Player ? $victim->getName() : "target", (int)round(($mult - 1.0) * 100), 10));
+                }
+                return $mult;
             case "set_negate":
                 // Victim set negation is already baked into the hit by the
                 // time procs roll; approximate it as bonus damage instead.

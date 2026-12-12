@@ -43,6 +43,8 @@ use pocketmine\player\Player;
  */
 final class CosmicGearCombatListener implements Listener{
     private CosmicTitanState $titanState;
+    /** @var array<string,int> mask-proc chat throttle per attacker */
+    private array $maskProcUntil = [];
 
     public function __construct(private ?Main $plugin = null, ?CosmicTitanState $titanState = null){
         $this->titanState = $titanState ?? new CosmicTitanState();
@@ -143,6 +145,21 @@ final class CosmicGearCombatListener implements Listener{
             // No boss registry exists; non-player victims are treated as PvE/boss targets for bossOut/pveOut.
             $vsBoss = !$victim instanceof \pocketmine\player\Player;
             $damage = $event->getBaseDamage() * CosmicGearCombat::attackerOutgoing($weaponMods, $armorMods, $maskIds, self::weaponKind($held), $viaBow, $vsBoss);
+            // Screenshot ref-02 mask proc line: when the attacker's
+            // masks actually boost the hit on a player, name them and
+            // the victim piece they beat. Throttled to once per 10s.
+            if($maskIds !== [] && $victim instanceof Player && $attacker instanceof Player){
+                $maskMult = CosmicGearCombat::attackerOutgoing([], [], $maskIds, self::weaponKind($held), $viaBow, $vsBoss);
+                $mkey = $attacker->getUniqueId()->toString();
+                if($maskMult > 1.0 && $now >= ($this->maskProcUntil[$mkey] ?? 0)){
+                    $this->maskProcUntil[$mkey] = $now + 10;
+                    $helmet = $victim->getArmorInventory()->getHelmet();
+                    $pieceName = $helmet->isNull() ? "Helmet" : $helmet->getName();
+                    $pieceCount = count(CosmicEnchantItemCodec::readItem($helmet));
+                    $sources = array_map(static fn(string $m) : string => (\Network\Core\Gear\CosmicMaskCatalog::get($m)["name"] ?? $m) . " Mask", $maskIds);
+                    $attacker->sendMessage(CombatProcMessages::maskProc($sources, $victim->getName(), $pieceName, $pieceCount));
+                }
+            }
 
             $titan = CosmicEnchantItemCodec::readTitan($held);
             $victimFlags = $victim instanceof Human ? CosmicGearCombat::flags([], self::armorMods($victim), self::helmetMasks($victim)) : [];

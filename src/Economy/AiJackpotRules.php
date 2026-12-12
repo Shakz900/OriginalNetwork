@@ -64,11 +64,11 @@ final class AiJackpotRules{
      * when EV is below the price, it buys at most 3 "fun" tickets (and
      * only if it is wealthy — free funds above $50,000).
      */
-    public static function ticketsToBuy(int $balance, int $pool, int $totalTickets, int $price) : int{
+    public static function ticketsToBuy(int $balance, int $pool, int $totalTickets, int $price, float $share = self::MAX_FREE_FUNDS_SHARE) : int{
         if($price <= 0){ return 0; }
         $free = self::freeFunds($balance);
         if($free < $price){ return 0; }
-        $affordable = (int)floor($free * self::MAX_FREE_FUNDS_SHARE / $price);
+        $affordable = (int)floor($free * max(0.0, min(0.5, $share)) / $price);
         $affordable = min($affordable, JackpotService::MAX_TICKETS_PER_BUYER, JackpotService::maxTicketsPerDraw($price));
         if($affordable <= 0){ return 0; }
         if(self::expectedValue($pool, $totalTickets) >= $price){ return $affordable; }

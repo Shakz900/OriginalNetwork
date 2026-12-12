@@ -23,6 +23,8 @@ final class CosmicGSetProcListener implements Listener{
     private array $teleblockedUntil = [];
     /** Angelic: only 1 active healing task per entity at a time (wiki). */
     private array $angelicUntil = [];
+    /** Phoenix death-save cooldown per entity (Checkpoint 2.1). */
+    private array $phoenixUntil = [];
 
     public function __construct(private Main $plugin){}
 
@@ -30,6 +32,7 @@ final class CosmicGSetProcListener implements Listener{
     public function clearPlayer(string $playerUuid) : void{
         unset($this->teleblockedUntil[$playerUuid]);
         unset($this->angelicUntil[$playerUuid]);
+        unset($this->phoenixUntil[$playerUuid]);
     }
 
     private function isFriendlyAreaTarget(Entity $attacker,Entity $target):bool{return $this->plugin->getBotTeamMatches()->isFriendlyTestWarEntityPair($attacker,$target); }
@@ -343,6 +346,19 @@ final class CosmicGSetProcListener implements Listener{
                 }
                 continue;
             }
+            // Phoenix death-save FIRST (Checkpoint 2.1): the registry
+            // heal_self branch below used to swallow Phoenix and continue
+            // before the death-save switch, making the save unreachable.
+            // Deterministic on a lethal hit, catalogue-cooldown bounded.
+            if($customId==="phoenix"){
+                $key=$this->entityKey($victim);
+                if(PhoenixRules::shouldSave($event->getFinalDamage(),$victim->getHealth(),(int)($this->phoenixUntil[$key]??0),time())){
+                    $event->cancel();
+                    $victim->setHealth(PhoenixRules::reviveHealth($customLevel,$victim->getMaxHealth()));
+                    $victim->getEffects()->add(new EffectInstance(VanillaEffects::REGENERATION(),100,1));
+                    $this->phoenixUntil[$key]=time()+max(30,$definition->cooldownSeconds);
+                    $this->notify($victim,"§c§lPHOENIX §r§7— you rise again!");
+                }
             // Low-health gate is per-enchant: Death God uses the wiki
             // (level+4) hearts post-hit threshold, others use 40% of max.
             $lowHealth=CosmicEnchantEffectCalculator::lowHealthGate($customId,$customLevel,$victim->getHealth(),$victim->getHealth()-$event->getFinalDamage(),$victim->getMaxHealth());
@@ -353,6 +369,8 @@ final class CosmicGSetProcListener implements Listener{
             // bonus below is the higher-while-sneaking half.
             $sneakBonus = ($customId === "reflective_block" && $victim instanceof Player && $victim->isSneaking())
                 ? ReflectiveBlockRules::sneakChanceBonus($customLevel) : 0.0;
+                continue;
+            }
             if(!$this->tryDefinitionProc($victim,$definition,$customLevel,$sneakBonus)){continue;}
             $registryEntry=CosmicEnchantEffectRegistry::get($customId);
             if($registryEntry!==null && $registryEntry["kind"]!=="legacy"){
@@ -378,7 +396,6 @@ final class CosmicGSetProcListener implements Listener{
                     break;
                 default: break;
             }
-            if($customId==="phoenix" && $wouldBeLethal && $lowHealth){$event->cancel();$victim->setHealth(min($victim->getMaxHealth(),12.0));$victim->getEffects()->add(new EffectInstance(VanillaEffects::REGENERATION(),100,1));}
         }
         $defense += min(0.12, 0.02 * ($armorEnchants["valor"] ?? 0));
         // Overload grants max hearts (CosmicOverloadRules), never defense —

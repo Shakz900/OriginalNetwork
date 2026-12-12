@@ -24,3 +24,29 @@ warfare roles, engineering, diplomacy re-evaluation, espionage,
 mercenary self-interest, practice adaptation, learning, persistence
 hardening, scenarios A–H, exploit tests, ledger reconciliation,
 10v10, AI cannons, global 44 HP completion.
+
+## Checkpoint 2.1 — known-defect fixes (2026-12-12)
+
+| Defect | Fix | Proof |
+|---|---|---|
+| Phoenix death-save unreachable (registry heal_self swallowed it) | PhoenixRules, deterministic lethal save before registry branch, cooldown-bounded | tests/checkpoint2.php |
+| Production re-sync duplication (director stockpile re-minted via AH, ore x4/x2 + double-count, never debited) | Director stockpile debited per recipe (directorCosts 1:1), refund on failure, ore recipes have no sync path | exploit test: same stock cannot forge twice |
+| expectedValue / willTradeWith dead | Live AH-buy gates in minute tick with personality marketDecision | checkpoint2 wiring tests |
+| Mercenaries paid, never fight | MercenaryLiveService real entity beside employer, class gear, focus/chase/hit, kills recorded; self-interest evaluateOffer (counter/refuse) + combatDecision (retreat/abandon) | checkpoint2 |
+| Personalities zero economic effect | 20-trait vector + economicProfile (reserve/markup/buy threshold/jackpot share/recipe order/budget split) wired into production, AH sell/buy, jackpot | same-situation-different-decisions test |
+| Physical-gather credit fictional | Physical requires real spawned responder entity; else honest simulated | checkpoint2 |
+| Pet Exp / mask-proc / +150% chat send sites missing | Sent at real proc points (pet use, dmg_boost >=2.5x, mask-boosted hit throttled) | checkpoint2 |
+| Gear name symbols/[count] renaming | gearName(): gold + aqua [count], -==>> <<==- wrap at 15+, no stacking; all enchanted gear renamed | checkpoint2 |
+| Divine Enlighted spelling | Wiki spelling is "Enlighted" (EnchantmentKnowledge) — not a bug, no change | docs |
+
+Suite 2,379 PASS, PHPUnit 31/128 OK, php -l clean (354 src files),
+Axolotl 5.51.3 load: Done (9.801s), 0 CRITICAL/ERROR, clean stop.
+Live Bedrock verification NOT done.
+
+Still open for 2.2+: decision-engine depth, contextual memory/rumour
+spread, warfare roles/prep, engineering, diplomacy re-evaluation,
+espionage/counterintel, practice adaptation, learning, persistence
+hardening, scenarios A-H, exploit suite (simultaneous tx/disconnect
+dupe, AH distortion, leader death/defection, TPS 20 factions+events),
+ledger reconciliation, 10v10, AI cannons, global 44 HP, practice->
+Factions progression.

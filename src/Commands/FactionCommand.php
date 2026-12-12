@@ -534,8 +534,26 @@ final class FactionCommand extends Command{
         if(($faction["role"] ?? "") !== "leader"){ $sender->sendMessage("§cOnly the faction leader can hire mercenaries."); return; }
         $class = strtolower((string)($parts[1] ?? ""));
         $hours = max(1, (int)($parts[2] ?? 1));
-        $cost = \Network\Core\Factions\MercenaryService::totalCost($class, $hours);
-        if($cost === null){ $sender->sendMessage("§cUnknown mercenary class §f" . $class . "§c. Classes: grunt, archer, guardian, berserker."); return; }
+        $baseCost = \Network\Core\Factions\MercenaryService::totalCost($class, $hours);
+        if($baseCost === null){ $sender->sendMessage("§cUnknown mercenary class §f" . $class . "§c. Classes: grunt, archer, guardian, berserker."); return; }
+        // Mercenary self-interest (Checkpoint 2.1): the hire evaluates
+        // pay vs risk and employer reputation. A greedy/cautious merc
+        // counters; pay the demanded price with /f merc hire <class>
+        // <hours> <pay> or walk away. No money moves on a counter.
+        $offered = isset($parts[3]) ? max(0, (int)$parts[3]) : $baseCost;
+        $traits = \Network\Core\Factions\MercenaryService::traits($class, "freelance", $factionId);
+        $rep = $this->plugin->getUnifiedReputation();
+        $employerRep = $rep !== null ? max(0.0, min(1.0, $rep->score($factionId, 50) / 100.0)) : 0.5;
+        $offer = \Network\Core\Factions\MercenaryService::evaluateOffer($class, $hours, $offered, 0.5, $employerRep, $traits);
+        if($offer["decision"] === "refuse"){
+            $sender->sendMessage("§6§lMERCENARIES §8>> §cThe " . $class . " refused the contract: " . $offer["reason"] . ".");
+            return;
+        }
+        if($offer["decision"] === "counter"){
+            $sender->sendMessage("§6§lMERCENARIES §8>> §eThe " . $class . " counters at §f$" . number_format($offer["demanded"]) . "§e (" . $offer["reason"] . "). Pay it: §f/f merc hire " . $class . " " . $hours . " " . $offer["demanded"]);
+            return;
+        }
+        $cost = $offered;
         if(!$this->plugin->getEconomy()->debitFactionBankById($factionId, $cost, "mercenary hire: " . $class)){
             $sender->sendMessage("§cHiring a " . $class . " for " . $hours . "h costs §f$" . number_format($cost) . " §c— the faction bank cannot cover it.");
             return;

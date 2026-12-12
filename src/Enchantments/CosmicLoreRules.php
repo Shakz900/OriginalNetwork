@@ -201,6 +201,25 @@ final class CosmicLoreRules{
         return self::NAME_COLOR . $plainName . ($count > 0 ? self::countSuffix($count) : "");
     }
 
+    /**
+     * Gear renaming (Checkpoint 2.1): every enchanted gear piece gets
+     * the CosmicPE name treatment — gold base name, aqua [enchant
+     * count], and symbol wrap at god-tier counts (ref-10 sword
+     * "-==>> Kaunodaki <<==- [18]"). Existing [count] suffixes and
+     * symbol wraps are stripped first so re-enchanting never stacks
+     * them. Player-chosen names are preserved as the base.
+     */
+    public static function gearName(string $plainName, int $count) : string{
+        $base = trim(self::stripCodes($plainName));
+        $base = (string)preg_replace('/\s*\[\d+\]\s*$/', '', $base);
+        $base = trim(str_replace(["-==>>", "<<==-", "»", "«"], "", $base));
+        if($base === ""){ $base = "Gear"; }
+        if($count >= 15){
+            return self::NAME_COLOR . "-==>> " . $base . " <<==-" . self::countSuffix($count);
+        }
+        return self::cosmicName($base, $count);
+    }
+
     /** Flavour line the wiki publishes for this plain item name, or null. */
     public static function knownFlavour(string $plainName) : ?string{
         return self::KNOWN_FLAVOURS[$plainName] ?? null;
