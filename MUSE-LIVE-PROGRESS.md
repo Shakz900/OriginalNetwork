@@ -146,6 +146,31 @@ resource provenance, AH supply %, physical/simulated reconciliation,
 production lifecycle, loaded performance, wishlist gaps, long
 20-faction simulation).
 
+## Critical audit Stage D (2026-12-12, latest)
+
+Trust tiers (1 chest / 2 vault, `/f trust <player> [1|2]`), mercenary
+wage escrow (idempotent settle, exact reconciliation), live AH
+ingredient prices bounded 0.5x-2.5x, client-only packet ghosts on
+demotion (cap 120), real roster gear-tier keep/sell + weakest-member
+gear issue, batched per-tick persistence (perf defect found by sim),
+AI vault rescale $15k+members*$1.5k (spy/merc prices were unreachable
+at old seed), player->AI diplomacy evaluated from alliance value,
+scam relation damage + gossip propagation.
+Long sim (headless services, not Bedrock): 20 factions, 3 simulated
+days + 8h offline restart — 47,712 gathered, 838 listings (max
+12/hour), 195 sales, 43 wars, 31 alliances, 279 recruits, 11 mercs,
+6 spies; restart burst 0, money + ledgers reconcile exactly.
+Economy deflationary without player demand (honest).
+In-server loaded (0 players): AI war + 20-unit siege + cannon live,
+88-153 warzone entities, TPS 20 current / ~19.1 average, ~195MB main
+thread, 0 errors, restart resumed same war. Cannon abort-retry spam
++ leaked-entity unload warnings recorded. No player/Bedrock load
+tested — that remains Shaakir's live test.
+Suite 2,665 PASS exit 0, PHPUnit 31/128, php -l 364 files clean,
+PHPStan L5 baseline 446 pre-existing findings (none new in Stage D files).
+Details: docs/AI-LOGIC-AUDIT-2026-12-12.md Stage D section.
+Not pushed by builder — parent verifies/pushes/phar.
+
 ## Earlier 2026-12-12 checkpoints (summary)
 
 - Checkpoint 1 (playable fun): screenshot look, teammates fight,

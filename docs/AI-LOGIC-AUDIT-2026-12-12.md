@@ -270,3 +270,106 @@ ingredient prices are reference prices, not live AH purchases;
 member gear-tier materials/xp progression remains abstract;
 live Bedrock handoff/production feel NOT verified. Stage D
 (loaded performance, wishlist gaps, long simulation) pending.
+
+## Stage D — loaded performance, wishlist gaps, long simulation (2026-12-12)
+
+Fixes:
+- Trust tiers: FactionTrustRules (pure) — tier 1 chests/barrels,
+  tier 2 + trapped-chest vaults; `/f trust <player> [1|2]`; legacy
+  grants keep tier-2 access; interact handler enforces with
+  vault-specific message.
+- Mercenary wage escrow: full contract cost held at signing,
+  settleWages() pays each accrued hour exactly once (idempotent),
+  terminate settles + records refund_due, expiry settles full term;
+  fee + wages + refund reconciles to escrow exactly.
+- Live market ingredient prices: AiProductionService::liveMarketPrices
+  — cheapest genuine AH listing per ingredient, bounded 0.5x-2.5x
+  reference (manipulation-proof), fallback recorded then reference.
+- Client-only ghosts: demotion to client-only tier shows a capped
+  (120) packet ghost at the exact saved position to viewers within
+  128 blocks; promotion/simulated demotion removes it — one
+  representation invariant preserved.
+- Gear progression: keep/sell uses real averageGearTier() (was
+  hardcoded 2.0); kept produced gear issued to weakest member as
+  gear_xp/materials via recordProducedGear (was vanishing).
+- Batched persistence (perf defect found by the long simulation):
+  schedule/ledger/production/social saves coalesce per tick via
+  beginBatch/endBatch, wired into director + chunk-2 ticks. Crash
+  mid-batch loses at most that tick's claims — same bound as before,
+  never duplicates.
+- AI vault rescale (economy defect found by simulation): seed was
+  $1,200+members*$350 (max ~$11.7k) while cheapest spy is $25k
+  (gate vault >= $50k) and cheapest mercenary ~$19k — AI espionage
+  and hiring were unreachable. Seed now $15,000+members*$1,500
+  ($21k-$60k). Existing saves keep their balances.
+- Player->AI diplomacy: `/f ally|truce|enemy <AI faction>` now
+  evaluated by AiDiplomacyEngine::playerRequestDecision from real
+  alliance value (traits + remembered opinion + strength); standing
+  Hoxton diplomacy never overridden; war declarations always
+  register and are remembered.
+- Scam consequences: diplomacy-damage hook now does real relation
+  damage (damageRelation, standing-safe) + witnessed scam memory +
+  bounded scam gossip propagation (previously grudge-only interim).
+
+Long simulation (tests/stage-d.php, headless service-level — NOT
+director-tick or Bedrock proof): 20 factions (30..4 members),
+3 simulated days at 300s steps driving real schedule/production/
+ledger/intel/social/decision/diplomacy/warfare/event/mercenary
+services, 8h offline restart mid-run (services rebuilt from disk,
+applyOfflineBound). Results: gathered 47,712 units; 838 AH listings
+(max 12/hour, cap 30); 195 sales (AI-AI + tracked player demand);
+43 wars, 31 alliances, 279 recruits, 11 mercenary contracts,
+6 spy contracts, 9,421 scouts, 1,612 event commitments; goals
+gear_up/contest/raid/recover; restart burst 0 claims/20 factions,
+balances/listings/memory identical across restart; money reconciles
+exactly (vaults 381,745 + sinks 422,555 - player demand 57,300 =
+initial 747,000); every stockpile reconciles with provenance ledger.
+Honest observations: economy is deflationary without player demand
+(vaults 747k -> 382k in 3 days; spy/merc/recruit sinks exceed AH
+income at current prices); betrayals 0 in this run; gear_up still
+dominates goal time.
+
+Loaded performance (headless benchmarks, this VM: 4 vCPU visible /
+1.5 shared, ~8GB RAM mostly used — NOT a production host):
+40 AI x 200 combat-brain ticks 16ms (0.08ms/tick); 40 pathfinding
+routes around walls 463ms (~11.6ms/route — pathfinding is the hot
+spot, budget-gated live); 60 strategic cycles x 20 factions 24ms.
+In-server Axolotl 5.51.3, 0 players, AI war + siege live:
+NebulaKings declared war on Eclipse unprompted, siege mobilised
+20 units, cannon fired at gate; warzone 88-153 entities, world tick
+1.65-5.95ms, current TPS 20, average TPS 19.0-19.2, main-thread
+memory ~195MB, 0 ERROR/Exception/Fatal across two boots. Restart
+boot resumed the same war/siege (state persisted), one current-TPS
+dip to 2.15 during mobilisation chunk load. GC pauses 200ms+
+observed during initial world generation under VM memory pressure.
+Honest gaps: no Bedrock client/player load tested (1 player vs
+20 AI, PvP, simultaneous interactions remain Shaakir's live test);
+cannon construction-abort retry spam (44 log lines, footprint
+occupied — retries ~1s, should back off); leaked-entity warnings
+for agents in ungenerated chunks on unload (not saved);
+pathfinding cost per route is the main loaded-risk.
+
+Wishlist-gap statuses: player diplomacy CODE COMPLETE/TESTS
+PASSING (above); trust tiers CODE COMPLETE/TESTS PASSING; earning
+progression PARTIAL (vault rescale + AH income real, deflation
+noted); enchants — "2 unimplemented + 1 unverifiable" is stale:
+230 verified, NOT IMPLEMENTED 0, CANNOT VERIFY 0, APPROX 23 remain
+(never claim CosmicPE fidelity); vote BLOCKED BY EXTERNAL
+REQUIREMENT (no verification API, needs Shaakir's vote site);
+AI equipment-tier progression CODE COMPLETE/TESTS PASSING (real
+roster tier + weakest-member issue); AI in events PARTIAL (engine
+commits across SOTW-EOTW, live participation per-event not all
+Bedrock-verified); practice coordination CODE COMPLETE (roles,
+focus callout, retreat calls in BotTeamMatchService; live feel
+unverified); mercenary payment enforcement CODE COMPLETE/TESTS
+PASSING (escrow); scam propagation CODE COMPLETE/TESTS PASSING
+(relation damage + gossip).
+
+Suite 2,665 PASS exit 0 (tests/stage-d.php wired into tests/run.php).
+Static analysis: PHPStan level 5 against extracted Axolotl 5.51.3
+phar reports 446 findings repo-wide (exit 1) — overwhelmingly
+pre-existing always-true/false, method_exists and unused-property
+notices; no new Stage D code introduced findings in its files.
+Recorded as baseline, not claimed clean. php -l clean on all 364
+src files; validate-source exit 0 (pre-existing EndMobSpawnerService
+unregistered warning); PHPUnit 31 tests / 128 assertions OK.

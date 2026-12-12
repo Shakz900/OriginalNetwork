@@ -90,8 +90,9 @@ final class FactionCommand extends Command{
                 $this->plugin->getFactionRecruitment()->kick($sender,$value);
                 return true;
             case "trust":
-                if($value === ""){ $sender->sendMessage("§cUsage: /f trust <online-player>"); return true; }
-                $this->plugin->getFactionTrust()->trust($sender, $value, true);
+                if($value === ""){ $sender->sendMessage("§cUsage: /f trust <online-player> [1=chests|2=+vaults]"); return true; }
+                $trustParts = preg_split('/\s+/', trim($value)) ?: [];
+                $this->plugin->getFactionTrust()->trust($sender, (string)($trustParts[0] ?? ""), true, (int)($trustParts[1] ?? 1));
                 return true;
             case "untrust":
                 if($value === ""){ $sender->sendMessage("§cUsage: /f untrust <online-player>"); return true; }
