@@ -566,8 +566,18 @@ final class PlayerFactionAiService{
                 if($item !== null){
                     $value = (int)($record["baseValue"] ?? 0);
                     $faction = $plugin->getDatabase()->getFactionById($factionId);
-                    $plugin->getAuctionHouse()->listForFaction($factionId, (string)($faction["name"] ?? $factionId), $item, max(1, (int)round($value * 1.5)));
-                    $stats["listed"]++;
+                    $listedId = $plugin->getAuctionHouse()->listForFaction($factionId, (string)($faction["name"] ?? $factionId), $item, max(1, (int)round($value * 1.5)));
+                    if($listedId !== null){
+                        $stats["listed"]++;
+                    }else{
+                        // AH pacing/cap denied the listing: the crafted
+                        // item is kept, never vaporised.
+                        $chest = $plugin->getFactionGearChest();
+                        if($chest === null || !$chest->deposit($factionId, $item)){
+                            $this->state["deliveries"][$factionId][] = ["item" => $itemName, "count" => 1, "by" => (string)($member["name"] ?? ""), "at" => $now, "productionId" => (string)($record["productionId"] ?? "")];
+                        }
+                        $stats["delivered"]++;
+                    }
                 }
             }
             // Playstyle shaping (2026-12-11 personalities steer) + the

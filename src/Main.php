@@ -24,6 +24,7 @@ use Network\Core\Player\PartyService;
 use Network\Core\Player\SafeTick;
 use Network\Core\Events\ArcadeService;
 use Network\Core\Factions\AiProductionService;
+use Network\Core\Factions\AiScheduleService;
 use Network\Core\Factions\MercenaryService;
 use Network\Core\Factions\MercenaryLiveService;
 use Network\Core\Factions\RaidStatusService;
@@ -230,6 +231,7 @@ final class Main extends PluginBase{
     private EconomyService $economy;
     private FactionCampaignService $factionCampaign;
     private AiFactionDirector $aiFactionDirector;
+    private AiScheduleService $aiSchedule;
     private FactionTerritoryService $factionTerritory;
     private FactionShieldService $factionShield;
     private GenBucketService $genBuckets;
@@ -421,6 +423,12 @@ final class Main extends PluginBase{
             $this->mercenaries = new MercenaryService($this->getDataFolder() . "mercenaries.json");
             $this->mercenaryLive = new MercenaryLiveService();
             $this->aiProduction = new AiProductionService($this->getDataFolder() . "ai_production.json");
+            // Realistic game timing (2026-12-12): persistent staggered
+            // per-faction schedules + AH pacing + bounded offline
+            // progress. Constructing it applies the offline bound, so a
+            // restart after hours away re-staggers overdue work instead
+            // of firing it all in the first tick.
+            $this->aiSchedule = new AiScheduleService($this->getDataFolder() . "ai_schedule.json", time());
             // AI physical work (gather/craft/base upgrades/recruitment/
             // Engineer) shares the production brain's stockpiles and
             // histories — one authority, not a second economy.
@@ -471,9 +479,12 @@ final class Main extends PluginBase{
             // spy/mercenary upkeep, Raid Status pruning, Arcade scoring.
             // TickBudget caps the AI share of the tick; the work is cheap
             // JSON state, never entity/pathfinding work.
+            // Every 5 seconds; AiScheduleService decides which factions
+            // are actually due for jackpot/buy/produce/list, so 20
+            // factions never all act on the same tick.
             $this->getScheduler()->scheduleRepeatingTask(new ClosureTask(SafeTick::wrap(function() : void{
                 $this->tickChunk2();
-            }, $safeLog, "tickChunk2")), 1200);
+            }, $safeLog, "tickChunk2")), 100);
             $this->spawnNpcs = new SpawnNpcService($this);
             $this->aiFactionDirector = new AiFactionDirector($this);
             // Queue the Warzone world build at startup so autonomous faction events run without an admin command.
@@ -586,7 +597,7 @@ final class Main extends PluginBase{
             $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(SafeTick::wrap(function() : void{
                 if($this->factionCampaign->isReady()){ $this->lmsService->ensureArena(); }
             }, $safeLog, "lmsArena")), 1200);
-            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(SafeTick::wrap(function() : void{ $this->aiFactionDirector->tick(); }, $safeLog, "aiFactionDirector")), 1200);
+            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(SafeTick::wrap(function() : void{ $this->aiFactionDirector->tick(); }, $safeLog, "aiFactionDirector")), 100);
             // Base Building Guide (wiki): Gen Buckets generate 8 blocks/s,
             // so they tick every 5 ticks (2 blocks); chunk busters clear
             // 2048 blocks per tick, so they tick every tick.
@@ -856,6 +867,7 @@ final class Main extends PluginBase{
     public function getEconomy() : EconomyService{ return $this->economy; }
     public function getFactionCampaign() : FactionCampaignService{ return $this->factionCampaign; }
     public function getAiFactionDirector() : AiFactionDirector{ return $this->aiFactionDirector; }
+    public function getAiSchedule() : AiScheduleService{ return $this->aiSchedule; }
     public function getFactionTerritory() : FactionTerritoryService{ return $this->factionTerritory; }
     public function getShield() : FactionShieldService{ return $this->factionShield; }
     public function getGenBuckets() : GenBucketService{ return $this->genBuckets; }
@@ -1022,6 +1034,11 @@ final class Main extends PluginBase{
                 if($fid === ""){ continue; }
                 $this->tickChunk2Faction($fid, (string)($faction["name"] ?? $fid), $now);
             }
+            // Housekeeping (prunes, spy rolls, player-faction grind,
+            // gossip, random events, mercenary betrayal) runs about
+            // once a minute on its own persistent gate, however often
+            // this tick fires. None of it is login-triggered.
+            if(!$this->aiSchedule->claimHousekeeping($now)){ return; }
             $this->raidStatus?->prune($now);
             $this->spies?->prune($now);
             $this->mercenaries?->prune($now);
@@ -1086,7 +1103,7 @@ final class Main extends PluginBase{
         // Jackpot: the faction buys tickets from its real vault, with
         // spending intelligence (reserve, EV, free-funds cap).
         $jackpot = $this->jackpot;
-        if($jackpot !== null){
+        if($jackpot !== null && $this->aiSchedule->claim($factionId, "jackpot", $now)){
             $tickets = AiJackpotRules::ticketsToBuy($vault, $jackpot->pool(), $jackpot->ticketCount(), JackpotService::TICKET_PRICE, \Network\Core\Factions\AiFactionPersonality::economicProfile($factionId)["jackpot_share"]);
             if($tickets > 0){
                 $jackpot->buyFactionTickets($factionId, $factionName, $tickets);
@@ -1101,7 +1118,7 @@ final class Main extends PluginBase{
         // At most one buy per faction per minute — no market draining.
         $ahBuy = $this->auctionHouse;
         $prodMem = $this->aiProduction;
-        if($ahBuy !== null && $prodMem !== null){
+        if($ahBuy !== null && $prodMem !== null && $this->aiSchedule->claim($factionId, "buy", $now)){
             foreach($ahBuy->listings() as $listing){
                 $seller = (string)($listing["seller_uuid"] ?? "");
                 if($seller === "faction:" . $factionId){ continue; }
@@ -1133,10 +1150,29 @@ final class Main extends PluginBase{
         if($prod === null){ return; }
         $director = $this->aiFactionDirector;
         if($director === null){ return; }
-        $produced = null;
+        // Realistic timing + genuine surplus (2026-12-12): production
+        // for sale only happens on this faction's staggered produce
+        // slot, only when an AH listing slot is actually available
+        // (per-faction cooldown + global rate limit — peeked here so
+        // we never craft an item we cannot list), and only from
+        // stockpile above the reserve kept for equipment, defence,
+        // upgrades and the faction's current goal. The stockpile is
+        // then really debited below; listing consumes real resources.
+        if(!$this->aiSchedule->listingEligible($factionId, $now)){ return; }
+        $reserve = AiScheduleService::reserveFor($factionId, (string)($director->getFactionState($factionId)["goal"] ?? "grind"));
+        $stockpile = $director->getStockpile($factionId);
+        $recipeChosen = null; $costsChosen = null;
         foreach(\Network\Core\Factions\AiFactionPersonality::economicProfile($factionId)["recipe_order"] as $recipe){
             $costs = AiProductionService::directorCosts($recipe);
             if($costs === null){ continue; }
+            if(!AiScheduleService::canSpendSurplus($stockpile, $costs, $reserve)){ continue; }
+            $recipeChosen = $recipe; $costsChosen = $costs; break;
+        }
+        if($recipeChosen === null || $costsChosen === null){ return; }
+        if(!$this->aiSchedule->claim($factionId, "produce", $now)){ return; }
+        $produced = null;
+        foreach([$recipeChosen] as $recipe){
+            $costs = $costsChosen;
             if(!$director->spendResources($factionId, $costs)){ continue; }
             // Production stockpile holds ONLY the just-debited inputs,
             // exactly once, for produce() to consume. The director keeps

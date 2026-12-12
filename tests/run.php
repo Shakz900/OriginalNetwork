@@ -1904,5 +1904,6 @@ require_once __DIR__ . '/checkpoint2.php';
 require_once __DIR__ . '/checkpoint22.php';
 require_once __DIR__ . '/checkpoint23.php';
 require_once __DIR__ . '/checkpoint24.php';
+require_once __DIR__ . '/ai-timing.php';
 
 echo "ALL PRACTICE, BOT AND ENCHANTMENT DOMAIN TESTS PASSED" . PHP_EOL;

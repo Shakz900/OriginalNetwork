@@ -69,12 +69,21 @@ final class AiFactionDirector{
         if(!\Network\Core\Storage\JsonFileStore::write($this->path,$json)){$this->plugin->getLogger()->critical("AI faction strategy save failed; recovery data retained by JsonFileStore.");}
     }
 
-    /** Run once per minute; bounded work over 20 factions and their persistent roster. */
+    /**
+     * Called every 5 seconds; AiScheduleService decides which factions
+     * are due. Each faction re-plans roughly once a minute at its own
+     * staggered offset — never all 20 on the same tick, and never a
+     * catch-up burst after offline time (missed slots are discarded).
+     * Runs with zero players online; login triggers nothing here.
+     */
     public function tick() : void{
         if($this->plugin->getAdminControls()->isPaused() || !$this->plugin->getAdminControls()->isCampaignsEnabled() || $this->plugin->getHistory()->getSeason()["state"]!=="ACTIVE"){return;}
         $factions=$this->plugin->getFactionCampaign()->getFactions();
         if(count($factions)<2){return;}
         $now=time();
+        $schedule=$this->plugin->getAiSchedule();
+        $schedule->applyOfflineBound($now);
+        foreach($factions as $faction){$schedule->seedFaction((string)$faction["id"],$now);}
         $this->updateDiplomacy($factions,$now);
         $plan=$this->aiGateway->poll();
         if($plan!==null){$this->applyAiPlan($plan,$factions);}
@@ -83,13 +92,14 @@ final class AiFactionDirector{
         }
         foreach($factions as $index=>$faction){
             $id=(string)$faction["id"];
+            if(!$schedule->claim($id,"director",$now)){continue;}
             $data=&$this->state["factions"][$id];
             // Runtime recruitment overlay: the effective roster is the base
             // roster minus removals plus recruits, with role overrides.
             // The faction set itself never changes here.
             $physical = $this->plugin->getAiPhysical();
             $members = $physical !== null ? $physical->effectiveRoster($id, $faction["members"]) : $faction["members"];
-            if($now-(int)$data["last_tick"]>=55){
+            if($schedule->claim($id,"gather",$now)){
                 $workers=0;$scouts=0;$builders=0;
                 foreach($members as $member){
                     $role=(string)($member["role"]??"attacker");
@@ -116,7 +126,7 @@ final class AiFactionDirector{
                 $data["diamonds"]=min(20,(int)$data["diamonds"]);
                 $data["last_tick"]=$now;
             }
-            if($now-(int)$data["last_scout"]>=300){
+            if($schedule->claim($id,"scout",$now)){
                 $targetIndex=$this->chooseScoutTarget($factions,$index);
                 if($targetIndex!==null){
                     $target=$factions[$targetIndex];
@@ -637,6 +647,9 @@ final class AiFactionDirector{
         $world=$this->plugin->getWorldRegistry()->ensureLoaded("factions");
         foreach($factions as $faction){
             $id=(string)$faction["id"];$data=&$this->state["factions"][$id];
+            // Building is staggered per faction and only from genuine
+            // surplus above the defence/equipment reserve.
+            if(!$this->plugin->getAiSchedule()->claim($id,"build",time())){unset($data);continue;}
             if((int)$data["expansion"]>=3 || (int)$data["stone"]<48 || (int)$data["wood"]<24 || (int)$data["iron"]<8){unset($data);continue;}
             $step=(int)$data["expansion"]+1;
             $used=[];
@@ -801,7 +814,7 @@ final class AiFactionDirector{
         $campaign=$this->plugin->getFactionCampaign();
         foreach($factions as $faction){
             $id=(string)$faction["id"];
-            if($now-(int)($this->state["factions"][$id]["last_retaliation"]??0)<1800){continue;}
+            if(!$this->plugin->getAiSchedule()->claim($id,"retaliation",$now)){continue;}
             $top=$this->getTopGrudge($id,20); if($top===null){continue;}
             $subject=(string)($top["target"]??$top["faction"]??""); if($subject===""){continue;}
             $traits=AiFactionPersonality::traits($id);
@@ -884,7 +897,7 @@ final class AiFactionDirector{
         $physical=$this->plugin->getAiPhysical(); if($physical===null){return;}
         foreach($factions as $faction){
             $id=(string)$faction["id"];
-            if($now-(int)($this->state["factions"][$id]["last_engineering"]??0)<600){continue;}
+            if(!$this->plugin->getAiSchedule()->claim($id,"engineering",$now)){continue;}
             $this->state["factions"][$id]["last_engineering"]=$now;
             $plan=AiEngineeringEngine::nextProject([
                 "wall_damage"=>$physical->wallDamage($id),"wall_rings"=>$physical->wallRings($id),
@@ -921,7 +934,7 @@ final class AiFactionDirector{
         $byId=[]; foreach($factions as $f){$byId[(string)$f["id"]]=$f;}
         foreach($factions as $faction){
             $id=(string)$faction["id"]; $traits=AiFactionPersonality::traits($id);
-            if($now-(int)($this->state["factions"][$id]["last_espionage"]??0)<3600){continue;}
+            if(!$this->plugin->getAiSchedule()->claim($id,"espionage",$now)){continue;}
             $this->state["factions"][$id]["last_espionage"]=$now;
             // Counterintel: if infiltrated and suspicious, sweep + plant.
             if($spies->activeAgainst($id)!==[] && (float)($traits["suspicion"]??0.5)>0.55){
