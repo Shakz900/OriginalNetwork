@@ -442,10 +442,20 @@ final class PlayerFactionAiService{
 
     // ---- Grind for the leader (minute tick) ----
 
+    /** Playstyle work-cycle scale: grinders cycle fastest, savers slowest. */
+    public static function grindScaleFor(string $playstyle) : float{
+        return match($playstyle){
+            "grinder"=>0.6,"trader"=>0.85,"spender"=>0.9,"gambler"=>1.1,"eventer"=>1.25,"saver"=>1.6,default=>1.0,
+        };
+    }
+
     /**
-     * One minute of work for every active AI member in every player
-     * faction. Called from Main::tickChunk2 (the same minute tick as
-     * AI production/jackpot). Per member: gather into the faction's
+     * Scheduled work for active AI members in player factions (Stage B).
+     * Called every 5s from Main::tickChunk2; each member has their OWN
+     * persistent AiScheduleService slot (member:<uuid>/member_grind,
+     * playstyle-scaled), so members never all grind/craft/list on the
+     * same tick and a restart/login never replays a backlog. Per due
+     * member: gather into the faction's
      * production stockpile (simulated unless the leader is nearby —
      * physicalGather needs a visible block break, so far-away members
      * use simulatedGather, same split as AiPhysicalService), then
@@ -464,6 +474,9 @@ final class PlayerFactionAiService{
             $factionId = (string)($member["factionId"] ?? "");
             if($factionId === ""){ continue; }
             if((int)($member["loyalty"] ?? 70) < self::LOYALTY_REFUSE_LINE){ continue; }
+            // Own staggered slot, not the shared housekeeping minute.
+            if(!$plugin->getAiSchedule()->claim("member:" . $uuid, "member_grind", $now, 0.0,
+                self::grindScaleFor((string)($member["playstyle"] ?? "grinder")))){ continue; }
             // Wages: due weekly from the faction bank. Paid: loyalty +5.
             // Unpaid (bank short): loyalty -10 and a money request.
             if($now - (int)($member["lastPaidAt"] ?? $now) >= self::WAGE_INTERVAL_SECONDS){
@@ -586,12 +599,15 @@ final class PlayerFactionAiService{
             // spend; eventers spend their minutes at events instead.
             $this->playstyleTick($plugin, $uuid, $member, $factionId, $now, $stats);
         }
-        // Gear jobs from faction chat (request → volunteer → build →
-        // chest → notify) advance on the same minute tick.
-        $this->jobTick($plugin, $now);
-        // Chat errands (KOTH/LMS/envoy/meet/gank/return) arrive and do
-        // the real thing on the same minute tick.
-        $this->errandTick($plugin, $now);
+        // Gear jobs + chat errands advance about once a minute on
+        // their own persisted gate (this method now fires every 5s
+        // for member scheduling; jobs/errands keep minute pacing and
+        // never catch up after offline time).
+        if($now - (int)($this->state["lastJobErrandTick"] ?? 0) >= 60){
+            $this->state["lastJobErrandTick"] = $now;
+            $this->jobTick($plugin, $now);
+            $this->errandTick($plugin, $now);
+        }
         $this->save();
         return $stats;
     }

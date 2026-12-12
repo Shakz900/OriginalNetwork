@@ -1040,8 +1040,12 @@ final class Main extends PluginBase{
                 if($fid === ""){ continue; }
                 $this->tickChunk2Faction($fid, (string)($faction["name"] ?? $fid), $now);
             }
-            // Housekeeping (prunes, spy rolls, player-faction grind,
-            // gossip, random events, mercenary betrayal) runs about
+            // Player-faction AI members: each on their own persistent
+            // staggered slot (Stage B), checked every 5s — not the
+            // shared housekeeping minute, never login-triggered.
+            $this->playerFactionAi?->grindTick($this, $now);
+            // Housekeeping (prunes, spy rolls, gossip, random events,
+            // mercenary betrayal) runs about
             // once a minute on its own persistent gate, however often
             // this tick fires. None of it is login-triggered.
             if(!$this->aiSchedule->claimHousekeeping($now)){ return; }
@@ -1065,12 +1069,6 @@ final class Main extends PluginBase{
                     }
                 }
             }
-            // 2b. Player-faction AI members grind for their leader (same
-            // minute tick as AI production): gather, craft godset pieces
-            // and weapons for the leader, sell the rest on /ah. Runs
-            // with 0 players online too — the director no longer freezes
-            // (pause_when_empty default false, 2026-12-11).
-            $this->playerFactionAi?->grindTick($this, $now);
             // 2c. Social-graph gossip travels one relationship hop per
             // minute (bounded — never instantly to everyone).
             $this->socialGraph?->gossipTick($now);
@@ -1179,7 +1177,7 @@ final class Main extends PluginBase{
         $produced = null;
         foreach([$recipeChosen] as $recipe){
             $costs = $costsChosen;
-            if(!$director->spendResources($factionId, $costs)){ continue; }
+            if(!$director->spendResources($factionId, $costs, "production", "produce_for_sale:".$recipe, "consumption", "base", $now)){ continue; }
             // Production stockpile holds ONLY the just-debited inputs,
             // exactly once, for produce() to consume. The director keeps
             // the remainder — nothing exists in both places.
@@ -1190,7 +1188,7 @@ final class Main extends PluginBase{
             ]);
             $produced = $prod->produce($factionId, $recipe, $now);
             if($produced === null){
-                $director->creditResources($factionId, $costs);
+                $director->creditResources($factionId, $costs, "production", "produce_failed_refund:".$recipe, "transfer", "base", $now);
                 return;
             }
             break;

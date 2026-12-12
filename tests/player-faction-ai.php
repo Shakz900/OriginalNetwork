@@ -73,6 +73,6 @@ $jackpot = (string)file_get_contents($root . "/src/Economy/JackpotService.php");
 check(str_contains($jackpot, "remainingAllowance") && str_contains($jackpot, "10000"), "the jackpot cap (10,000 tickets per buyer per draw) applies to factions and players alike");
 check(str_contains($svc, "seedAiVault"), "AI members start with the same un-enchanted leather sets in their vault as the pacing rules give everyone");
 $main = (string)file_get_contents($root . "/src/Main.php");
-check(str_contains($main, "pause_when_empty") && str_contains($main, "grindTick"), "director runs with 0 players and the player-faction grind runs on the same minute tick as AI production");
+check(str_contains((string)file_get_contents($root . "/src/Factions/AdminControlService.php"), "\"pause_when_empty\"=>false") && str_contains($main, "grindTick") && strpos($main,"grindTick") < strpos($main,"claimHousekeeping"), "director runs with 0 players and player-faction grind is checked every 5s on per-member slots, outside the housekeeping gate (Stage B)");
 
 echo "PLAYER-FACTION-AI TESTS PASSED" . PHP_EOL;

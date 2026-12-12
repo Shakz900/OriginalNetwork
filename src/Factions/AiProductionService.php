@@ -66,6 +66,36 @@ final class AiProductionService{
 
     /** @var array{version: int, nextProductionId: int, factions: array<string, array<string, mixed>>, productionLog: array<int, array<string, mixed>>, gatherLog: array<int, array<string, mixed>>} */
     private array $state = ["version" => 1, "nextProductionId" => 1, "factions" => [], "productionLog" => [], "gatherLog" => []];
+
+    /**
+     * Provenance totals (Stage B): baseline (stockpile when a resource
+     * is first touched) + net delta of every mutation must equal the
+     * current stockpile. Updated on gather, produce inputs/outputs and
+     * setFactionState sync adjustments — no unexplained increments.
+     */
+    private function trackDelta(array &$f, string $resource, int $before, int $after) : void{
+        if(!isset($f["resourceBaseline"][$resource])){
+            $f["resourceBaseline"][$resource] = $before;
+            $f["resourceNet"][$resource] = 0;
+        }
+        $f["resourceNet"][$resource] = (int)$f["resourceNet"][$resource] + ($after - $before);
+    }
+
+    /** @return array{ok:bool,resources:array<string,array{baseline:int,net:int,expected:int,current:int,ok:bool}>} */
+    public function reconcileStockpile(string $factionId) : array{
+        $f = $this->state["factions"][$factionId] ?? [];
+        $resources = []; $ok = true;
+        $keys = array_unique(array_merge(array_keys($f["resourceBaseline"] ?? []), array_keys($f["stockpile"] ?? [])));
+        foreach($keys as $res){
+            $baseline = (int)($f["resourceBaseline"][$res] ?? (int)($f["stockpile"][$res] ?? 0));
+            $net = (int)($f["resourceNet"][$res] ?? 0);
+            $current = (int)($f["stockpile"][$res] ?? 0);
+            $resOk = $baseline + $net === $current;
+            if(!$resOk){ $ok = false; }
+            $resources[$res] = ["baseline"=>$baseline,"net"=>$net,"expected"=>$baseline+$net,"current"=>$current,"ok"=>$resOk];
+        }
+        return ["ok"=>$ok,"resources"=>$resources];
+    }
     private string $path;
 
     public function __construct(string $path){
@@ -94,7 +124,10 @@ final class AiProductionService{
         $f = $this->state["factions"][$factionId] ?? ["funds" => 0, "stockpile" => [], "runsThisHour" => [], "playerMemory" => []];
         $f["funds"] = $funds;
         foreach($stockpile as $res => $amount){
-            $f["stockpile"][$res] = max(0, min(self::STOCKPILE_CAP, (int)$amount));
+            $before = (int)($f["stockpile"][$res] ?? 0);
+            $after = max(0, min(self::STOCKPILE_CAP, (int)$amount));
+            $this->trackDelta($f, (string)$res, $before, $after);
+            $f["stockpile"][$res] = $after;
         }
         $this->state["factions"][$factionId] = $f;
         $this->save();
@@ -113,6 +146,7 @@ final class AiProductionService{
         $f = $this->state["factions"][$factionId] ?? ["funds" => 0, "stockpile" => [], "runsThisHour" => [], "playerMemory" => []];
         $current = (int)($f["stockpile"][$resource] ?? 0);
         $new = max(0, min(self::STOCKPILE_CAP, $current + $amount));
+        $this->trackDelta($f, $resource, $current, $new);
         $f["stockpile"][$resource] = $new;
         $this->state["factions"][$factionId] = $f;
         $this->save();
@@ -143,7 +177,9 @@ final class AiProductionService{
             if(((int)($f["stockpile"][$res] ?? 0)) < $need){ return null; }
         }
         foreach($recipe["inputs"] as $res => $need){
-            $f["stockpile"][$res] -= $need;
+            $before = (int)$f["stockpile"][$res];
+            $f["stockpile"][$res] = $before - $need;
+            $this->trackDelta($f, (string)$res, $before, $before - $need);
         }
         $f["runsThisHour"][] = $now;
         // Prune run timestamps older than an hour so the list stays bounded.
@@ -155,7 +191,10 @@ final class AiProductionService{
             "baseValue" => $recipe["value"], "producedAt" => $now,
             "source" => $recipe["inputs"],
         ];
-        $f["stockpile"][$recipe["output"]] = min(self::STOCKPILE_CAP, ((int)($f["stockpile"][$recipe["output"]] ?? 0)) + $recipe["outputCount"]);
+        $outBefore = (int)($f["stockpile"][$recipe["output"]] ?? 0);
+        $outAfter = min(self::STOCKPILE_CAP, $outBefore + $recipe["outputCount"]);
+        $this->trackDelta($f, (string)$recipe["output"], $outBefore, $outAfter);
+        $f["stockpile"][$recipe["output"]] = $outAfter;
         $this->state["factions"][$factionId] = $f;
         $this->state["productionLog"][] = $item;
         if(count($this->state["productionLog"]) > 1000){
@@ -267,11 +306,12 @@ final class AiProductionService{
      * callers credit via gather() so the history and the stockpile
      * can never disagree about the amount.
      */
-    public function recordGather(string $factionId, string $resource, int $amount, string $gatherer, string $location, string $kind, int $now) : array{
+    public function recordGather(string $factionId, string $resource, int $amount, string $gatherer, string $location, string $kind, int $now, array $consumed = []) : array{
         $entry = [
             "kind" => $kind === "physical" ? "physical" : "simulated",
             "faction" => $factionId, "resource" => $resource, "amount" => max(0, $amount),
             "gatherer" => $gatherer, "location" => $location, "gatheredAt" => $now,
+            "consumed" => $consumed, "deposited" => max(0, $amount),
         ];
         $this->state["gatherLog"][] = $entry;
         if(count($this->state["gatherLog"]) > 1000){

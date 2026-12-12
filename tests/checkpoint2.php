@@ -47,7 +47,7 @@ check(AiProductionService::directorCosts("smelt_iron") === null, "checkpoint2: o
 check(AiProductionService::productionView(["diamonds" => 6, "iron" => 2, "gold" => 1]) === ["diamond" => 6, "iron_ingot" => 2, "gold_ingot" => 1], "checkpoint2: production view is 1:1, no double-count");
 $mainSrc = (string)file_get_contents($root . "/src/Main.php");
 check(!str_contains($mainSrc, '"iron_ore" => (int)($stock["iron"]'), "checkpoint2: Main no longer syncs ore multipliers into production");
-check(str_contains($mainSrc, 'spendResources($factionId, $costs)'), "checkpoint2: Main debits director stockpile before producing");
+check(str_contains($mainSrc, 'spendResources($factionId, $costs, "production"'), "checkpoint2: Main debits director stockpile before producing");
 @unlink($tmpProd);
 
 // Mercenary self-interest: greedy counters, cautious refuses danger,

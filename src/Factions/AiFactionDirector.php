@@ -18,11 +18,13 @@ final class AiFactionDirector{
     private array $state = ["version"=>1,"factions"=>[],"active_wars"=>[],"relations"=>[],"campaigns"=>[],"last_diplomacy"=>0];
 
     private StrategicAiGateway $aiGateway;
+    private AiResourceLedger $resourceLedger;
 
     public function __construct(private Main $plugin){
         $this->path = $plugin->getDataFolder() . "ai_faction_director.json";
         $this->load();
         $this->aiGateway=new StrategicAiGateway($plugin);
+        $this->resourceLedger=new AiResourceLedger($plugin->getDataFolder() . "ai_resource_ledger.json");
     }
 
     private function load() : void{
@@ -100,30 +102,25 @@ final class AiFactionDirector{
             $physical = $this->plugin->getAiPhysical();
             $members = $physical !== null ? $physical->effectiveRoster($id, $faction["members"]) : $faction["members"];
             if($schedule->claim($id,"gather",$now)){
-                $workers=0;$scouts=0;$builders=0;
-                foreach($members as $member){
-                    $role=(string)($member["role"]??"attacker");
-                    if(in_array($role,["attacker","defender","archer"],true)){$workers++;}
-                    if($role==="scout"){$scouts++;}
-                    if(in_array($role,["leader","officer","defender","engineer"],true)){$builders++;}
+                // Accountable simulated gathering (Stage B): named
+                // workers assigned by need/role/skill, tool upkeep
+                // consumed from stock, every unit ledger-recorded
+                // with actor/location/kind. No unexplained increments;
+                // same caps as physical gathering.
+                $plan=AiResourceLedger::simulatedGatherPlan($members,$this->getStockpile($id),(string)($data["goal"]??"grind"),AiFactionPersonality::traits($id));
+                if($plan["consumed"]!==[]){
+                    $this->spendResources($id,$plan["consumed"],"tool_maintenance","tool_upkeep","consumption","base",$now);
                 }
-                $skill=0.0;
-                foreach($members as $member){$skill+=(float)($member["skill"]??0.5);}
-                $average=count($members)>0?$skill/count($members):0.5;
-                // Workers gather a bounded stockpile; better-skilled and larger factions work faster.
-                $efficiency=max(1.0,min(3.0,0.75+$average*1.5));
-                $data["wood"]+=(int)round(max(1,$workers*0.35)*$efficiency);
-                $data["stone"]+=(int)round(max(1,$workers*0.45)*$efficiency);
-                $data["iron"]+=(int)round(max(1,$workers*0.12)*$efficiency);
-                if($average>=0.68){$data["gold"]+=max(1,(int)floor($workers/8));}
-                if($average>=0.78 && $workers>=12){$data["diamonds"]++;}
-                // Stockpiles are capped: gold/diamonds had no sink at all
-                // and iron fed war strength without limit.
-                $data["wood"]=min(500,(int)$data["wood"]);
-                $data["stone"]=min(500,(int)$data["stone"]);
-                $data["iron"]=min(200,(int)$data["iron"]);
-                $data["gold"]=min(100,(int)$data["gold"]);
-                $data["diamonds"]=min(20,(int)$data["diamonds"]);
+                foreach($plan["actions"] as $action){
+                    $res=$action["resource"];
+                    $before=(int)$data[$res];
+                    $after=min(AiResourceLedger::CAPS[$res],$before+$action["amount"]);
+                    if($after<=$before){continue;}
+                    $data[$res]=$after;
+                    $this->resourceLedger->record($id,$res,$after-$before,$before,$after,"simulated",
+                        $action["actor"],$action["location"],"simulated_gather",
+                        $plan["tools_paid"]?["tool_wear"=>1]:["tool_wear"=>1,"worn_tools_yield_halved"=>1],$now);
+                }
                 $data["last_tick"]=$now;
             }
             if($schedule->claim($id,"scout",$now)){
@@ -235,12 +232,37 @@ final class AiFactionDirector{
                     $consumed = (int)($stockpileBefore[$resource] ?? 0) - (int)$after;
                     if($consumed > 0){ $spent[$resource] = $consumed; }
                 }
-                if($spent !== []){ $this->spendResources($id, $spent); }
+                if($spent !== []){ $this->spendResources($id, $spent, "engineers", "wall_repair", "consumption", "base", $now); }
                 if(($eng["trapMaintenanceDue"] ?? false) === true){
                     $this->plugin->getDerps()?->rebuild($id);
                     $physical->recordTrapMaintenance($id, $now);
                 }
                 $physical->desertionCheck($id, $faction["members"], $now);
+            }
+            // Autonomous recruitment (Stage B): the recruit schedule
+            // slot finally has an execution path. Decision from roster
+            // vs personality target + vault vs reserve; signing fee
+            // leaves the REAL campaign vault (production funds mirror
+            // is synced so recruit()'s reserve guard sees the same
+            // money exactly once); failure refunds the vault.
+            if($physical !== null && $schedule->claim($id,"recruit",$now)){
+                $vaultNow=$campaign->factionVault($id);
+                $decision=AiPhysicalService::autonomousRecruitDecision($members,$vaultNow,(string)$data["goal"],$atWar,AiFactionPersonality::traits($id));
+                $data["last_recruit_decision"]=$decision+["at"=>$now];
+                if($decision["recruit"] && $decision["role"]!==null
+                    && $campaign->adjustFactionVault($id,-AiPhysicalService::RECRUIT_FEE)){
+                    $prod=$this->plugin->getAiProduction();
+                    if($prod!==null){$prod->setFactionState($id,$vaultNow,$prod->stockpile($id));}
+                    $signed=$physical->recruit($id,$faction["members"],$decision["role"],$now);
+                    if(($signed["ok"]??false)===true){
+                        $member=$signed["member"];
+                        $this->plugin->getHistory()->record("ai_recruitment",$id,$id,$id,
+                            $faction["name"]." recruited ".$member["name"]." as ".$member["role"]." for $".AiPhysicalService::RECRUIT_FEE." — ".$decision["reason"],3);
+                        $this->announceAiChat($id,(string)$faction["name"],"recruitment","",(string)$member["name"]);
+                    }else{
+                        $campaign->adjustFactionVault($id,AiPhysicalService::RECRUIT_FEE);
+                    }
+                }
             }
             unset($data);
         }
@@ -534,6 +556,8 @@ final class AiFactionDirector{
         return is_array($memory)?$memory:[];
     }
 
+    public function getResourceLedger() : AiResourceLedger{ return $this->resourceLedger; }
+
     // --- Economy: the director stockpile is the AI factions' bank. ---
     /** Current stockpile for one faction (what the brain spends on gear). */
     public function getStockpile(string $factionId) : array{
@@ -545,25 +569,40 @@ final class AiFactionDirector{
         ];
     }
 
-    /** Spend stockpile resources; false (spending nothing) when unaffordable. */
-    public function spendResources(string $factionId,array $costs) : bool{
+    /**
+     * Spend stockpile resources; false (spending nothing) when
+     * unaffordable. Every debit is ledger-recorded with actor/reason
+     * (Stage B provenance) so balances reconcile after any spend.
+     */
+    public function spendResources(string $factionId,array $costs,string $actor="faction",string $reason="spend",string $kind="consumption",string $location="base",?int $now=null) : bool{
         $data=&$this->state["factions"][$factionId];
         if(!is_array($data)){unset($data);return false;}
         foreach($costs as $resource=>$amount){
             if((int)($data[$resource]??0)<(int)$amount){unset($data);return false;}
         }
-        foreach($costs as $resource=>$amount){$data[$resource]=max(0,(int)($data[$resource]??0)-(int)$amount);}
+        foreach($costs as $resource=>$amount){
+            $amount=(int)$amount; if($amount<=0){continue;}
+            $before=(int)($data[$resource]??0);
+            $data[$resource]=$before-$amount;
+            $this->resourceLedger->record($factionId,(string)$resource,-$amount,$before,$before-$amount,$kind,$actor,$location,$reason,[],$now);
+        }
         unset($data);
         $this->save();
         return true;
     }
 
-    /** Credit stockpile resources back (refund a failed production debit). */
-    public function creditResources(string $factionId,array $amounts) : void{
+    /** Credit stockpile resources back (refund), ledger-recorded. Caps apply; actual delta recorded. */
+    public function creditResources(string $factionId,array $amounts,string $actor="faction",string $reason="refund",string $kind="transfer",string $location="base",?int $now=null) : void{
         $data=&$this->state["factions"][$factionId];
         if(!is_array($data)){unset($data);return;}
         foreach($amounts as $resource=>$amount){
-            $data[$resource]=max(0,(int)($data[$resource]??0)+(int)$amount);
+            $amount=(int)$amount; if($amount<=0){continue;}
+            $before=(int)($data[$resource]??0);
+            $cap=AiResourceLedger::CAPS[$resource]??PHP_INT_MAX;
+            $after=min($cap,$before+$amount);
+            if($after<=$before){continue;}
+            $data[$resource]=$after;
+            $this->resourceLedger->record($factionId,(string)$resource,$after-$before,$before,$after,$kind,$actor,$location,$reason,[],$now);
         }
         unset($data);
         $this->save();
@@ -734,8 +773,13 @@ final class AiFactionDirector{
                 break;
             }
             if($chosen===null){unset($data);continue;}
+            unset($data);
+            if(!$this->spendResources($id,["stone"=>48,"wood"=>24,"iron"=>8],"builders","outpost_construction","consumption","outpost")){
+                $this->plugin->getFactionTerritory()->releaseAiClaim($world->getFolderName(),(int)$faction["base_x"]+$chosen[0],(int)$faction["base_z"]+$chosen[1],$id);
+                continue;
+            }
+            $data=&$this->state["factions"][$id];
             $data["outpost_offsets"][$step]=$chosen;
-            $data["stone"]-=48;$data["wood"]-=24;$data["iron"]-=8;
             $data["expansion"]=$step;$data["buildings"]++;
             $this->plugin->getHistory()->record("ai_construction",$id,$id,"",
                 $faction["name"]." expanded to a strategic outpost at offset ".$chosen[0].", ".$chosen[1]." and started watchtower ".$step,3);
@@ -776,7 +820,7 @@ final class AiFactionDirector{
     }
 
     /** A visible worker mines one physical node; stockpile credit occurs only after block validation. */
-    public function minePhysicalNode(string $factionId,int $expansionStep,int $nodeIndex) : bool{
+    public function minePhysicalNode(string $factionId,int $expansionStep,int $nodeIndex,string $actor="visible_worker") : bool{
         $data=&$this->state["factions"][$factionId];
         if(!is_array($data) || $expansionStep<1 || $expansionStep>min(3,(int)($data["expansion"]??0))){unset($data);return false;}
         $nodes=[
@@ -804,7 +848,13 @@ final class AiFactionDirector{
         $block=$world->getBlockAt($centreX+$ox,$floorY,$centreZ+$oz);
         if($block->getName()!==$name){unset($data);return false;}
         $world->setBlockAt($centreX+$ox,$floorY,$centreZ+$oz,VanillaBlocks::AIR());
-        $data[$resource]+=$amount;
+        $before=(int)$data[$resource];
+        $after=min(AiResourceLedger::CAPS[$resource],$before+$amount);
+        $data[$resource]=$after;
+        if($after>$before){
+            $this->resourceLedger->record($factionId,$resource,$after-$before,$before,$after,"physical",$actor,
+                "outpost_node_".$nodeIndex,"physical_gather:".$name,["tool_wear"=>1]);
+        }
         unset($data);
         $this->save();
         return true;
@@ -927,7 +977,7 @@ final class AiFactionDirector{
             if($now-(int)($this->state["factions"][$attackerId]["last_cannon"]??0)<60){continue;}
             $roles=(array)($this->state["factions"][$attackerId]["war_roles"]??[]);
             if(!in_array("engineer",$roles,true)){continue;}
-            if(!$this->spendResources($attackerId,CannoningService::AI_CANNON_COST)){continue;}
+            if(!$this->spendResources($attackerId,CannoningService::AI_CANNON_COST,"cannon_crew","cannon_shot","consumption","war_front",$now)){continue;}
             $a=$byId[$attackerId]; $b=$byId[$defenderId];
             // Cannon staged 24 blocks short of the defender base centre.
             $dx=(int)$b["base_x"]-(int)$a["base_x"]; $dz=(int)$b["base_z"]-(int)$a["base_z"];
@@ -943,7 +993,7 @@ final class AiFactionDirector{
                 $this->plugin->getHistory()->record("ai_cannon_fire",$attackerId,$defenderId,$attackerId,
                     $a["name"]." cannon crew fired on ".$b["name"]." (stockpile cost paid, Raid Status live)",5);
             }else{
-                $this->creditResources($attackerId,CannoningService::AI_CANNON_COST);
+                $this->creditResources($attackerId,CannoningService::AI_CANNON_COST,"cannon_crew","cannon_shot_refund","transfer","war_front",$now);
             }
         }
     }
@@ -974,8 +1024,8 @@ final class AiFactionDirector{
                 // director debit below is the authoritative single spend.
                 $res=$physical->upgradeBase($id,$plan["upgrade"],$this->getStockpile($id),$now);
                 if(!($res["ok"]??false)){continue;}
-                if(!$this->spendResources($id,$plan["cost"])){continue;}
-            }elseif(!$this->spendResources($id,$plan["cost"])){continue;}elseif($plan["project"]==="choke_point"){$this->state["factions"][$id]["choke_point"]=true;}
+                if(!$this->spendResources($id,$plan["cost"],"engineers","engineering:".$plan["project"],"consumption","base",$now)){continue;}
+            }elseif(!$this->spendResources($id,$plan["cost"],"engineers","engineering:".$plan["project"],"consumption","base",$now)){continue;}elseif($plan["project"]==="choke_point"){$this->state["factions"][$id]["choke_point"]=true;}
             elseif($plan["project"]==="escape_route"){$this->state["factions"][$id]["escape_route"]=true;}
             elseif($plan["project"]==="repair_walls"){$physical->damageWall($id,-10);}
             $this->plugin->getHistory()->record("ai_engineering",$id,$id,$id,

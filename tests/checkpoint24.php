@@ -37,7 +37,7 @@ check(array_sum($paid)===$paidAfterDraw,"2.4 exploit: restart after draw does no
 check($j2->draw(0,$now)===null,"2.4 exploit: second draw with no tickets refused");
 // AH AI supply distortion guard wiring.
 $ah=file_get_contents($root."/src/Economy/AuctionHouseService.php");
-check(str_contains($ah,"AI supply distortion guard")&&str_contains($ah,"recorded * 0.5"),"2.4 exploit: AI AH supply capped, no dumping below half market");
+check(str_contains($ah,"aiSupplyAllows")&&str_contains($ah,"AI_PRICE_FLOOR_RATIO"),"2.4 exploit: AI AH supply capped (percentage, Stage B), no dumping below half market");
 // Leader succession wiring.
 $phys=file_get_contents($root."/src/Factions/AiPhysicalService.php");
 check(str_contains($phys,"function leaderSuccession"),"2.4: leader death/defection succession exists");

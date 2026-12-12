@@ -184,8 +184,8 @@ final class AiPhysicalService{
     public function physicalGather(string $factionId, string $memberId, int $nodeIndex, string $location, bool $blockBroken, bool $isVisible, int $now) : ?array{
         $node = self::NODE_YIELDS[$nodeIndex] ?? null;
         if($node === null || !$isVisible || !$blockBroken){ return null; }
-        $this->production->gather($factionId, (string)$node["resource"], (int)$node["amount"]);
-        return $this->production->recordGather($factionId, (string)$node["resource"], (int)$node["amount"], $memberId, $location, "physical", $now);
+        $added = $this->production->gather($factionId, (string)$node["resource"], (int)$node["amount"]);
+        return $this->production->recordGather($factionId, (string)$node["resource"], $added, $memberId, $location, "physical", $now, ["tool_wear"=>1]);
     }
 
     /**
@@ -195,8 +195,8 @@ final class AiPhysicalService{
      * paths are auditable apart.
      */
     public function simulatedGather(string $factionId, string $resource, int $amount, string $location, int $now) : array{
-        $this->production->gather($factionId, $resource, $amount);
-        return $this->production->recordGather($factionId, $resource, $amount, "simulation", $location, "simulated", $now);
+        $added = $this->production->gather($factionId, $resource, $amount);
+        return $this->production->recordGather($factionId, $resource, $added, "simulation", $location, "simulated", $now, ["tool_wear"=>1]);
     }
 
     /** Deterministic node pick for one visible gatherer (seeded by member index + tick). */
@@ -438,6 +438,45 @@ final class AiPhysicalService{
         $f["recruits"][] = $member;
         $this->putFactionState($factionId, $f);
         return ["ok" => true, "reason" => "", "member" => $member];
+    }
+
+    /**
+     * Autonomous recruitment decision (Stage B): should this faction
+     * sign someone on its staggered recruit slot, and as what?
+     * Ambitious/aggressive factions target a larger roster and recruit
+     * sooner (schedule period already scales); cautious factions keep
+     * a bigger cash reserve; a struggling faction below reserve does
+     * not recruit at all, however ambitious. Role = largest deficit
+     * against personality-shaped quotas. Pure: caller debits the real
+     * vault and calls recruit().
+     *
+     * @param array<int,array<string,mixed>> $members effective roster
+     * @param array<string,float> $traits
+     * @return array{recruit:bool,role:?string,target:int,reserve:int,reason:string}
+     */
+    public static function autonomousRecruitDecision(array $members, int $vault, string $goal, bool $atWar, array $traits) : array{
+        $ambition=(float)($traits["ambition"]??0.5); $aggression=(float)($traits["aggression"]??0.5);
+        $caution=(float)($traits["caution"]??0.5); $discipline=(float)($traits["economic_discipline"]??0.5);
+        $target=(int)round(11 + $ambition*10 + $aggression*4 + ($atWar||in_array($goal,["raid","defend"],true)?3:0));
+        $target=max(8,min(self::MAX_MEMBERS,$target));
+        $reserve=(int)round(5000 + $caution*12000 + $discipline*5000);
+        if(count($members)>=$target){
+            return ["recruit"=>false,"role"=>null,"target"=>$target,"reserve"=>$reserve,"reason"=>"roster_at_target"];
+        }
+        if($vault-self::RECRUIT_FEE<$reserve){
+            return ["recruit"=>false,"role"=>null,"target"=>$target,"reserve"=>$reserve,"reason"=>"below_reserve"];
+        }
+        $quotas=["attacker"=>0.30+$aggression*0.12,"defender"=>0.16+$caution*0.12,"archer"=>0.15,
+            "scout"=>0.08+(float)($traits["suspicion"]??0.5)*0.08,"engineer"=>0.08+$discipline*0.08];
+        $counts=array_fill_keys(self::RECRUIT_ROLES,0);
+        foreach($members as $m){ $r=(string)($m["role"]??""); if(isset($counts[$r])){$counts[$r]++;} }
+        $role=null;$worst=-1.0;
+        foreach($quotas as $r=>$q){
+            $deficit=$q*$target-$counts[$r];
+            if($deficit>$worst){$worst=$deficit;$role=$r;}
+        }
+        return ["recruit"=>true,"role"=>$role,"target"=>$target,"reserve"=>$reserve,
+            "reason"=>"roster ".count($members)."/".$target.", vault above reserve, largest role deficit: ".$role];
     }
 
     /**

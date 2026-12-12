@@ -236,7 +236,7 @@ final class FactionCampaignService extends Task{
                 if($this->tick-(int)($this->lastGearInvestment[$factionId]??-100000)<7200){continue;}
                 $cost=AiFactionBrain::gearInvestmentCost($avgTier);
                 $vaultCost=$decision==="buy_godset"?AiFactionBrain::GOD_SET_VAULT_COST:AiFactionBrain::GEAR_INVEST_VAULT_COST;
-                if((int)($faction["vault"]??0)>=$vaultCost && $this->plugin->getAiFactionDirector()->spendResources($factionId,$cost)){
+                if((int)($faction["vault"]??0)>=$vaultCost && $this->plugin->getAiFactionDirector()->spendResources($factionId,$cost,"gear_investment","gear_investment:".$decision,"consumption","base")){
                     $faction["vault"]-=$vaultCost;
                     $this->lastGearInvestment[$factionId]=$this->tick;
                     $bonus=$decision==="buy_godset"?100:40;

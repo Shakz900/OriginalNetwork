@@ -54,6 +54,7 @@ final class AiScheduleService{
         "engineering" => 600,
         "espionage" => 3600,
         "housekeeping" => 60, // global chunk-2 housekeeping
+        "member_grind" => 60, // one player-faction AI member's work cycle (keyed member:<uuid>)
     ];
     /** Global AI AH listing rate limit: at most one AI listing per this many seconds (+jitter). */
     public const GLOBAL_LISTING_INTERVAL = 90;
@@ -89,6 +90,8 @@ final class AiScheduleService{
         $factor = 1.0 + ($t["patience"] - 0.5) * 0.5 + ($t["caution"] - 0.5) * 0.3;
         if(in_array($activity, ["list","buy"], true)){ $factor -= ($t["greed"] - 0.5) * 0.5; }
         if(in_array($activity, ["produce","jackpot","gather"], true)){ $factor -= ($t["aggression"] - 0.5) * 0.3; }
+        if($activity === "recruit"){ $factor -= ($t["ambition"] - 0.5) * 0.6 + ($t["aggression"] - 0.5) * 0.2; }
+        if($activity === "member_grind"){ $factor -= ($t["competitiveness"] - 0.5) * 0.4; }
         if($activity === "list" && $marketHeat > 0.0){
             // Hot market (recorded price well above base): greedy/trader
             // factions bring surplus to market sooner, cautious barely move.
@@ -136,14 +139,14 @@ final class AiScheduleService{
      * faction seeds it in the future and returns false, so a fresh
      * SOTW faction never acts in its first seconds.
      */
-    public function claim(string $factionId, string $activity, int $now, float $marketHeat = 0.0) : bool{
+    public function claim(string $factionId, string $activity, int $now, float $marketHeat = 0.0, float $scale = 1.0) : bool{
         if(!isset($this->state["factions"][$factionId][$activity])){
             $this->seedFaction($factionId, $now);
             return false;
         }
         $entry = &$this->state["factions"][$factionId][$activity];
         if($now < (int)$entry["next_due"]){ unset($entry); return false; }
-        $period = self::periodFor($factionId, $activity, $marketHeat);
+        $period = max(15, (int)round(self::periodFor($factionId, $activity, $marketHeat) * max(0.4, min(2.5, $scale))));
         $entry["count"] = (int)$entry["count"] + 1;
         $entry["last_run"] = $now;
         // Jitter by run count so factions drift apart over time instead

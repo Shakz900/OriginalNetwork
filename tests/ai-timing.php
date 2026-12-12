@@ -135,8 +135,8 @@ $director = file_get_contents($root . "/src/Factions/AiFactionDirector.php");
 check(str_contains($director, "claim(\$id,\"director\"") && str_contains($director, "claim(\$id,\"gather\"")
     && str_contains($director, "applyOfflineBound"), "timing wiring: director claims staggered slots + offline bound");
 $ah = file_get_contents($root . "/src/Economy/AuctionHouseService.php");
-check(str_contains($ah, "tryClaimListing") && str_contains($ah, "MAX_LISTINGS_PER_PLAYER = 8") && str_contains($ah, "aiListings >= 40"),
-    "timing wiring: AH pacing inside listForFaction, 8/40 caps retained");
+check(str_contains($ah, "tryClaimListing") && str_contains($ah, "MAX_LISTINGS_PER_PLAYER = 8") && str_contains($ah, "aiSupplyAllows"),
+    "timing wiring: AH pacing inside listForFaction, 8 cap + percentage AI supply (Stage B)");
 // SOTW configured resources: director stockpile defaults are zero.
 check(str_contains($director, '"wood"=>0,"stone"=>0,"iron"=>0,"gold"=>0,"diamonds"=>0'),
     "timing SOTW: factions start with zero stockpile, grow it by gathering");
