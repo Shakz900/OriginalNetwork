@@ -83,3 +83,12 @@ auction-house:
   ai-supply-percent: 40
   ai-supply-min-allowance: 4
   ai-supply-absolute-cap: 40
+
+# Main named estate factions (Shaakir 2026-12-12): Hoxton is the
+# owner's player faction, seeded for the owner on join; Homerton,
+# HollyST, Pembury (allies) and LondonFields, Amhurst, BethnalGreen,
+# RR, Kingsmead (enemies) are main AI factions alongside the 20
+# cosmic AI factions. Standing diplomacy binds to these real records.
+standing-factions:
+  owner-name: "Void2Steps"
+  player-faction: "Hoxton"

@@ -233,3 +233,18 @@ Not pushed by builder — parent verifies/pushes/phar.
 - Details: `docs/AI-LOGIC-AUDIT-2026-12-12.md`, `WISHLIST-CHECKLIST.md` §11.
 - Blocked on Shaakir: /vote site, Hardpoint coordinates, jackpot
   defaults ($500/24h/100% unconfirmed), live Bedrock play feedback.
+
+## 2026-12-12 lifecycle pass (09:27–09:30 GMT brief)
+
+Main named factions (Hoxton player faction seeded for owner;
+Homerton/HollyST/Pembury allies; LondonFields/Amhurst/
+BethnalGreen/RR/Kingsmead enemies) are real roster factions
+alongside the exact cosmic 20. AiLifecycleService: phase gates,
+equipment registry/provenance, strategic distribution, need-based
+AH, attributed combat. No free gear_xp progression. 7-day sim:
+first advanced 12.8h, G-Set piece 17.4h, complete G-Set 23.8h,
+514 AH listings (was 1,963), 348 sales, money exact, report
+docs/SIM-7DAY-REPORT-2026-12-12.md. Suite 2,719 PASS exit 0
+(builder). Not pushed — parent verifies/pushes/phar. Bedrock
+verification still Shaakir's; live G-Set manufacture jobs partial
+(registry/distribution/gates live, job tick is simulation-driven).

@@ -125,3 +125,56 @@ SHA-256 `e8439d205a4bd9ebe4b985af7e565d744af22012f06776fa8d371e530114f134`.
   perf` instrumentation. Headless numbers are NOT live verification.
 - Suite at final SHA: exit 0 (2,708 PASS lines; stage-d sim counts
   vary by run). LIVE-BEDROCK-VERIFIED stays empty.
+
+## 2026-12-12 lifecycle pass (Shaakir 09:27–09:30 GMT)
+
+Shaakir rejected the previous 7-day sim as not demonstrating the
+gameplay lifecycle, and corrected the faction hierarchy: **Hoxton,
+Homerton, HollyST, Pembury, LondonFields, Amhurst, BethnalGreen,
+RR, Kingsmead are the MAIN factions**; the 20 cosmic names are AI
+factions alongside them. Neither set dropped.
+
+Local commits (builder, not pushed — parent verifies/pushes/phar):
+`f14ee28` lifecycle authority, `bea0407` live wiring, `ea194d1`
+simulation, `c2a1b38` stage-d checks + report. Suite: **2,719 PASS
+exit 0** (builder-run; parent to verify).
+
+- `AiLifecycleService` is the single authority shared by live ticks
+  and simulation: SOTW phase gates (0–1h basic/no AH, 1–3h early
+  gear/limited surplus AH, 3–6h advanced ingredients, 6–12h first
+  advanced pieces, 12–24h divergence, days 2–3 advantage, days 4–7
+  established), equipment registry (unique piece id, slot, set,
+  real blueprint enchants via `CosmicLoadoutService::blueprint`,
+  provenance inputs/crafter/time, owner/status/history), strategic
+  distribution, need-based AH surplus/buy decisions, task
+  assignment, combat accounting (damage exchanges, kill attribution,
+  assists, potions, retreat, equipment loss, holy protection).
+- Main named factions are real campaign-roster AI factions (8 named
+  + 20 cosmic = 28, main ring closer to spawn, save migration
+  appends named factions to existing 20-faction saves). Hoxton is
+  seeded as the owner's player faction on join
+  (`standing-factions.owner-name` config, not hardcoded logic);
+  standing diplomacy binds to real records, never lapses/betrays;
+  enemy main factions hold standing grudges vs Hoxton.
+- Live gear progression no longer grants free gear_xp/materials:
+  member tier derives from equipped registry pieces;
+  `recordProducedGear` registers a real piece and issues it
+  strategically. AH production/buying phase- and need-gated.
+  Honest partial: live G-Set manufacture is not yet job-driven in
+  the tick (registry/distribution/phase gates are; the simulation
+  drives full manufacture jobs through the same catalogue/costs).
+- 7-day simulation (`tests/lifecycle-sim.php`, report
+  `docs/SIM-7DAY-REPORT-2026-12-12.md`, every day every faction,
+  main first): first advanced piece 12.8h, first G-Set piece 17.4h,
+  first complete G-Set 23.8h (leader, planned manufacture), first
+  God piece 29.2h, no complete God Set in 7 days (honest), AH 514
+  listings/7d (3.1/hour average — cap is a maximum, not a target;
+  was 1,963), 348 sales, first listing 18.2h genuine surplus,
+  expired listings return to storage, 33 battles with attributed
+  kills, 13 Hoxton raids with ally help + intel sharing, betrayals
+  0 (stable run, valid), money conserved exactly, stockpiles
+  reconcile with provenance ledger. Scenarios: wealthy-aggressive,
+  shocked/struggling, roster-halved trajectories diverge.
+- Categories kept separate: this is simulation + automated tests.
+  Axolotl load not rerun this pass. LIVE-BEDROCK-VERIFIED stays
+  empty — Shaakir's client test only.
