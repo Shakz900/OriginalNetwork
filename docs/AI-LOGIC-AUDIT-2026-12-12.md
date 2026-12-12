@@ -229,3 +229,44 @@ via spend/transfer paths but AI-vs-AI wars still transfer vault
 money, not stockpile materials; physical gather provenance covers
 outpost nodes, visible-worker field gathering credits the
 production stockpile (reconciled there); live Bedrock unverified.
+
+## Stage C — physical/simulated reconciliation + production lifecycle (2026-12-12)
+
+Findings confirmed: campaign reconcile spawned scout+worker+builder
+Human entities for all 20 factions unconditionally (up to 60 FULL
+entities, VisibleAiDirector/ClientEntityLayer never consulted on
+this path), death/closure instantly respawned full-health at base
+with task/inventory/health lost, expansion retarget teleported
+agents, and godset/brew ingredients (netherite_ingot,
+enchant_book_legendary, nether_wart) had no acquisition path at
+all — those recipes could never legitimately run.
+
+Fixes: AiAgentStateService (ai_agent_state.json) — one persistent
+record per faction|role agent, single-representation invariant
+(claimPhysical refuses duplication), demote saves exact
+position/health/gear/task-progress/inventory/history, promote
+restores the record (convenient spawn points ignored), death
+records + 120s respawn gate at base with inventory lost once,
+restart demotes stale physical claims keeping snapshots.
+Campaign reconcile now tier-gates via VisibleAiDirector (distance
+to nearest player, TPS, 32 cap; event scouts stay physical),
+seeds simulated records, checkpoints physical agents, saves on
+demote/death/shutdown; expansion retarget walks instead of
+teleporting. Production: INGREDIENT_SOURCES for every input
+(gather/process/market), recursive planProduction with role
+assignment + missing/unobtainable, acquireIngredient buys market
+ingredients with reserve-guarded real funds + provenance,
+executeLifecycle plan->buy->process->craft->keep/sell->reassess,
+gather shortages block with assignments, nothing fabricated.
+Proof: tests/stage-c.php 54 checks (5 switch cycles, tiers/cap,
+death/restart, source guards, empty->blocked, limited->godset
+exact accounting, reserve refusal, brew chain). Suite 2,635 PASS
+exit 0, PHPUnit 31/128, php -l clean, validate-source exit 0
+(pre-existing EndMobSpawnerService warning), Axolotl load Done
+(8.322s) 0 CRITICAL/ERROR, phar 4,009,598 bytes.
+Honest gaps: client-only ghost visuals not yet shown for demoted
+agents (tier recorded, packets not sent on this path); market
+ingredient prices are reference prices, not live AH purchases;
+member gear-tier materials/xp progression remains abstract;
+live Bedrock handoff/production feel NOT verified. Stage D
+(loaded performance, wishlist gaps, long simulation) pending.

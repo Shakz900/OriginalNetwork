@@ -5,6 +5,41 @@ live Bedrock gameplay are three different things and are never merged.
 **Live Bedrock verification has NOT been done for anything below** —
 it needs Shaakir's Windows server + Bedrock client.
 
+## 2026-12-12 — Critical audit Stage C (reconciliation, production lifecycle)
+
+- **Agents are records first, entities second**: new
+  `AiAgentStateService` (`ai_agent_state.json`), one persistent
+  record per faction|role agent with a single-representation
+  invariant — promotion cannot duplicate an agent. Campaign
+  reconcile now gates spawning on `VisibleAiDirector` tier
+  (nearest-player distance, TPS, 32 FULL cap; event scouts stay
+  physical) instead of spawning up to 60 entities for all 20
+  factions unconditionally. Demotion saves exact
+  position/health/gear/task/inventory; promotion restores the
+  record, never a convenient full-health spawn. Death is recorded
+  with a 120s respawn gate at base, inventory lost once; restart
+  demotes stale physical claims keeping snapshots; expansion
+  retarget walks instead of teleporting.
+- **Production lifecycle complete on paper and in execution**:
+  every recipe ingredient has a legitimate source
+  (gather/process/market); recursive planner assigns roles and
+  reports missing/unobtainable; market ingredients
+  (netherite, legendary book, nether wart — previously
+  unobtainable, recipes could never run) are bought with
+  reserve-guarded real funds; `executeLifecycle` runs
+  plan -> buy -> process -> craft -> keep/sell -> reassess.
+  Empty stockpile blocks on gathering with assignments, creates
+  nothing; limited stockpile + funds finishes a godset piece
+  with exact accounting and provenance reconciliation.
+- Proof: tests/stage-c.php (54 checks). Full suite 2,635 PASS
+  exit 0, PHPUnit 31/128 OK, php -l clean, Axolotl load Done
+  (8.322s), 0 CRITICAL/ERROR, phar 4,009,598 bytes.
+  Live Bedrock NOT done. Honest gaps: client-only ghosts not
+  yet shown for demoted agents; market prices are reference
+  prices, not live AH ingredient purchases; Stage D (loaded
+  performance, wishlist gaps, long 20-faction simulation)
+  pending parent verification of Stage C.
+
 ## 2026-12-12 — Critical audit Stage B (scheduling, resources, AH supply)
 
 - **Autonomous recruitment now executes**: director tick claims each

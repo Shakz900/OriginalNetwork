@@ -198,7 +198,7 @@ needs Shaakir's Windows server + Bedrock client.
 | Movement/navigation | PARTIAL | pathfinder drops/lava/stuck sidestep, hierarchical goals | checkpoint1 | Complex bases unverified live |
 | Warfare | CODE COMPLETE / TESTS PASSING | roles/prep/failed-raid/losing/retaliation/peace reparations/cannons | scenario B, checkpoint23 | Cannon aim is lobbed, not precision |
 | Engineering | CODE COMPLETE / TESTS PASSING | inspectBase + projects, real consumption | checkpoint23 | Structures are upgrades, not freeform builds |
-| Production lifecycle | PARTIAL | physical gather (real entity) + simulated bounded, no duplication | checkpoint2 | Full cycle not watched in Bedrock |
+| Production lifecycle | CODE COMPLETE / TESTS PASSING | Stage C: ingredient-source map for all 8 recipes, recursive planner (role assignment, missing/unobtainable), market acquisition with real funds (netherite/legendary book/wart), execute chain empty->blocked-on-gather, limited->finished godset with exact accounting | tests/stage-c.php | Full cycle not watched in Bedrock; market prices are reference/recorded, live AH ingredient buying not wired |
 | Diplomacy | CODE COMPLETE / TESTS PASSING | allianceValue/abandon/betray/peaceTerms applied | checkpoint22/23 | — |
 | Espionage/counterintel | CODE COMPLETE / TESTS PASSING | reliability, noisy/planted intel, sweeps | checkpoint23 | — |
 | Mercenaries | CODE COMPLETE / TESTS PASSING | fight live, self-interest counter/refuse/abandon | checkpoint2 | — |
@@ -210,7 +210,7 @@ needs Shaakir's Windows server + Bedrock client.
 | Learning | CODE COMPLETE / TESTS PASSING | strategyAdjustment, merchant reliability, route traps | checkpoint22 | — |
 | Communication/reasoning | PARTIAL | explanations from scored factors, task reports, chat | checkpoint22/23 | Dialogue templates, not free text |
 | World state truth | CODE COMPLETE / TESTS PASSING | economy/inventory/faction/reputation authorities | audit docs | — |
-| Autonomy/LOD | PARTIAL | director alive empty server, physical vs simulated honest | director-alive tests | — |
+| Autonomy/LOD | CODE COMPLETE / TESTS PASSING | Stage C: AiAgentStateService persistent per-agent records, VisibleAiDirector tier gates spawning (32 cap), demote saves exact snapshot, promote restores place/health/task/inventory, death respawn gate, restart demotes stale claims | tests/stage-c.php | Client-only ghosts not yet shown for demoted agents; Bedrock handoff feel unverified |
 | Performance | PARTIAL | measured 20-faction decision+events 0.64ms; throttled ticks | checkpoint24 | Live TPS with players unverified |
 | Persistence | CODE COMPLETE / TESTS PASSING | atomic JsonFileStore, .bak recovery, schema reject, idempotency | checkpoint24 | — |
 | LLM advisory | CODE COMPLETE / TESTS PASSING | timeout/schema/fallback, never authoritative | checkpoint24 | — |
@@ -225,3 +225,4 @@ needs Shaakir's Windows server + Bedrock client.
 | Event intelligence | CODE COMPLETE / TESTS PASSING | eventSnapshot real competitors/time/reward/distance/supplies, null unknowns penalised, unreachable skipped | tests/stage-a-intel.php | Boss/LMS/outpost/EOTW expose no timer (honest null) |
 | War learning telemetry | CODE COMPLETE / TESTS PASSING | Measured battle telemetry -> contextual causes/lessons persisted per opponent; no fabricated 0.8/0/1.5 | tests/stage-a-intel.php | Bow damage not counted; allies_present measured 0 in current staging |
 | Stage B: scheduling/resources/AH supply | CODE COMPLETE / TESTS PASSING | Autonomous recruitment tick (personality/wealth/war decision, real vault debit); per-member grind slots off housekeeping gate; AiResourceLedger provenance for every stockpile mutation + named-worker simulated gathering with tool upkeep; production baseline+net reconciliation; AH genuine 40% AI supply (configurable, bootstrap 4, absolute cap 40), price band 0.5-2.5x, expired/cancelled AI items to gear chest | tests/stage-b.php (38 checks), suite 2,581 PASS exit 0 | Live Bedrock unverified; Stage C-D pending parent verification |
+| Stage C: reconciliation + production lifecycle | CODE COMPLETE / TESTS PASSING | See Autonomy/LOD + Production lifecycle rows | tests/stage-c.php (54 checks), suite 2,635 PASS exit 0, PHPUnit 31/128, Axolotl load Done 8.322s 0 CRITICAL/ERROR | Live Bedrock NOT done; Stage D pending parent verification |
