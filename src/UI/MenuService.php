@@ -4,70 +4,111 @@ namespace Network\Core\UI;
 use Network\Core\Main;
 use Network\Core\Gear\GearService;
 use Network\Core\World\PracticeArenaBuilder;
+use pocketmine\block\VanillaBlocks;
+use pocketmine\item\Item;
+use pocketmine\item\VanillaItems;
 use pocketmine\player\Player;
 use Throwable;
+
+/**
+ * Game menus — inventory GUIs now, not forms.
+ *
+ * Shaakir's rule (2026-12-11): wherever the game pops up a form with
+ * big rectangle buttons, it opens a real inventory GUI instead — the
+ * player sees real items in a chest window, with their own inventory
+ * along the bottom, and clicks an item to act. Navigation menus are
+ * VirtualMenu pages (one item per choice). Pure TEXT screens (event
+ * board, journey, faction intel, set details, enchantment lists)
+ * cannot be shown in a chest window at all — a chest has no text
+ * area, and Axolotl 5.51.3 offers no other in-game text surface
+ * except chat — so those screens now print to chat instead of
+ * opening a form. That is the recorded closest alternative, not a
+ * silent form: see docs/TRADE-GUI-2026-12-11.md.
+ */
 final class MenuService{
     public function __construct(private Main $plugin){}
 
-    /** Button with a vanilla Bedrock texture icon: [text, texture path]. */
-    private static function icon(string $text, string $path): array{ return [$text, $path]; }
+    /** One menu entry: a real item (the button) + the action it runs. */
+    private static function entry(Item $item, string $name, array $lore, callable $action) : array{
+        $item->setCustomName($name);
+        if($lore !== []){ $item->setLore($lore); }
+        return ["item" => $item, "action" => $action];
+    }
+
     public function openControlPanel(Player $player):void{
         if(!$player->hasPermission("originalnetwork.admin")){$player->sendMessage("§cAdmin permission required.");return;}
         $c=$this->plugin->getAdminControls()->all();
         $season=$this->plugin->getHistory()->getSeason();
-        $buttons=[
-            ($c["simulation_paused"]?"§aResume":"§ePause")." AI simulation",
-            "Offline protection: ".($c["offline_protection"]?"§aON":"§cOFF"),
-            "Pause when server empty: ".($c["pause_when_empty"]?"§aON":"§cOFF"),
-            "AI campaigns: ".($c["ai_campaigns"]?"§aON":"§cOFF"),
-            "Faction drama: ".($c["drama_enabled"]?"§aON":"§cOFF"),
-            "Event schedule: ".($c["event_scheduling"]?"§aON":"§cOFF"),
-            "§bAI difficulty: §f".strtoupper($c["difficulty"]),
-            "§6Force Envoy",
-            "§eForce KOTH",
-            "§cStart EOTW",
-            "§7Back"
+        $toggle = fn(string $label, bool $on, callable $flip) => self::entry(
+            VirtualGlass::pane($on ? \pocketmine\block\utils\DyeColor::LIME() : \pocketmine\block\utils\DyeColor::RED(), $label . ": " . ($on ? "§aON" : "§cOFF"), ["§7Click to toggle."]),
+            $label . ": " . ($on ? "§aON" : "§cOFF"),
+            ["§7Click to toggle."],
+            $flip
+        );
+        $entries = [
+            $toggle("§ePause AI simulation", (bool)$c["simulation_paused"], fn(Player $p) => $this->flipControl($p, "simulation_paused")),
+            $toggle("§eOffline protection", (bool)$c["offline_protection"], fn(Player $p) => $this->flipControl($p, "offline_protection")),
+            $toggle("§ePause when server empty", (bool)$c["pause_when_empty"], fn(Player $p) => $this->flipControl($p, "pause_when_empty")),
+            $toggle("§eAI campaigns", (bool)$c["ai_campaigns"], fn(Player $p) => $this->flipControl($p, "ai_campaigns")),
+            $toggle("§eFaction drama", (bool)$c["drama_enabled"], fn(Player $p) => $this->flipControl($p, "drama_enabled")),
+            $toggle("§eEvent schedule", (bool)$c["event_scheduling"], fn(Player $p) => $this->flipControl($p, "event_scheduling")),
+            self::entry(VanillaItems::CLOCK(), "§bAI difficulty: §f" . strtoupper((string)$c["difficulty"]), ["§7Simulation: " . ($c["simulation_paused"] ? "PAUSED" : "RUNNING"), "§7Season: " . $season["state"], "§7Click to cycle easy → normal → hard → elite."], fn(Player $p) => $this->cycleDifficulty($p)),
+            self::entry(VanillaItems::COMPASS(), "§6Force Envoy", ["§7Start an Envoy now."], fn(Player $p) => $p->sendMessage($this->plugin->getFactionCampaign()->forceEnvoy() ? "§aEnvoy started." : "§cWarzone is not ready.")),
+            self::entry(VanillaBlocks::GOLD()->asItem(), "§eForce KOTH", ["§7Start KOTH now."], fn(Player $p) => $p->sendMessage($this->plugin->getFactionCampaign()->forceKoth() ? "§aKOTH started." : "§cKOTH is already active or Warzone is not ready.")),
+            self::entry(VanillaBlocks::TNT()->asItem(), "§cStart EOTW", ["§7Final faction war in 60 seconds.", "§7Claims lock, F Top freezes. Map deletion is not automatic."], fn(Player $p) => $this->startEotw($p)),
         ];
-        $player->sendForm(new MenuForm("§l§4ADMIN CONTROL PANEL","§7Persistent server controls\n§fSimulation: ".($c["simulation_paused"]?"PAUSED":"RUNNING")."\n§fOffline protection: ".($c["offline_protection"]?"enabled":"disabled")."\n§fDifficulty: ".$c["difficulty"]."\n§fSeason: ".$season["state"]."\n\n§8Offline protection pauses autonomous simulation when the server is empty. EOTW does not delete world files.",$buttons,function(Player $p,int $i):void{
-            if(!$p->hasPermission("originalnetwork.admin")){return;}
-            $controls=$this->plugin->getAdminControls();
-            $settings=$controls->all();
-            try{
-                if($i===0){$controls->set("simulation_paused",!$settings["simulation_paused"],$p->getName());}
-                elseif($i===1){$controls->set("offline_protection",!$settings["offline_protection"],$p->getName());}
-                elseif($i===2){$controls->set("pause_when_empty",!$settings["pause_when_empty"],$p->getName());}
-                elseif($i===3){$controls->set("ai_campaigns",!$settings["ai_campaigns"],$p->getName());}
-                elseif($i===4){$controls->set("drama_enabled",!$settings["drama_enabled"],$p->getName());}
-                elseif($i===5){$controls->set("event_scheduling",!$settings["event_scheduling"],$p->getName());}
-                elseif($i===6){
-                    $levels=["easy","normal","hard","elite"];
-                    $next=($levels[(array_search($settings["difficulty"],$levels,true)+1)%count($levels)]);
-                    $controls->set("difficulty",$next,$p->getName());
-                }elseif($i===7){
-                    $p->sendMessage($this->plugin->getFactionCampaign()->forceEnvoy()?"§aEnvoy started.":"§cWarzone is not ready.");
-                }elseif($i===8){
-                    $p->sendMessage($this->plugin->getFactionCampaign()->forceKoth()?"§aKOTH started.":"§cKOTH is already active or Warzone is not ready.");
-                }elseif($i===9){
-                    $started=$controls->startEotw($p->getName(),static function() use ($p): void{
-                        $p->sendMessage("§cEOTW is now active. Claims are locked and F Top is frozen. Map deletion is not automatic.");
-                    });
-                    $p->sendMessage($started?"§cEOTW warning started. Final faction war begins in 60 seconds. Map deletion is not automatic.":"§eEOTW is already active or in its warning period.");
-                }else{return;}
-            }catch(\Throwable $e){$p->sendMessage("§cControl update failed: ".$e->getMessage());}
-            $this->openControlPanel($p);
-        }));
+        VirtualMenu::open($player, "§l§4ADMIN CONTROL PANEL", $entries);
     }
+
+    private function flipControl(Player $player, string $key) : void{
+        if(!$player->hasPermission("originalnetwork.admin")){ return; }
+        try{
+            $controls = $this->plugin->getAdminControls();
+            $settings = $controls->all();
+            $controls->set($key, !$settings[$key], $player->getName());
+        }catch(Throwable $e){ $player->sendMessage("§cControl update failed: " . $e->getMessage()); return; }
+        $this->openControlPanel($player);
+    }
+
+    private function cycleDifficulty(Player $player) : void{
+        if(!$player->hasPermission("originalnetwork.admin")){ return; }
+        $controls = $this->plugin->getAdminControls();
+        $settings = $controls->all();
+        $levels = ["easy", "normal", "hard", "elite"];
+        $next = $levels[((int)array_search($settings["difficulty"], $levels, true) + 1) % count($levels)];
+        $controls->set("difficulty", $next, $player->getName());
+        $this->openControlPanel($player);
+    }
+
+    private function startEotw(Player $player) : void{
+        $controls = $this->plugin->getAdminControls();
+        $started = $controls->startEotw($player->getName(), static function() use ($player): void{
+            $player->sendMessage("§cEOTW is now active. Claims are locked and F Top is frozen. Map deletion is not automatic.");
+        });
+        $player->sendMessage($started ? "§cEOTW warning started. Final faction war begins in 60 seconds. Map deletion is not automatic." : "§eEOTW is already active or in its warning period.");
+    }
+
     public function openMain(Player $player) : void{
-        $player->sendForm(new MenuForm("§l§bORIGINAL NETWORK","§7Choose your game mode.\n\n§fPractice §7— fight the AI.\n§fFaction Universe §7— 20 rival factions and 298 AI agents.\n§fMaps §7— travel between arenas.",[self::icon("§bPractice PvP","textures/items/diamond_sword"),self::icon("§6Faction Universe","textures/items/nether_star"),self::icon("§aMaps & Warps","textures/items/compass"),self::icon("§dGear & God Sets","textures/items/diamond_chestplate"),self::icon("§eShop & Trading","textures/items/emerald"),self::icon("§6Daily Challenges","textures/items/book"),self::icon("§bWhat's On — Events","textures/items/clock"),self::icon("§aYour Journey","textures/items/map")],function(Player $p,int $i):void{
-            match($i){0=>$this->openPractice($p),1=>$this->openFactions($p),2=>$this->openMaps($p),3=>$this->openGear($p),4=>$this->plugin->getShop()->open($p),5=>$this->plugin->getDailyChallenges()->showDaily($p),6=>$this->openEvents($p),7=>$this->openJourney($p)};
-        }));
+        $entries = [
+            self::entry(VanillaItems::DIAMOND_SWORD(), "§bPractice PvP", ["§7Fight the AI."], fn(Player $p) => $this->openPractice($p)),
+            self::entry(VanillaItems::NETHER_STAR(), "§6Faction Universe", ["§720 rival factions and 298 AI agents."], fn(Player $p) => $this->openFactions($p)),
+            self::entry(VanillaItems::COMPASS(), "§aMaps & Warps", ["§7Travel between arenas."], fn(Player $p) => $this->openMaps($p)),
+            self::entry(VanillaItems::DIAMOND_CHESTPLATE(), "§dGear & God Sets", ["§7Sets, enchants, the Enchanter."], fn(Player $p) => $this->openGear($p)),
+            self::entry(VanillaItems::EMERALD(), "§eShop & Trading", ["§7Buy supplies, sell, trade with AI."], fn(Player $p) => $this->plugin->getShop()->open($p)),
+            self::entry(VanillaItems::BOOK(), "§6Daily Challenges", ["§7Today's challenges."], fn(Player $p) => $this->plugin->getDailyChallenges()->showDaily($p)),
+            self::entry(VanillaItems::CLOCK(), "§bWhat's On — Events", ["§7Live Envoy / KOTH / LMS / boss countdowns."], fn(Player $p) => $this->openEvents($p)),
+            self::entry(VanillaItems::PAPER(), "§aYour Journey", ["§7Your first-session progress and daily reward."], fn(Player $p) => $this->openJourney($p)),
+        ];
+        VirtualMenu::open($player, "§l§bORIGINAL NETWORK", $entries);
     }
-    /** "What's on" board: live Envoy/KOTH/LMS/boss countdowns, /events. */
+
+    /** "What's on" board: live Envoy/KOTH/LMS/boss countdowns — chat text (a chest window has no text area). */
     public function openEvents(Player $player) : void{
-        $text = $this->plugin->getEventSchedule()->scheduleText();
-        $player->sendForm(new MenuForm("§l§6WHAT'S ON", $text, [self::icon("§7Back","textures/items/arrow")], fn(Player $p,int $i)=>$this->openMain($p)));
+        $player->sendMessage("§l§6WHAT'S ON\n" . $this->plugin->getEventSchedule()->scheduleText());
+        $player->sendMessage("§7Open §f/menu §7again to go back.");
     }
-    /** The first-session journey: current step, progress, daily reward. */
+
+    /** The first-session journey: current step, progress, daily reward — chat text. */
     public function openJourney(Player $player) : void{
         $uuid = $player->getUniqueId()->toString();
         $onboarding = $this->plugin->getOnboarding();
@@ -75,60 +116,88 @@ final class MenuService{
         $daily = $this->plugin->getDailyRewards();
         $lines = [
             "§b★ §lYOUR JOURNEY",
-            "",
             "§fStep " . ($progress["step"] + 1) . " of 7: §e" . $progress["step_name"],
             "§7" . $progress["instruction"],
             $progress["complete"] ? "§aJourney complete — grind, gear up, fight, raid." : "§7Progress: §f" . $progress["grind"] . "/" . $progress["grind_target"] . " grind §8| §f$" . number_format($progress["earned"]) . "/$" . number_format($progress["earn_target"]) . " earned",
-            "",
             "§eDaily reward: §7" . ($daily->canClaim($uuid) ? "ready to claim — day " . ($daily->streak($uuid) + 1) . " streak" : "claimed — " . $daily->streak($uuid) . "-day streak, back tomorrow"),
             "§7Quest Tokens: §e" . $this->plugin->getQuests()->tokens($uuid),
             "§7Rank: §b" . \Network\Core\Player\RankService::displayName($this->plugin->getRanks()->getRank($uuid)),
         ];
-        $player->sendForm(new MenuForm("§l§aYOUR JOURNEY", implode("\n", $lines), [self::icon("§7Back","textures/items/arrow")], fn(Player $p,int $i)=>$this->openMain($p)));
+        $player->sendMessage(implode("\n", $lines));
+        $player->sendMessage("§7Open §f/menu §7again to go back.");
     }
+
     public function openPractice(Player $player) : void{
-        $player->sendForm(new MenuForm("§l§bPRACTICE","§7Pick your fight and difficulty.",[self::icon("§a1v1 Bot Duel","textures/items/iron_sword"),self::icon("§e5v5 Team Battle","textures/items/diamond_sword"),self::icon("§6Tight-Cell Practice (legacy)","textures/items/ender_pearl"),self::icon("§7Back","textures/items/arrow")],function(Player $p,int $i):void{
-            if($i===3){$this->openMain($p);}else{$this->openDifficulty($p,[0=>"solo",1=>"team",2=>"derp"][$i]);}
-        }));
+        $entries = [
+            self::entry(VanillaItems::IRON_SWORD(), "§a1v1 Bot Duel", ["§7You vs one AI."], fn(Player $p) => $this->openDifficulty($p, "solo")),
+            self::entry(VanillaItems::DIAMOND_SWORD(), "§e5v5 Team Battle", ["§7Your squad vs their squad."], fn(Player $p) => $this->openDifficulty($p, "team")),
+            self::entry(VanillaItems::ENDER_PEARL(), "§6Tight-Cell Practice (legacy)", ["§7The old 1-wide fight cell."], fn(Player $p) => $this->openDifficulty($p, "derp")),
+        ];
+        VirtualMenu::open($player, "§l§bPRACTICE", $entries, fn(Player $p) => $this->openMain($p), "§7Back");
     }
+
     private function openDifficulty(Player $player,string $mode):void{
-        $player->sendForm(new MenuForm($mode==="derp"?"§l§6TIGHT-CELL TEST":($mode==="solo"?"§l§bBOT DUEL":"§l§bTEAM BATTLE"),"§7Select AI difficulty.",[self::icon("§aBeginner","textures/items/wooden_sword"),self::icon("§eCasual","textures/items/stone_sword"),self::icon("§6Competitive","textures/items/iron_sword"),self::icon("§cAdvanced","textures/items/diamond_sword"),self::icon("§4Elite","textures/items/netherite_sword"),self::icon("§7Back","textures/items/arrow")],function(Player $p,int $i)use($mode):void{
-            if($i===5){$this->openPractice($p);return;}
-            $difficulty=["beginner","casual","competitive","advanced","elite"][$i];
-            if($mode==="solo"){$this->plugin->getBotMatches()->start($p,$difficulty);}elseif($mode==="derp"){$this->plugin->getBotMatches()->start($p,$difficulty,true);}else{$this->plugin->getBotTeamMatches()->start($p,$difficulty);}
-        }));
+        $entries = [
+            self::entry(VanillaItems::WOODEN_SWORD(), "§aBeginner", [], fn(Player $p) => $this->startBotMatch($p, $mode, "beginner")),
+            self::entry(VanillaItems::STONE_SWORD(), "§eCasual", [], fn(Player $p) => $this->startBotMatch($p, $mode, "casual")),
+            self::entry(VanillaItems::IRON_SWORD(), "§6Competitive", [], fn(Player $p) => $this->startBotMatch($p, $mode, "competitive")),
+            self::entry(VanillaItems::DIAMOND_SWORD(), "§cAdvanced", [], fn(Player $p) => $this->startBotMatch($p, $mode, "advanced")),
+            self::entry(VanillaItems::NETHERITE_SWORD(), "§4Elite", [], fn(Player $p) => $this->startBotMatch($p, $mode, "elite")),
+        ];
+        $title = $mode === "derp" ? "§l§6TIGHT-CELL TEST" : ($mode === "solo" ? "§l§bBOT DUEL" : "§l§bTEAM BATTLE");
+        VirtualMenu::open($player, $title, $entries, fn(Player $p) => $this->openPractice($p), "§7Back");
     }
+
+    private function startBotMatch(Player $player, string $mode, string $difficulty) : void{
+        if($mode === "solo"){ $this->plugin->getBotMatches()->start($player, $difficulty); }
+        elseif($mode === "derp"){ $this->plugin->getBotMatches()->start($player, $difficulty, true); }
+        else{ $this->plugin->getBotTeamMatches()->start($player, $difficulty); }
+    }
+
     public function openFactions(Player $player):void{
         try{
             $this->plugin->getFactionCampaign()->ensureWorld();
             $s=$this->plugin->getFactionCampaign()->getSummary();
             $mapStatus=$this->plugin->getFactionCampaign()->isReady()?"§aMap ready":"§eMap terrain generating";
-            $player->sendForm(new MenuForm("§l§6FACTION UNIVERSE","§7A living AI faction map.\n".$mapStatus."\n\n§fAI factions: §e".$s["factions"]."\n§fFaction agents: §e".$s["agents"]."\n§fLargest faction: §e".$s["largest"]."\n\n§7Jump from the spaceship into the Warzone. Each base has a water-fed derp, a 1-wide / 2-high fight cell, defender firing slits and a breakable rescue gate. Your four VoidLegion squad bots follow you: Guardian, Archer, Medic and Demolition. The Medic heals you; Demolition can clear your rescue gate. You can also use TNT Charges or Creeper Eggs yourself.",[self::icon("§cRaid a Rival","textures/items/diamond_sword"),self::icon("§bSpaceship Spawn","textures/items/nether_star"),self::icon("§cEnter Warzone","textures/items/compass"),self::icon("§aWaypoint to Home Base","textures/items/ender_pearl"),self::icon("§eFaction Intel","textures/items/book"),self::icon("§6Claim Current Chunk","textures/items/emerald"),self::icon("§eFaction Power","textures/items/experience_bottle"),self::icon("§6Faction Top","textures/items/gold_ingot"),self::icon("§cEnd Current Raid","textures/blocks/tnt_side"),self::icon("§7Back","textures/items/arrow")],function(Player $p,int $i):void{
-                match($i){0=>$this->openRivals($p),1=>$this->plugin->getFactionCampaign()->sendToSpawn($p),2=>$this->plugin->getFactionCampaign()->sendToWild($p),3=>$this->plugin->getFactionCampaign()->setHomeWaypoint($p),4=>$this->openIntel($p),5=>$this->plugin->getFactionTerritory()->claim($p),6=>$this->plugin->getFactionTerritory()->showPower($p),7=>$this->plugin->getFactionTerritory()->showTop($p),8=>$this->plugin->getFactionCampaign()->stopRaid($p),9=>$this->openMain($p)};
-            }));
+            $entries = [
+                self::entry(VanillaItems::DIAMOND_SWORD(), "§cRaid a Rival", ["§7Pick a faction base to breach."], fn(Player $p) => $this->openRivals($p)),
+                self::entry(VanillaItems::NETHER_STAR(), "§bSpaceship Spawn", ["§7Jump from the spaceship into the Warzone."], fn(Player $p) => $this->plugin->getFactionCampaign()->sendToSpawn($p)),
+                self::entry(VanillaItems::COMPASS(), "§cEnter Warzone", ["§7" . $mapStatus, "§fAI factions: §e" . $s["factions"], "§fFaction agents: §e" . $s["agents"], "§fLargest faction: §e" . $s["largest"]], fn(Player $p) => $this->plugin->getFactionCampaign()->sendToWild($p)),
+                self::entry(VanillaItems::ENDER_PEARL(), "§aWaypoint to Home Base", [], fn(Player $p) => $this->plugin->getFactionCampaign()->setHomeWaypoint($p)),
+                self::entry(VanillaItems::BOOK(), "§eFaction Intel", ["§7Power and members of every faction."], fn(Player $p) => $this->openIntel($p)),
+                self::entry(VanillaItems::EMERALD(), "§6Claim Current Chunk", [], fn(Player $p) => $this->plugin->getFactionTerritory()->claim($p)),
+                self::entry(VanillaItems::EXPERIENCE_BOTTLE(), "§eFaction Power", [], fn(Player $p) => $this->plugin->getFactionTerritory()->showPower($p)),
+                self::entry(VanillaItems::GOLD_INGOT(), "§6Faction Top", [], fn(Player $p) => $this->plugin->getFactionTerritory()->showTop($p)),
+                self::entry(VanillaBlocks::TNT()->asItem(), "§cEnd Current Raid", [], fn(Player $p) => $this->plugin->getFactionCampaign()->stopRaid($p)),
+            ];
+            VirtualMenu::open($player, "§l§6FACTION UNIVERSE", $entries, fn(Player $p) => $this->openMain($p), "§7Back");
         }catch(Throwable $e){$this->plugin->getLogger()->error("Faction menu failed: ".$e->getMessage());$player->sendMessage("§cFaction world is preparing. Try again shortly.");}
     }
+
     private function openRivals(Player $player):void{
-        $factions=$this->plugin->getFactionCampaign()->getFactions();$buttons=[];
-        foreach($factions as $f){$buttons[]=self::icon("§c".$f["name"]." §7[".count($f["members"])." AI]","textures/items/iron_sword");}
-        $buttons[]=self::icon("§7Back","textures/items/arrow");
-        $player->sendForm(new MenuForm("§l§cCHOOSE A RAID TARGET","§7Each base has armed AI defenders and a guarded vault.",$buttons,function(Player $p,int $i)use($factions):void{
-            if($i>=count($factions)){$this->openFactions($p);return;}
-            $this->plugin->getFactionCampaign()->startRaid($p,$factions[$i]["id"]);
-        }));
+        $factions=$this->plugin->getFactionCampaign()->getFactions();
+        $entries = [];
+        foreach($factions as $f){
+            $entries[] = self::entry(VanillaItems::IRON_SWORD(), "§c" . $f["name"] . " §7[" . count($f["members"]) . " AI]", ["§7Each base has armed AI defenders and a guarded vault."], fn(Player $p) => $this->plugin->getFactionCampaign()->startRaid($p, $f["id"]));
+        }
+        VirtualMenu::open($player, "§l§cCHOOSE A RAID TARGET", $entries, fn(Player $p) => $this->openFactions($p), "§7Back");
     }
+
     private function openIntel(Player $player):void{
         $lines=[];foreach($this->plugin->getFactionCampaign()->getFactions() as $f){$lines[]="§e".$f["name"]." §7— ".count($f["members"])." members §8| §fPower ".$f["power"];}
-        $player->sendForm(new MenuForm("§l§6FACTION INTEL",implode("\n",$lines),[self::icon("§7Back","textures/items/arrow")],fn(Player $p,int $i)=>$this->openFactions($p)));
+        $player->sendMessage("§l§6FACTION INTEL\n" . implode("\n", $lines));
+        $player->sendMessage("§7Open §f/menu §7again to go back.");
     }
+
     public function openMaps(Player $player):void{
-        $player->sendForm(new MenuForm("§l§aMAP SELECTOR","§7Faction Warzone: elevated spaceship spawn, jump-down water landing, 20 faction bases and physical water-fed derps. The separate practice tight-cell arena is only a combat test.",[self::icon("§6Faction Warzone & Spawn","textures/items/compass"),self::icon("§bPractice Arena","textures/items/diamond_sword"),self::icon("§cTight-Cell Test Arena","textures/items/ender_pearl"),self::icon("§7Back","textures/items/arrow")],function(Player $p,int $i):void{
-            if($i===0){$this->plugin->getFactionCampaign()->sendToSpawn($p);}
-            elseif($i===1){$this->teleportToPracticeMap($p,false);}
-            elseif($i===2){$this->teleportToPracticeMap($p,true);}
-            else{$this->openMain($p);}
-        }));
+        $entries = [
+            self::entry(VanillaItems::COMPASS(), "§6Faction Warzone & Spawn", ["§7Elevated spaceship spawn, jump-down water landing,", "§720 faction bases and physical water-fed derps."], fn(Player $p) => $this->plugin->getFactionCampaign()->sendToSpawn($p)),
+            self::entry(VanillaItems::DIAMOND_SWORD(), "§bPractice Arena", [], fn(Player $p) => $this->teleportToPracticeMap($p, false)),
+            self::entry(VanillaItems::ENDER_PEARL(), "§cTight-Cell Test Arena", ["§7A combat test only — not the faction derp trap."], fn(Player $p) => $this->teleportToPracticeMap($p, true)),
+        ];
+        VirtualMenu::open($player, "§l§aMAP SELECTOR", $entries, fn(Player $p) => $this->openMain($p), "§7Back");
     }
+
     private function teleportToPracticeMap(Player $player,bool $derp):void{
         try{
             $world=$this->plugin->getWorldRegistry()->ensureLoaded("bot-arena");
@@ -153,19 +222,29 @@ final class MenuService{
             }else{$finish();}
         }catch(Throwable $e){$player->sendMessage("§cPractice map could not be loaded.");$this->plugin->getLogger()->error("Practice map load failed: ".$e->getMessage());}
     }
+
     private function openGear(Player $player):void{
         $total = count($this->plugin->getEnchantments()->all());
         $live = 0;
         foreach($this->plugin->getEnchantments()->all() as $definition){ if(!$definition->referenceOnly){ ++$live; } }
-        $player->sendForm(new MenuForm("§l§dGEAR & GOD SETS","§7Defeat faction defenders for Godly gear. Cosmic leather GSets cost 12,000 XP and provide active full-set bonuses.\n\n§fPhantom: §bSpeed I while the full set is worn.\n§fYeti: §bResistance I while the full set is worn.\n§f11 Cosmic special sets: §ePhantom, Yeti, Ranger, Engineer, Mother of Yijki, Supreme, Dimensional Traveler, Dragon Slayer, KOTH, Ancient, Mutant.\n§fCosmic catalogue: §e".$total." official enchantments; §a".$live." live gameplay enchantments.",[self::icon("§6God Set Details","textures/items/diamond_chestplate"),self::icon("§bCosmic Leather GSets","textures/items/leather_chestplate"),self::icon("§dCosmic Enchantment Catalogue","textures/items/book_enchanted"),self::icon("§aCosmic Enchanter","textures/items/experience_bottle"),self::icon("§6All 11 Cosmic Armor Sets","textures/items/netherite_chestplate"),self::icon("§7Back","textures/items/arrow")],function(Player $p,int $i):void{
-            if($i===0){$this->openGodSetDetails($p);}elseif($i===1){$this->openLeatherSets($p);}elseif($i===2){$this->openEnchantmentCatalogue($p);}elseif($i===3){$this->plugin->getCosmicEnchantService()->openEnchanter($p);}elseif($i===4){$this->openArmorSets($p);}else{$this->openMain($p);}
-        }));
+        $entries = [
+            self::entry(VanillaItems::DIAMOND_CHESTPLATE(), "§6God Set Details", ["§7God armour + God weapons.", "§7Earn the complete set by breaching a faction base."], fn(Player $p) => $this->openGodSetDetails($p)),
+            self::entry(VanillaItems::LEATHER_TUNIC(), "§bCosmic Leather GSets", ["§7Phantom (Speed I) and Yeti (Resistance I).", "§7Each costs 12,000 XP."], fn(Player $p) => $this->openLeatherSets($p)),
+            self::entry(VanillaItems::ENCHANTED_BOOK(), "§dCosmic Enchantment Catalogue", ["§f" . $total . " §7official enchantments; §a" . $live . " §7live gameplay enchantments."], fn(Player $p) => $this->openEnchantmentCatalogue($p)),
+            self::entry(VanillaItems::EXPERIENCE_BOTTLE(), "§aCosmic Enchanter", ["§7Exchange experience for enchantment-book vouchers."], fn(Player $p) => $this->plugin->getCosmicEnchantService()->openEnchanter($p)),
+            self::entry(VanillaItems::NETHERITE_CHESTPLATE(), "§6All 11 Cosmic Armor Sets", ["§7Phantom, Yeti, Ranger, Engineer, Mother of Yijki,", "§7Supreme, Dimensional Traveler, Dragon Slayer, KOTH,", "§7Ancient, Mutant."], fn(Player $p) => $this->openArmorSets($p)),
+        ];
+        VirtualMenu::open($player, "§l§dGEAR & GOD SETS", $entries, fn(Player $p) => $this->openMain($p), "§7Back");
     }
+
     private function openLeatherSets(Player $player):void{
-        $player->sendForm(new MenuForm("§l§bCOSMIC LEATHER GSETS","§7Choose a leather set. Each purchase costs 12,000 XP. Equip all four matching pieces to activate its passive bonus.\n\n§bPHANTOM §7— dyed violet leather, Speed I.\n§fYETI §7— dyed ice-blue leather, Resistance I.",[self::icon("§5Purchase Phantom GSet §7(12,000 XP)","textures/items/leather_helmet"),self::icon("§bPurchase Yeti GSet §7(12,000 XP)","textures/items/leather_chestplate"),self::icon("§7Back","textures/items/arrow")],function(Player $p,int $i):void{
-            if($i===0){GearService::purchaseLeatherSet($p,"phantom");}elseif($i===1){GearService::purchaseLeatherSet($p,"yeti");}else{$this->openGear($p);}
-        }));
+        $entries = [
+            self::entry(VanillaItems::LEATHER_CAP(), "§5Purchase Phantom GSet §7(12,000 XP)", ["§7Dyed violet leather, Speed I."], fn(Player $p) => GearService::purchaseLeatherSet($p, "phantom")),
+            self::entry(VanillaItems::LEATHER_TUNIC(), "§bPurchase Yeti GSet §7(12,000 XP)", ["§7Dyed ice-blue leather, Resistance I."], fn(Player $p) => GearService::purchaseLeatherSet($p, "yeti")),
+        ];
+        VirtualMenu::open($player, "§l§bCOSMIC LEATHER GSETS", $entries, fn(Player $p) => $this->openGear($p), "§7Back");
     }
+
     /**
      * All 11 CosmicPE special sets (wiki: Custom Armor). All 11 grant
      * their bonuses/skills in game, including Ancient and Mutant
@@ -173,28 +252,27 @@ final class MenuService{
      */
     private function openArmorSets(Player $player):void{
         $sets=\Network\Core\Gear\CosmicArmorSetService::wikiDisplaySets();
-        $ids=array_keys($sets);
-        $buttons=[];
+        $entries = [];
         foreach($sets as $id=>$set){
-            $buttons[]=self::icon($set["color"].$set["name"]." §a[Live]"." §7— ".$set["skill"],"textures/items/diamond_chestplate");
+            $entries[] = self::entry(VanillaItems::DIAMOND_CHESTPLATE(), $set["color"] . $set["name"] . " §a[Live]" . " §7— " . $set["skill"], [], fn(Player $p) => $this->openArmorSetDetail($p, $id));
         }
-        $buttons[]=self::icon("§7Back","textures/items/arrow");
-        $player->sendForm(new MenuForm("§l§6COSMIC ARMOR SETS","§7The 11 CosmicPE special sets. Full-set bonuses and the active skill apply while all four matching pieces are worn; use §f/gset skill §7(45s cooldown).",$buttons,function(Player $p,int $i)use($ids):void{
-            if($i<count($ids)){$this->openArmorSetDetail($p,$ids[$i]);return;}
-            $this->openGear($p);
-        }));
+        VirtualMenu::open($player, "§l§6COSMIC ARMOR SETS", $entries, fn(Player $p) => $this->openGear($p), "§7Back");
     }
+
     private function openArmorSetDetail(Player $player,string $id):void{
         $sets=\Network\Core\Gear\CosmicArmorSetService::wikiDisplaySets();
         $set=$sets[$id]??null;
         if($set===null){$this->openArmorSets($player);return;}
-        $content=$set["color"]."§l".strtoupper($set["name"])."\n\n§fBonuses: §7".$set["description"]."\n\n§eActive skill: §f".$set["skill"]." §7(45s cooldown, /gset skill)\n\n§aThis set's bonuses and skill are live on this server.";
-        $player->sendForm(new MenuForm("§l§6".strtoupper($set["name"]),$content,[self::icon("§7Back","textures/items/arrow")],fn(Player $p,int $i)=>$this->openArmorSets($p)));
+        $player->sendMessage($set["color"] . "§l" . strtoupper($set["name"]) . "\n\n§fBonuses: §7" . $set["description"] . "\n\n§eActive skill: §f" . $set["skill"] . " §7(45s cooldown, /gset skill)\n\n§aThis set's bonuses and skill are live on this server.");
+        $player->sendMessage("§7Open §f/menu §7again to go back.");
     }
+
     private function openGodSetDetails(Player $player):void{
         $content="§6GODLY ARMOUR\n§fGod Helmet — Protection IV, Unbreaking III\n§fGod Chestplate — Protection IV, Unbreaking III\n§fGod Leggings — Protection IV, Unbreaking III\n§fGod Boots — Protection IV, Feather Falling IV, Unbreaking III\n\n§6GOD WEAPONS\n§fGodforged Blade — Sharpness V, Fire Aspect II\n§fVoid Recurve — Power V, Punch II, Flame I\n\n§7Earn the complete set by breaching a faction base.";
-        $player->sendForm(new MenuForm("§l§6GOD SET", $content, [self::icon("§7Back","textures/items/arrow")], fn(Player $p,int $i)=>$this->openGear($p)));
+        $player->sendMessage($content);
+        $player->sendMessage("§7Open §f/menu §7again to go back.");
     }
+
     private function openEnchantmentCatalogue(Player $player):void{
         $counts=[];
         foreach($this->plugin->getEnchantments()->all() as $definition){
@@ -209,17 +287,13 @@ final class MenuService{
             return strcmp($a,$b);
         });
         $total=array_sum($counts);
-        $buttons=[];
+        $entries = [];
         foreach($counts as $tier=>$count){
-            $buttons[]=self::icon("§d".strtoupper($tier)." §7— ".$count." enchants","textures/items/book_enchanted");
+            $entries[] = self::entry(VanillaItems::ENCHANTED_BOOK(), "§d" . strtoupper($tier) . " §7— " . $count . " enchants", ["§7Official CosmicPE catalogue: " . $total . " named enchantments", "§7across " . count($counts) . " rarities, all with live gameplay", "§7implementations. Entries show the published tier", "§7and maximum level."], fn(Player $p) => $this->openEnchantmentTier($p, $tier, 0));
         }
-        $buttons[]=self::icon("§7Back","textures/items/arrow");
-        $tiers=array_keys($counts);
-        $player->sendForm(new MenuForm("§l§dCOSMIC ENCHANTMENTS","§7Official CosmicPE catalogue: ".$total." named enchantments across ".count($counts)." rarities, all with live gameplay implementations.\n§eEntries show the published tier and maximum level.",$buttons,function(Player $p,int $i)use($tiers):void{
-            if($i<count($tiers)){$this->openEnchantmentTier($p,$tiers[$i],0);return;}
-            $this->openGear($p);
-        }));
+        VirtualMenu::open($player, "§l§dCOSMIC ENCHANTMENTS", $entries, fn(Player $p) => $this->openGear($p), "§7Back");
     }
+
     private function openEnchantmentTier(Player $player,string $tier,int $page):void{
         $definitions=array_values(array_filter($this->plugin->getEnchantments()->all(),static fn($definition):bool=>$definition->tier->value===$tier));
         usort($definitions,static fn($a,$b):int=>strcmp($a->name,$b->name));
@@ -232,15 +306,10 @@ final class MenuService{
             $lines[]="§d".$definition->name." §7[Max ".$definition->maximumLevel."]\n§f".$definition->description;
         }
         $lines[]="§8Page ".($page+1)." / ".$pageCount." — live enchantments; apply books with /ces apply.";
-        $buttons=[];
-        if($page>0){$buttons[]=self::icon("§ePrevious page","textures/items/arrow");}
-        if($page+1<$pageCount){$buttons[]=self::icon("§eNext page","textures/items/arrow");}
-        $buttons[]=self::icon("§7Rarity list","textures/items/book_enchanted");
-        $player->sendForm(new MenuForm("§l§d".strtoupper($tier)." ENCHANTS",implode("\n\n",$lines),$buttons,function(Player $p,int $i)use($tier,$page,$pageCount):void{
-            $cursor=0;
-            if($page>0){if($i===$cursor){$this->openEnchantmentTier($p,$tier,$page-1);return;}++$cursor;}
-            if($page+1<$pageCount){if($i===$cursor){$this->openEnchantmentTier($p,$tier,$page+1);return;}}
-            $this->openEnchantmentCatalogue($p);
-        }));
+        // Chat text: a chest window cannot show a list of enchant
+        // descriptions, so the tier list prints to chat. The menu
+        // itself (tier picker) is the inventory GUI above.
+        $player->sendMessage("§l§d" . strtoupper($tier) . " ENCHANTS\n\n" . implode("\n\n", $lines));
+        $player->sendMessage("§7Open §f/menu §7again to go back.");
     }
 }

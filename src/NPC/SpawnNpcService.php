@@ -47,6 +47,17 @@ final class SpawnNpcService{
     public const ROLE_ENCHANTER = BotMatchService::ROLE_ENCHANTER;
     public const ROLE_SHOPKEEPER = BotMatchService::ROLE_SHOPKEEPER;
     public const ROLE_SWEEPER = BotMatchService::ROLE_SWEEPER;
+    public const ROLE_AGENT = "agent";
+
+    /**
+     * Cosmic Agent nametag (screenshot docs/reference/scoreboard-chat-
+     * 2018-11-16.jpg): big white name, HP in red below it. The HP is
+     * the NPC's REAL current health, refreshed whenever a player taps
+     * the NPC (see refreshNametags) — a fresh agent spawns at 20 HP.
+     */
+    public static function agentNametag(int $hp) : string{
+        return "§f§lCosmic Agent\n§c" . max(0, $hp) . " HP";
+    }
 
     /**
      * Offsets from the spawn position (a ring around spawn so every NPC is
@@ -60,6 +71,7 @@ final class SpawnNpcService{
         self::ROLE_ENCHANTER => [3.5, 0.0, 0.0],
         self::ROLE_SHOPKEEPER => [0.0, 0.0, -3.5],
         self::ROLE_SWEEPER => [0.0, 0.0, 3.5],
+        self::ROLE_AGENT => [0.0, 0.0, 7.0],
     ];
 
     /** @var array<string, string> role => nametag (wiki names where known) */
@@ -68,6 +80,7 @@ final class SpawnNpcService{
         self::ROLE_ENCHANTER => "§d§lEnchanter\n§7Enchantment books — tap to browse",
         self::ROLE_SHOPKEEPER => "§a§lShopkeeper\n§7Buy & sell — /shop",
         self::ROLE_SWEEPER => "§eRagkii §7— Sweeper\n§7Keeping the spaceship spotless",
+        self::ROLE_AGENT => "§f§lCosmic Agent\n§c20 HP",
     ];
 
     /** @var array<int, string> entity runtime id => NPC role */
@@ -85,7 +98,7 @@ final class SpawnNpcService{
      * previously spawned are despawned first.
      *
      * @return array<string, Human> role => NPC (keys: tinkerer, enchanter,
-     *         shopkeeper, sweeper)
+     *         shopkeeper, sweeper, agent)
      */
     public function spawnSpawnNpcs(World $world, Vector3 $spawnPos) : array{
         $this->despawn();
@@ -114,7 +127,7 @@ final class SpawnNpcService{
             $this->spawned[$role] = $npc;
             self::$rolesByRuntimeId[$npc->getId()] = $role;
         }
-        $this->plugin->getLogger()->info("Spawn NPCs placed: Tinkerer, Enchanter, Shopkeeper, Ragkii (sweeper).");
+        $this->plugin->getLogger()->info("Spawn NPCs placed: Tinkerer, Enchanter, Shopkeeper, Ragkii (sweeper), Cosmic Agent.");
         return $this->spawned;
     }
 
@@ -141,12 +154,16 @@ final class SpawnNpcService{
      *   becomes a 20% Armor Set Crystal (CosmicEnchantService::tinker),
      *   also reachable via /tinkerer.
      * - Ragkii (sweeper) -> flavour line only, no menu.
+     * - Cosmic Agent -> the server guide: what is on, how to start
+     *   (/f create, /f lff, /menu), plus its HP line is refreshed to
+     *   its real current health on every tap.
      */
     public function handleInteract(Player $player, Human $npc) : bool{
         $role = self::getRole($npc);
         if($role === null){
             return false;
         }
+        $this->refreshNametags();
         if($role === self::ROLE_ENCHANTER){
             $this->plugin->getCosmicEnchantService()->openEnchanter($player);
         }elseif($role === self::ROLE_SHOPKEEPER){
@@ -158,8 +175,18 @@ final class SpawnNpcService{
             $chatter = new \Network\Core\NPC\NpcChatterService();
             $player->sendMessage("§eRagkii: §7" . $chatter->nextLine(\Network\Core\NPC\NpcChatterService::ROLE_SWEEPER));
             $player->sendMessage("§8» §7" . $chatter->hintFor($player, $this->plugin));
+        }elseif($role === self::ROLE_AGENT){
+            $player->sendMessage("§f§lCosmic Agent: §7Welcome to OriginalNetwork. Create a faction with §f/f create Hoxton§7, recruit AI members with §f/f lff§7, and check what's on with §f/menu§7.");
         }
         return true;
+    }
+
+    /** Refresh the Cosmic Agent's HP line to its real current health. */
+    public function refreshNametags() : void{
+        $agent = $this->spawned[self::ROLE_AGENT] ?? null;
+        if($agent !== null && !$agent->isClosed()){
+            $agent->setNameTag(self::agentNametag((int)$agent->getHealth()));
+        }
     }
 
     /** Despawn every NPC this service spawned (e.g. before a re-spawn). */

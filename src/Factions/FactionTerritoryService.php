@@ -106,6 +106,25 @@ final class FactionTerritoryService implements Listener{
         return $this->claimEntry($worldName . ":" . $chunkX . ":" . $chunkZ);
     }
 
+    /** @return array<string, array{owner: string, type: string}> every claim, keyed "world:chunkX:chunkZ" (claim picker). */
+    public function claims() : array{
+        $out = [];
+        foreach($this->state["claims"] as $key => $entry){
+            $normal = $this->claimEntry((string)$key);
+            if($normal !== null){ $out[(string)$key] = ["owner" => (string)$normal["owner"], "type" => (string)($normal["type"] ?? ClaimTypeRules::TYPE_BASE)]; }
+        }
+        return $out;
+    }
+
+    /** Warzone spawn chunk [world, chunkX, chunkZ] (claim picker corners radiate from here), or null when the world is not loaded. */
+    public function warzoneSpawnChunk() : ?array{
+        $warzoneName = (string)$this->plugin->getConfig()->getNested("worlds.factions", "cosmic_warzone");
+        $world = $this->plugin->getServer()->getWorldManager()->getWorldByName($warzoneName);
+        if($world === null){ return null; }
+        $spawn = $world->getSpawnLocation();
+        return ["world" => $warzoneName, "chunkX" => ($spawn->getFloorX() >> 4), "chunkZ" => ($spawn->getFloorZ() >> 4)];
+    }
+
     /** True when a block carries F Top wealth (custom blocks + spawners) — used by the shield and chunk buster. */
     public function isValuableBlock(Block $block) : bool{
         return $this->blockValue($block) > 0;

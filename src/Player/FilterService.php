@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace Network\Core\Player;
 
 use Network\Core\Storage\JsonFileStore;
-use Network\Core\UI\MenuForm;
 use pocketmine\block\VanillaBlocks;
 use pocketmine\event\entity\EntityItemPickupEvent;
 use pocketmine\event\Listener;
@@ -180,8 +179,8 @@ final class FilterService implements Listener{
      *
      * @return array<string, int>
      */
-    public static function filterableItems() : array{
-        $items = [];
+    /** The filterable items: label => display item (the menu shows the real item). */
+    private static function filterableSources() : array{
         $blocks = [
             "Cobblestone" => VanillaBlocks::COBBLESTONE(),
             "Stone" => VanillaBlocks::STONE(),
@@ -198,9 +197,8 @@ final class FilterService implements Listener{
             "End Stone" => VanillaBlocks::END_STONE(),
             "Obsidian" => VanillaBlocks::OBSIDIAN(),
         ];
-        foreach($blocks as $label => $block){
-            $items[$label] = $block->asItem()->getTypeId();
-        }
+        $items = [];
+        foreach($blocks as $label => $block){ $items[$label] = $block->asItem(); }
         $vanilla = [
             "Rotten Flesh" => VanillaItems::ROTTEN_FLESH(),
             "Bone" => VanillaItems::BONE(),
@@ -215,7 +213,13 @@ final class FilterService implements Listener{
             "Gold Ingot" => VanillaItems::GOLD_INGOT(),
             "Iron Ingot" => VanillaItems::IRON_INGOT(),
         ];
-        foreach($vanilla as $label => $item){
+        foreach($vanilla as $label => $item){ $items[$label] = $item; }
+        return $items;
+    }
+
+    public static function filterableItems() : array{
+        $items = [];
+        foreach(self::filterableSources() as $label => $item){
             $items[$label] = $item->getTypeId();
         }
         return $items;
@@ -246,36 +250,32 @@ final class FilterService implements Listener{
         }
     }
 
-    /** /filter form: toggle the common items, flip the master switch, see the active config. */
+    /** /filter menu: toggle the common items, flip the master switch — an inventory GUI now, one real item per toggle. */
     public function openForm(Player $player) : void{
         $uuid = $player->getUniqueId()->toString();
         $blocked = $this->blockedTypeIds($uuid);
-        $buttons = [];
-        $typeIds = [];
-        $buttons[] = $this->isEnabled($uuid) ? "§aFilter: ON §7(tap to turn off)" : "§cFilter: OFF §7(tap to turn on)";
-        $typeIds[] = -1;
-        foreach(self::filterableItems() as $label => $typeId){
+        $entries = [];
+        $toggleItem = \Network\Core\UI\VirtualGlass::pane($this->isEnabled($uuid) ? \pocketmine\block\utils\DyeColor::LIME() : \pocketmine\block\utils\DyeColor::RED(), $this->isEnabled($uuid) ? "§aFilter: ON" : "§cFilter: OFF", ["§7Active config: §f" . $this->activeConfig($uuid) . " §8(" . count($blocked) . " blocked)", "§7Configs: §f" . implode(", ", $this->configNames($uuid)), "§7Click to turn " . ($this->isEnabled($uuid) ? "off" : "on") . "."]);
+        $entries[] = ["item" => $toggleItem, "action" => function(Player $p) : void{
+            $uuid = $p->getUniqueId()->toString();
+            $this->setEnabled($uuid, !$this->isEnabled($uuid));
+            $p->sendMessage("§bItem Filter §8>> §eFilter is now §f" . ($this->isEnabled($uuid) ? "ON" : "OFF") . "§e.");
+            $this->openForm($p);
+        }];
+        foreach(self::filterableSources() as $label => $item){
+            $typeId = $item->getTypeId();
             $isBlocked = in_array($typeId, $blocked, true);
-            $buttons[] = ($isBlocked ? "§c✕ §f" : "§a✓ §f") . $label . ($isBlocked ? " §8(blocked)" : " §8(pick up)");
-            $typeIds[] = $typeId;
-        }
-        $player->sendForm(new MenuForm(
-            "§l§bITEM FILTER",
-            "§7Active config: §f" . $this->activeConfig($uuid) . " §8(" . count($blocked) . " blocked)§7. Blocked items stay on the ground — anyone else can still pick them up.\n§7Configs: §f" . implode(", ", $this->configNames($uuid)) . "§7. Use §f/filter config <name>§7 to switch, §f/filter new <name>§7 to create one.",
-            $buttons,
-            function(Player $p, int $choice) use ($typeIds) : void{
-                $id = $typeIds[$choice] ?? null;
-                if($id === null){ return; }
+            $display = clone $item;
+            $display->setCustomName(($isBlocked ? "§c✕ §f" : "§a✓ §f") . $label);
+            $display->setLore([$isBlocked ? "§8Blocked — stays on the ground, anyone else can pick it up." : "§8Picked up.", "§7Click to " . ($isBlocked ? "unblock" : "block") . "."]);
+            $entries[] = ["item" => $display, "action" => function(Player $p) use ($typeId) : void{
                 $uuid = $p->getUniqueId()->toString();
-                if($id === -1){
-                    $this->setEnabled($uuid, !$this->isEnabled($uuid));
-                    $p->sendMessage("§bItem Filter §8>> §eFilter is now §f" . ($this->isEnabled($uuid) ? "ON" : "OFF") . "§e.");
-                    return;
-                }
-                $nowBlocked = $this->toggleType($uuid, $id);
-                $p->sendMessage("§bItem Filter §8>> §e" . ($nowBlocked ? "Blocked" : "Unblocked") . " §f" . $this->labelFor($id) . "§e.");
-            }
-        ));
+                $nowBlocked = $this->toggleType($uuid, $typeId);
+                $p->sendMessage("§bItem Filter §8>> §e" . ($nowBlocked ? "Blocked" : "Unblocked") . " §f" . $this->labelFor($typeId) . "§e.");
+                $this->openForm($p);
+            }];
+        }
+        \Network\Core\UI\VirtualMenu::open($player, "§l§bITEM FILTER", $entries);
     }
 
     private function labelFor(int $typeId) : string{

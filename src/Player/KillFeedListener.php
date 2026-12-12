@@ -51,7 +51,7 @@ final class KillFeedListener implements Listener{
     /** @var array<string, int> killer uuid => unix time of last kill line */
     private array $lastFeedAt = [];
 
-    public function __construct(private Main $plugin, private KillstreakService $killstreaks){}
+    public function __construct(private Main $plugin, private KillstreakService $killstreaks, private PlayerKdrService $kdr){}
 
     public function onPlayerDeath(PlayerDeathEvent $event) : void{
         $victim = $event->getPlayer();
@@ -60,6 +60,7 @@ final class KillFeedListener implements Listener{
         if(!$cause instanceof EntityDamageByEntityEvent){
             // Died to the world (fall, void, mob, lava): streak ends, no feed.
             $this->killstreaks->recordDeath($victimUuid);
+            $this->kdr->recordDeath($victimUuid);
             return;
         }
         $damager = $cause->getDamager();
@@ -67,7 +68,17 @@ final class KillFeedListener implements Listener{
             $damager = $damager->getOwningEntity();
         }
         if(!$damager instanceof Player || $damager->getUniqueId()->toString() === $victimUuid){
+            // Gear memory: a kill by a player-faction AI responder entity
+            // is a real fight outcome for the set it wears. TTK is
+            // measurable here (now - responder spawn time); damage dealt
+            // is the victim's max health (a lower bound — that much
+            // damage had to land to kill them). The responder is found
+            // by its name tag, which the AI service sets on spawn.
+            if($damager instanceof \pocketmine\entity\Human){
+                $this->recordResponderKill($damager, $victim, time());
+            }
             $this->killstreaks->recordDeath($victimUuid);
+            $this->kdr->recordDeath($victimUuid);
             return;
         }
         $killer = $damager;
@@ -94,7 +105,20 @@ final class KillFeedListener implements Listener{
             $killer->sendMessage("§6§lBOUNTY CLAIMED §r§aYou collected a §f$" . number_format($bountyPaid) . " §abounty on §f" . $victim->getName() . "§a!");
         }
         [$weaponLabel, $weaponKind] = $this->describeWeapon($killer);
+        // Gear memory: a player kill while wearing an AI-made set is a
+        // real fight outcome for that set (chestplate carries the
+        // gearSetId NBT tag from production). TTK is not measurable
+        // from the death event, so it is recorded as 0 = unknown and
+        // excluded from the average TTK (see GearMemoryService).
+        $this->recordWornSetKill($killer, $victim);
+        // Soul Tracker (wiki: Utility Items): a player kill feeds the
+        // killer's tracker — the one in their inventory first, else the
+        // one attached to the armour they are wearing — at the tracker's
+        // tier rate (Simple 5 … Godly 40 souls per kill).
+        $this->feedSoulTracker($killer);
         $result = $this->killstreaks->recordKill($killerUuid, $victimUuid);
+        $this->kdr->recordKill($killerUuid);
+        $this->kdr->recordDeath($victimUuid);
         $streak = (int)$result["streak"];
         // Onboarding: a PvP kill counts as a grind action, and as the
         // "fight" step when that is the player's current step.
@@ -152,6 +176,78 @@ final class KillFeedListener implements Listener{
      * top custom enchant when the weapon has one, e.g. "Diamond Sword
      * of Lifesteal III" — read-only, no proc rolls, no state changes.
      */
+    /**
+     * Gear-memory hook 1 — responder kill. $entity is the Human that
+     * dealt the killing blow; the AI service matches it to a member
+     * by name tag and returns the member + spawn time.
+     */
+    private function recordResponderKill(\pocketmine\entity\Human $entity, Player $victim, int $now) : void{
+        $ai = $this->plugin->getPlayerFactionAi();
+        $memory = $this->plugin->getGearMemory();
+        if($ai === null || $memory === null){ return; }
+        $found = $ai->responderMember($entity->getNameTag());
+        if($found === null){ return; }
+        [$member, $spawnedAt] = $found;
+        $setId = "ai-" . (string)($member["uuid"] ?? "");
+        $set = $memory->set($setId);
+        if($set === null){ return; }
+        $role = \Network\Core\Factions\GearMemoryService::classifyEnchants((array)($set["enchants"] ?? []));
+        $memory->recordFight(
+            $setId, $role, true,
+            max(1.0, $now - (int)$spawnedAt),
+            (int)$victim->getMaxHealth(), 0, true,
+            $victim->getMaxHealth() > 20.0 && (int)($member["gearTier"] ?? 1) <= 2,
+            $victim->getName(), $now
+        );
+    }
+
+    /**
+     * Gear-memory hook 2 — player kill while wearing an AI-made set.
+     * The chestplate's gearSetId NBT tag identifies the set.
+     */
+    private function recordWornSetKill(Player $killer, Player $victim) : void{
+        $memory = $this->plugin->getGearMemory();
+        if($memory === null){ return; }
+        $chest = $killer->getArmorInventory()->getChestplate();
+        if($chest->isNull()){ return; }
+        $setId = $chest->getNamedTag()->getString("gearSetId", "");
+        if($setId === ""){ return; }
+        $set = $memory->set($setId);
+        if($set === null){ return; }
+        $role = \Network\Core\Factions\GearMemoryService::classifyEnchants((array)($set["enchants"] ?? []));
+        $memory->recordFight(
+            $setId, $role, true, 0.0,
+            (int)$victim->getMaxHealth(), 0, true,
+            $victim->getMaxHealth() > 20.0 && (int)($set["gearTier"] ?? 1) <= 2,
+            $victim->getName(), time()
+        );
+    }
+
+    /**
+     * Soul Tracker feed — a player kill feeds the killer's tracker at
+     * its tier rate. Inventory trackers first, then the tracker
+     * attached to worn armour (first piece found, top-down).
+     */
+    private function feedSoulTracker(Player $killer) : void{
+        $inventory = $killer->getInventory();
+        foreach($inventory->getContents() as $slot => $item){
+            $state = CosmicEnchantItemCodec::readSoulTracker($item);
+            if($state === null || !CosmicEnchantItemCodec::isSoulTrackerItem($item)){ continue; }
+            $rate = CosmicEnchantItemCodec::SOUL_TRACKER_RATES[$state["tier"]] ?? 5;
+            $inventory->setItem($slot, CosmicEnchantItemCodec::addSoulTrackerSouls($item, $rate));
+            $killer->sendMessage("§dSoul Tracker §7[" . ucfirst($state["tier"]) . "] §d+" . $rate . " souls §7(" . ($state["souls"] + $rate) . " stored).");
+            return;
+        }
+        foreach($killer->getArmorInventory()->getContents() as $slot => $piece){
+            $state = CosmicEnchantItemCodec::readSoulTracker($piece);
+            if($state === null){ continue; }
+            $rate = CosmicEnchantItemCodec::SOUL_TRACKER_RATES[$state["tier"]] ?? 5;
+            $killer->getArmorInventory()->setItem($slot, CosmicEnchantItemCodec::addSoulTrackerSouls($piece, $rate));
+            $killer->sendMessage("§dSoul Tracker §7[" . ucfirst($state["tier"]) . "] §d+" . $rate . " souls §7(" . ($state["souls"] + $rate) . " stored).");
+            return;
+        }
+    }
+
     private function describeWeapon(Player $killer) : array{
         $held = $killer->getInventory()->getItemInHand();
         if($held->isNull()){

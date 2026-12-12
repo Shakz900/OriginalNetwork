@@ -189,6 +189,26 @@ final class FactionSpawnerService extends Task{
         $player->sendMessage("§aFaction spawner registered at level I: §f" . self::displayName($resolved) . " §7(value §a$" . number_format((int)$data["value"]) . "§7, §6" . (int)$data["points"] . " pts§7). It generates $25 into your faction bank each minute.");
     }
 
+    /**
+     * Register a spawner at explicit coordinates (the base builder
+     * places real spawners in the spawner room and registers them
+     * without a player standing on them). Returns false when the block
+     * is not a monster spawner, the chunk is not the faction's, or the
+     * spawner is already registered.
+     */
+    public function registerAt(string $factionId, string $worldName, int $x, int $y, int $z, string $type) : bool{
+        $world = $this->plugin->getServer()->getWorldManager()->getWorldByName($worldName);
+        if($world === null){ return false; }
+        if($world->getBlockAt($x, $y, $z)->getTypeId() !== VanillaBlocks::MONSTER_SPAWNER()->getTypeId()){ return false; }
+        if($this->plugin->getFactionTerritory()->getClaimOwner($worldName, $x, $z) !== $factionId){ return false; }
+        $key = $worldName . ":" . $x . ":" . $y . ":" . $z;
+        if(isset($this->state["spawners"][$key])){ return false; }
+        $resolved = isset(self::MOB_TYPES[strtolower(trim($type))]) ? strtolower(trim($type)) : self::DEFAULT_TYPE;
+        $this->state["spawners"][$key] = ["faction" => $factionId, "level" => 1, "paid_at" => time(), "type" => $resolved];
+        $this->save();
+        return true;
+    }
+
     public function upgrade(Player $player) : void{
         $faction = $this->plugin->getDatabase()->getFactionForPlayer($player->getUniqueId()->toString());
         if($faction === null || !in_array($faction["role"], ["leader", "officer"], true)){

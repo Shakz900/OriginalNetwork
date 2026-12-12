@@ -130,6 +130,11 @@ final class EconomyService{
         return true;
     }
 
+    /** Faction bank balance for service-level reads (banner costs, AI wages, recruitment). */
+    public function factionBalance(string $factionId) : int{
+        return max(0, (int)($this->state["faction_balances"][$factionId] ?? 0));
+    }
+
     public function factionBank(Player $player, string $action, int $amount = 0) : bool{
         $faction = $this->plugin->getDatabase()->getFactionForPlayer($player->getUniqueId()->toString());
         if($faction === null){

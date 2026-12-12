@@ -132,6 +132,20 @@ final class FactionRecruitmentService{
             $viewer->sendMessage("§e".$entry["name"].$suffix." §8| §7/f invite ".$entry["name"]);
         }
         if($this->state["lff"]===[]){$viewer->sendMessage("§7No active LFF listings.");}
+        // AI free agents are on the board too: role, gear tier,
+        // personality and playstyle, from the recruitment pool and
+        // from AI factions that were wiped. Invite with
+        // /f invite <name> [wage] [gear] — they accept or decline.
+        $ai = $this->plugin->getPlayerFactionAi();
+        if($ai !== null){
+            $agents = $ai->freeAgents();
+            if($agents !== []){
+                $viewer->sendMessage("§bAI FREE AGENTS §7— §f" . count($agents) . " looking for a faction");
+                foreach($agents as $agent){
+                    $viewer->sendMessage("§b" . $agent["name"] . " §8| §7" . $agent["role"] . " §8| §7gear T" . (int)($agent["gearTier"] ?? 1) . " §8| §7" . ($agent["personality"] ?? "") . " §8| §7" . ($agent["playstyle"] ?? "") . " §8| §7/f invite " . $agent["name"] . " [wage] [gear]");
+                }
+            }
+        }
     }
 
     /**

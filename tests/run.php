@@ -739,8 +739,11 @@ try{
     check($rankDb->getPlayerRank("uuid-rank")["rank"] === RankService::TIER_2, "rank persists in the database");
     check($rankDb->addQuestTokens("uuid-rank", 5) === 5, "quest tokens accumulate");
     check($rankDb->addQuestTokens("uuid-rank", -10) === 0, "quest token balance floors at zero");
-    $rankDb->saveDailyQuest("uuid-rank", "slaughter_house_1", "2026-12-11", 5, 0);
-    $daily = $rankDb->getDailyQuests("uuid-rank", "2026-12-11");
+    // Must use today's date key: claimQuest() looks up today's quests, so a
+    // hardcoded date breaks the suite at UTC midnight rollover.
+    $questDay = QuestService::today();
+    $rankDb->saveDailyQuest("uuid-rank", "slaughter_house_1", $questDay, 5, 0);
+    $daily = $rankDb->getDailyQuests("uuid-rank", $questDay);
     check(count($daily) === 1 && $daily[0]["progress"] === 5 && $daily[0]["claimed"] === 0, "daily quest progress persists");
     $rankDb->setKitUnlock("uuid-rank", "g:loki", 3, 1000, 2000, 0);
     $unlock = $rankDb->getKitUnlock("uuid-rank", "g:loki");
@@ -1630,7 +1633,7 @@ check(EnchantmentCatalog::tierColor("ultimate") === "§e", "ultimate lore colour
 check(EnchantmentCatalog::tierColor("elite") === "§b", "elite lore colour is aqua (screenshot: Trickster/Smoke Bomb/Tank/Shockwave)");
 check(EnchantmentCatalog::tierColor("simple") === "§7", "simple lore colour is grey");
 $sorted = CosmicLoreRules::sortByRarity(["trickster" => 7, "clarity" => 2, "smoke_bomb" => 5], ["trickster" => "elite", "clarity" => "legendary", "smoke_bomb" => "elite"]);
-check(array_keys($sorted) === ["clarity", "smoke_bomb", "trickster"], "lore sorts highest rarity first (legendary before elite), ties by name");
+check(array_keys($sorted) === ["clarity", "trickster", "smoke_bomb"], "lore sorts highest rarity first (legendary before elite), ties keep insertion order — stable sort, screenshot-proven (Silence IV before Rage VI on the god bow)");
 check(CosmicLoreRules::vanillaDisplayName("protection") === "Protection", "vanilla display name Protection");
 check(CosmicLoreRules::vanillaLoreLine("protection", 4) === "§fProtection IV", "vanilla lore line uses Roman numerals");
 check(CosmicLoreRules::customLoreLine("clarity", 2, "legendary") === "§6Clarity II", "custom lore line: gold + Roman numeral");
@@ -1881,8 +1884,19 @@ require_once __DIR__ . '/jackpot-cap.php';
 require_once __DIR__ . '/deception.php';
 require_once __DIR__ . '/middlemen.php';
 require_once __DIR__ . '/parties-teammodes.php';
+require_once __DIR__ . '/director-alive.php';
 require_once __DIR__ . '/enchants-missing.php';
 require_once __DIR__ . '/ai-physical.php';
 require_once __DIR__ . '/base-upgrades.php';
+
+// Player-faction AI, living world, trade GUI, utility-item bases
+// (2026-12-11 evening run). Each file is standalone runnable too
+// (php tests/<name>.php) and guards its check() helper.
+require_once __DIR__ . '/player-faction-ai.php';
+require_once __DIR__ . '/living-world.php';
+require_once __DIR__ . '/trade-gui.php';
+require_once __DIR__ . '/utility-bases.php';
+require_once __DIR__ . '/god-bow-lore.php';
+require_once __DIR__ . '/scoreboard-chat.php';
 
 echo "ALL PRACTICE, BOT AND ENCHANTMENT DOMAIN TESTS PASSED" . PHP_EOL;

@@ -88,6 +88,14 @@ namespace pocketmine\world{
     }
 }
 
+namespace pocketmine\player\chat{
+    if(!interface_exists(ChatFormatter::class, false)){
+        interface ChatFormatter{
+            public function format(string $username, string $message) : mixed;
+        }
+    }
+}
+
 namespace pocketmine\world\sound{
     if(!class_exists(XpLevelUpSound::class, false)){
         final class XpLevelUpSound{

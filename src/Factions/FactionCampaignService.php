@@ -2924,6 +2924,58 @@ final class FactionCampaignService extends Task{
         return $this->activeKoth!==[];
     }
     public function isKothActive():bool{return $this->activeKoth!==[];}
+
+    /** KOTH beacon position (x, z, y) while active, or null. Player-faction errands walk here. */
+    public function kothPosition() : ?array{
+        if($this->activeKoth === [] || $this->world === null){ return null; }
+        return ["x" => (int)$this->activeKoth["x"], "z" => (int)$this->activeKoth["z"], "y" => $this->floorY + 1, "world" => $this->world];
+    }
+
+    /** Player-faction members holding KOTH as their faction (Human NPCs, registered by errands). */
+    private array $kothContenders = [];
+
+    /** Register a player-faction member's real entity as a KOTH contender for their faction. */
+    public function registerKothContender(string $factionId, Human $npc) : void{
+        $this->kothContenders[$factionId] = $npc;
+    }
+
+    public function unregisterKothContender(string $factionId) : void{
+        unset($this->kothContenders[$factionId]);
+    }
+
+    /**
+     * A player-faction member loots the nearest live envoy chest for
+     * their faction — the same reward the campaign pays its own scouts
+     * (chest removed, 150 territory points, 30 faction XP, history).
+     * Returns the chest (tier + coords) or null when no live chest
+     * exists. The member also keeps a random book from the drop (the
+     * errand gives it to their vault).
+     */
+    public function claimEnvoyForFaction(string $factionId, string $memberName) : ?array{
+        if($this->world === null){ return null; }
+        $spawn = $this->world->getSpawnLocation();
+        $best = null; $bestDist = PHP_FLOAT_MAX;
+        foreach($this->envoyChests as $chest){
+            if((int)($chest["expires"] ?? 0) <= $this->tick){ continue; }
+            $d = hypot((int)$chest["x"] - (int)floor($spawn->x), (int)$chest["z"] - (int)floor($spawn->z));
+            if($d < $bestDist){ $bestDist = $d; $best = $chest; }
+        }
+        if($best === null){ return null; }
+        $x = (int)$best["x"]; $y = (int)$best["y"]; $z = (int)$best["z"];
+        $claimed = false;
+        $tile = $this->world->getTileAt($x, $y, $z);
+        if($tile instanceof Chest && str_contains($tile->getName(), "Warzone Envoy Drop")){ $claimed = true; }
+        foreach($this->envoyChests as $i => $entry){
+            if((int)($entry["x"] ?? -1) === $x && (int)($entry["z"] ?? -1) === $z){ unset($this->envoyChests[$i]); }
+        }
+        $this->envoyChests = array_values($this->envoyChests);
+        if(!$claimed){ return null; }
+        $this->world->setBlockAt($x, $y, $z, VanillaBlocks::AIR());
+        $this->plugin->getFactionTerritory()->addPoints("player:" . $factionId, 150, "Envoy contested: " . (string)($best["tier"] ?? "simple") . " chest looted by " . $memberName);
+        $this->plugin->getAiFactionDirector()->addFactionXp($factionId, 30, "envoy contested");
+        $this->plugin->getHistory()->record("ai_envoy_loot", $factionId, $factionId, $factionId, $memberName . " looted a " . (string)($best["tier"] ?? "simple") . " Envoy chest before the players got to it", 5);
+        return ["tier" => (string)($best["tier"] ?? "simple"), "x" => $x, "y" => $y, "z" => $z];
+    }
     /** Leading team's capture progress, 0-1 (progress / 6000 ticks). 0 when no KOTH is active. */
     public function getKothProgress():float{
         if($this->activeKoth===[]){return 0.0;}
@@ -3049,6 +3101,18 @@ final class FactionCampaignService extends Task{
             $scout=$roles["scout"]??null;
             if($scout===null){continue;}
             $npc=$scout["npc"]??null;
+            if(!$npc instanceof Human || $npc->isClosed() || !$npc->isAlive() || $npc->getWorld()!==$this->world){continue;}
+            $dx=$npc->getPosition()->x-((int)$this->activeKoth["x"]+0.5);
+            $dz=$npc->getPosition()->z-((int)$this->activeKoth["z"]+0.5);
+            if(($dx*$dx+$dz*$dz)>36.0 || abs($npc->getPosition()->y-($this->floorY+1))>4.0){continue;}
+            $uuid="faction:".$fid;
+            if(!in_array($uuid,$teamsInRadius,true)){$teamsInRadius[]=$uuid;}
+            $seenTeams[$uuid]=true;
+        }
+        // Player-faction members on errands hold the hill the same way
+        // (registered by PlayerFactionAiService when their real entity
+        // reaches the beacon — see registerKothContender).
+        foreach($this->kothContenders as $fid => $npc){
             if(!$npc instanceof Human || $npc->isClosed() || !$npc->isAlive() || $npc->getWorld()!==$this->world){continue;}
             $dx=$npc->getPosition()->x-((int)$this->activeKoth["x"]+0.5);
             $dz=$npc->getPosition()->z-((int)$this->activeKoth["z"]+0.5);

@@ -247,6 +247,35 @@ final class ScoreboardService extends Task{
      *
      * @return array<int, string> [score => line]
      */
+    /**
+     * Screenshot layout (docs/reference/scoreboard-chat-2018-11-16.jpg,
+     * CosmicPE 16/11/2018), in order, top to bottom:
+     *   name (aqua) + date (white) — "Syke 11/16"
+     *   "Account" (green) + account name
+     *   "Balance" (gold) + $1,596,850
+     *   "XP" (aqua) + 66,272 (total XP, not level)
+     *   "KDR" (red) + 10.36 [114:11]
+     *   "Faction" (yellow) + 1 / 3 (members online / total)
+     * The red numbers down the screenshot's right edge are the
+     * scoreboard's own line numbers — not copied as text. The 2018
+     * date and the Windows taskbar are the screenshot, not the game.
+     * Optional lines (rank, coords, KOTH, online, tokens, footer)
+     * sit BELOW the screenshot block, in the same score slots.
+     * Pure so tests can assert the exact order/labels/colours.
+     */
+    public static function screenshotLines(string $name, string $date, int $balance, int $xp, int $kills, int $deaths, ?string $factionName, int $onlineMembers, int $totalMembers) : array{
+        $lines = [];
+        $lines[12] = "§b" . $name . " §f" . $date;
+        $lines[11] = "§aAccount §f" . $name;
+        $lines[10] = "§6Balance §f$" . number_format($balance);
+        $lines[9] = "§bXP §f" . number_format($xp);
+        $lines[8] = "§cKDR §f" . \Network\Core\Player\PlayerKdrService::formatKdr($kills, $deaths);
+        $lines[7] = $factionName !== null
+            ? "§eFaction §f" . $factionName . " §7" . $onlineMembers . " / " . $totalMembers
+            : "§eFaction §8None";
+        return $lines;
+    }
+
     private function buildLines(Player $player) : array{
         $uuid = $player->getUniqueId()->toString();
         $pos = $player->getPosition();
@@ -254,41 +283,40 @@ final class ScoreboardService extends Task{
         $show = static fn(string $lineKey) : bool => $settings->isLineEnabled($uuid, $lineKey);
 
         $lines = [13 => "§8§m------------------"];
-        $lines[12] = "§f" . $player->getName();
-        if($show("line_rank")){
-            $lines[11] = "§7Rank: §b" . \Network\Core\Player\RankService::displayName($this->plugin->getRanks()->getRank($uuid));
-        }
-        if($show("line_balance")){
-            $lines[10] = "§7Balance: §a$" . number_format($this->plugin->getEconomy()->balance($uuid));
-        }
-        if($show("line_xp")){
-            $lines[9] = "§7XP Level: §b" . $player->getXpManager()->getXpLevel();
-        }
         $faction = $this->plugin->getDatabase()->getFactionForPlayer($uuid);
-        if($show("line_faction")){
-            if($faction !== null){
-                $factionId = (string)$faction["faction_id"];
-                $lines[8] = "§7Faction: §f" . (string)$faction["name"] . " §8(" . (string)$faction["role"] . ")";
-                $lines[7] = "§7Faction Lvl §e" . $this->plugin->getFactionProgression()->level($factionId)
-                    . " §8| §7Pts §6" . $this->plugin->getFactionTerritory()->getPoints($factionId);
-            }else{
-                $lines[8] = "§7Faction: §8None";
-                $lines[7] = "§7Join one: §e/f create <name>";
+        $kdr = $this->plugin->getPlayerKdr()->kdrFor($uuid);
+        $onlineMembers = 0; $totalMembers = 0;
+        if($faction !== null){
+            $members = $this->plugin->getDatabase()->getFactionMembers((string)$faction["faction_id"]);
+            $totalMembers = count($members);
+            foreach($members as $memberUuid){
+                if($this->plugin->getServer()->getPlayerByUUID(\Ramsey\Uuid\Uuid::fromString((string)$memberUuid)) !== null){ $onlineMembers++; }
             }
         }
+        foreach(self::screenshotLines($player->getName(), gmdate("n/j"), $this->plugin->getEconomy()->balance($uuid), $player->getXpManager()->getCurrentTotalXp(), (int)$kdr["kills"], (int)$kdr["deaths"], $faction !== null ? (string)$faction["name"] : null, $onlineMembers, $totalMembers) as $score => $line){
+            // The screenshot block is the default layout; the player's
+            // /scoreboard toggles still hide Balance / XP / Faction.
+            if($score === 10 && !$show("line_balance")){ continue; }
+            if($score === 9 && !$show("line_xp")){ continue; }
+            if($score === 7 && !$show("line_faction")){ continue; }
+            $lines[$score] = $line;
+        }
+        if($show("line_rank")){
+            $lines[6] = "§7Rank: §b" . \Network\Core\Player\RankService::displayName($this->plugin->getRanks()->getRank($uuid));
+        }
         if($show("line_coords") && $settings->get($uuid, \Network\Core\Player\PlayerSettingsService::KEY_COORDINATES) === "always"){
-            $lines[6] = "§7Coords: §f" . (int)floor($pos->x) . " " . (int)floor($pos->y) . " " . (int)floor($pos->z);
+            $lines[5] = "§7Coords: §f" . (int)floor($pos->x) . " " . (int)floor($pos->y) . " " . (int)floor($pos->z);
         }
         if($show("line_koth")){
-            $lines[5] = $this->getEventLine();
+            $lines[4] = $this->getEventLine();
         }
         if($show("line_online")){
-            $lines[4] = "§7Online: §f" . count($this->plugin->getServer()->getOnlinePlayers());
+            $lines[3] = "§7Online: §f" . count($this->plugin->getServer()->getOnlinePlayers());
         }
         if($show("line_tokens")){
-            $lines[3] = "§7Quest Tokens: §e" . $this->plugin->getQuests()->tokens($uuid);
+            $lines[2] = "§7Quest Tokens: §e" . $this->plugin->getQuests()->tokens($uuid);
         }
-        $lines[2] = "§e/menu §7· §e/spawn §7· §e/wild §7· §e/daily";
+        $lines[1] = "§e/menu §7· §e/spawn §7· §e/wild §7· §e/daily";
         krsort($lines);
         return $lines;
     }

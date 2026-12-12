@@ -7,7 +7,6 @@ namespace Network\Core\Player;
 use Network\Core\Economy\ItemCodec;
 use Network\Core\Main;
 use Network\Core\Storage\JsonFileStore;
-use Network\Core\UI\MenuForm;
 use pocketmine\item\Item;
 use pocketmine\player\Player;
 use RuntimeException;
@@ -23,8 +22,8 @@ use RuntimeException;
  *
  * Each vault is one chest of 27 slots (PLUGIN DEFAULT size). Contents
  * persist in player_vaults.json via the same JsonFileStore pattern as
- * EconomyService. /pv <n> opens a form: tap a stored item to withdraw it,
- * or tap "Deposit item in hand" to store the held stack.
+ * EconomyService. /pv <n> opens a real chest window: drag items in
+ * and out, with your own inventory along the bottom.
  */
 final class PlayerVaultService{
 
@@ -98,6 +97,82 @@ final class PlayerVaultService{
         return count($this->contents($uuid, $number));
     }
 
+    /**
+     * Put $item into vault $number at $slot (AI use — the AI climb
+     * writes enchanted pieces back into its own vault). Returns false
+     * when the slot is out of range.
+     */
+    public function setItem(string $uuid, int $number, int $slot, Item $item) : bool{
+        if(!self::isValidVault($number) || $slot < 0 || $slot >= self::VAULT_SLOTS){ return false; }
+        $this->state["vaults"][$uuid][$number][$slot] = ItemCodec::encode($item);
+        $this->save();
+        return true;
+    }
+
+    /**
+     * Take (and remove) the item at $slot of vault $number, or null when
+     * the slot is empty/out of range. The AI chat layer uses this to
+     * hand a real item to a player who asked for a spare.
+     */
+    public function takeItem(string $uuid, int $number, int $slot) : ?Item{
+        $contents = $this->contents($uuid, $number);
+        $item = $contents[$slot] ?? null;
+        if($item === null){ return null; }
+        unset($this->state["vaults"][$uuid][$number][$slot]);
+        $this->save();
+        return $item;
+    }
+
+    /** Remove whatever is in $slot of vault $number (a destroyed piece leaves the vault empty). */
+    public function clearSlot(string $uuid, int $number, int $slot) : void{
+        unset($this->state["vaults"][$uuid][$number][$slot]);
+        $this->save();
+    }
+
+    /**
+     * Seed an AI member's vault 1 with the pacing start: a base,
+     * un-enchanted LEATHER version of every special set (11 sets x 4
+     * pieces = 44 items — spread across vaults 1 and 2, 27 slots each).
+     * The pieces carry the set id in NBT and are unbreakable, so they
+     * grant the full set bonus — but vanilla defence is NOT bridged
+     * (leather 7 total vs diamond 20): the slow-start gap is the
+     * pacing, and the climb (enchanting, piece by piece, with real
+     * books/rates/XP) closes it. Only seeds vaults that are empty, so
+     * a member's earned gear is never overwritten.
+     * @param callable(string): array $pieceMaker set id => 4 leather pieces
+     */
+    public function seedAiVault(string $uuid, callable $pieceMaker) : int{
+        $seeded = 0;
+        $slot = 0;
+        $vault = 1;
+        foreach(\Network\Core\Gear\CosmicArmorSetService::allSetNames() as $setId => $name){
+            if($this->usedSlots($uuid, 1) > 0 && $seeded === 0){
+                // Vault 1 already holds earned gear — never overwrite it.
+                return 0;
+            }
+            foreach($pieceMaker($setId) as $piece){
+                if($slot >= self::VAULT_SLOTS){ $slot = 0; $vault++; }
+                if($vault > 2){ break 2; }
+                if($this->setItem($uuid, $vault, $slot, $piece)){ $seeded++; }
+                $slot++;
+            }
+        }
+        if($seeded > 0){
+            // One plain bow to build into the canonical god bow
+            // (EnchantmentKnowledge::GOD_SETS["bow"] — the screenshot
+            // target). The climb works the least-enchanted piece first,
+            // so the bow becomes the bow-maker's target immediately.
+            $vault2 = $this->contents($uuid, 2);
+            for($bowSlot = 0; $bowSlot < self::VAULT_SLOTS; $bowSlot++){
+                if(!isset($vault2[$bowSlot])){
+                    if($this->setItem($uuid, 2, $bowSlot, \pocketmine\item\VanillaItems::BOW())){ $seeded++; }
+                    break;
+                }
+            }
+        }
+        return $seeded;
+    }
+
     /** Store the item in the player's hand into vault $number. */
     public function deposit(Player $player, int $number) : void{
         if(!$this->canUseVault($player, $number)){
@@ -151,41 +226,50 @@ final class PlayerVaultService{
         $player->sendMessage("§aWithdrew §f" . $item->getName() . " x" . $item->getCount() . " §afrom vault §f" . $number . "§a.");
     }
 
-    /** /pv <n> form: tap an item to withdraw it, or deposit the held stack. */
+    /**
+     * /pv <n> — a real chest window now, not a form: the vault IS the
+     * top half of the window, the player's own inventory is along
+     * the bottom, and items are dragged in and out. Every change
+     * persists back to player_vaults.json (on the next tick, and
+     * again on close), so a disconnect can never lose an item that
+     * was already dragged in.
+     */
     public function open(Player $player, int $number) : void{
         if(!$this->canUseVault($player, $number)){
             $player->sendMessage("§cVaults go from 1 to " . $this->vaultLimit($player) . " at your rank. Usage: /pv <1-" . $this->vaultLimit($player) . ">.");
             return;
         }
         $uuid = $player->getUniqueId()->toString();
-        $contents = $this->contents($uuid, $number);
-        $buttons = [];
-        $slots = [];
-        ksort($contents);
-        foreach($contents as $slot => $item){
-            $buttons[] = "§f" . $item->getName() . " x" . $item->getCount() . " §8(slot " . ($slot + 1) . ")";
-            $slots[] = $slot;
-        }
-        $hand = $player->getInventory()->getItemInHand();
-        $depositIndex = count($buttons);
-        $buttons[] = $hand->isNull()
-            ? "§8Deposit item in hand §7(hold an item first)"
-            : "§aDeposit: §f" . $hand->getName() . " x" . $hand->getCount();
-        $used = count($contents);
-        $limit = $this->vaultLimit($player);
-        $player->sendForm(new MenuForm(
-            "§l§bPLAYER VAULT " . $number,
-            "§7Vault " . $number . " of " . $limit . " — §f" . $used . " / " . self::VAULT_SLOTS . " slots used.\n§7Tap a stored item to withdraw it.",
-            $buttons,
-            function(Player $p, int $choice) use ($number, $slots, $depositIndex) : void{
-                if($choice === $depositIndex){
-                    $this->deposit($p, $number);
-                    return;
-                }
-                if(isset($slots[$choice])){
-                    $this->withdraw($p, $number, $slots[$choice]);
-                }
+        $inv = new \Network\Core\UI\VirtualInventory(self::VAULT_SLOTS, \Network\Core\UI\VirtualWindow::fakePosFor($player), "Player Vault " . $number);
+        foreach($this->contents($uuid, $number) as $slot => $item){ $inv->setItem($slot, $item); }
+        $service = $this;
+        $persistPending = false;
+        $inv->onSlot = static function(Player $viewer, int $slot, Item $old, Item $new) use ($service, $player, $number, $inv, &$persistPending) : bool{
+            if($viewer !== $player){ return false; }
+            if(!$persistPending){
+                $persistPending = true;
+                $service->plugin->getScheduler()->scheduleDelayedTask(new \pocketmine\scheduler\ClosureTask(static function() use ($service, $player, $number, $inv, &$persistPending) : void{
+                    $persistPending = false;
+                    $service->persistWindow($player->getUniqueId()->toString(), $number, $inv);
+                }), 1);
             }
-        ));
+            return true;
+        };
+        $inv->onClose = static function(Player $viewer) use ($service, $player, $number, $inv) : void{
+            if($viewer !== $player){ return; }
+            $service->persistWindow($player->getUniqueId()->toString(), $number, $inv);
+        };
+        \Network\Core\UI\VirtualWindow::open($player, $inv);
+    }
+
+    /** Write a vault window's current contents back to the JSON store. */
+    public function persistWindow(string $uuid, int $number, \Network\Core\UI\VirtualInventory $inv) : void{
+        $new = [];
+        for($slot = 0; $slot < self::VAULT_SLOTS; $slot++){
+            $item = $inv->getItem($slot);
+            if(!$item->isNull()){ $new[$slot] = ItemCodec::encode($item); }
+        }
+        $this->state["vaults"][$uuid][$number] = $new;
+        $this->save();
     }
 }

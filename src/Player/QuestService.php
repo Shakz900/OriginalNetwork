@@ -335,7 +335,11 @@ final class QuestService{
         ];
     }
 
-    /** Claim a completed quest's tokens. Returns tokens granted, 0 when not claimable. */
+    /**
+     * Claim a completed quest's tokens. Returns the player's NEW token
+     * balance (QuestCommand diffs it against the pre-claim balance), or 0
+     * when the quest is not claimable today.
+     */
     public function claimQuest(string $uuid, string $questId) : int{
         $day = self::today();
         $rows = $this->database->getDailyQuests($uuid, $day);

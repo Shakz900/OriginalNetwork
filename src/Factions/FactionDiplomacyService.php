@@ -69,6 +69,61 @@ final class FactionDiplomacyService implements Listener{
     public const ALLY_LAPSE_SECONDS = 7 * 86400;
     public const HOSTILE_LAPSE_SECONDS = 14 * 86400;
 
+    /**
+     * Shaakir's standing diplomacy (2026-12-11 23:27/23:28 GMT): his
+     * faction Hoxton is ALLIED with Homerton, HollyST and Pembury, and
+     * at war/hostile with LondonFields, Amhurst, BethnalGreen, RR and
+     * Kingsmead. Allies help in fights, share intel, and do not attack
+     * each other; enemies grudge-hunt, raid and gank (living-world
+     * ally/enemy rules, docs/LIVING-WORLD-2026-12-11.md). Applied by
+     * ensureStandingDiplomacy() whenever the named factions exist, and
+     * marked "standing" so the lapse rules never silently drop them.
+     * This is a standing setup, not a player request, so it does not go
+     * through the ally-limit gate (the limit governs player-requested
+     * alliances, not Shaakir's named diplomacy).
+     */
+    public const STANDING_ALLIES = ["Hoxton" => ["Homerton", "HollyST", "Pembury"]];
+    public const STANDING_ENEMIES = ["Hoxton" => ["LondonFields", "Amhurst", "BethnalGreen", "RR", "Kingsmead"]];
+
+    /**
+     * (Re-)assert the standing alliances and hostilities for every
+     * named faction that exists right now. Returns the count asserted
+     * on this call (0 when everything is already in place).
+     */
+    public function ensureStandingDiplomacy() : int{
+        $db = $this->plugin->getDatabase();
+        $asserted = 0;
+        $now = time();
+        $pairs = [];
+        foreach(self::STANDING_ALLIES as $factionName => $allyNames){
+            foreach($allyNames as $allyName){ $pairs[] = [$factionName, $allyName, "ally"]; }
+        }
+        foreach(self::STANDING_ENEMIES as $factionName => $enemyNames){
+            foreach($enemyNames as $enemyName){ $pairs[] = [$factionName, $enemyName, "enemy"]; }
+        }
+        foreach($pairs as [$factionName, $otherName, $type]){
+            $faction = $db->getFactionByName($factionName);
+            $other = $db->getFactionByName($otherName);
+            if($faction === null || $other === null){ continue; }
+            $factionId = (string)($faction["faction_id"] ?? "");
+            $otherId = (string)($other["faction_id"] ?? "");
+            if($factionId === "" || $otherId === "" || $factionId === $otherId){ continue; }
+            $key = $this->key($factionId, $otherId);
+            $current = $this->state["relations"][$key] ?? null;
+            if(is_array($current) && ($current["type"] ?? "") === $type && !empty($current["standing"])){ continue; }
+            $this->state["relations"][$key] = ["type" => $type, "since" => $now, "standing" => true];
+            $asserted++;
+        }
+        if($asserted > 0){ $this->save(); }
+        return $asserted;
+    }
+
+    /** Faction home record (world + coords), or null when no home is set. */
+    public function homeFor(string $factionId) : ?array{
+        $home = $this->state["homes"][$factionId] ?? null;
+        return is_array($home) ? $home : null;
+    }
+
     public function relation(string $firstFactionId, string $secondFactionId) : string{
         if($firstFactionId === $secondFactionId){ return "ally"; }
         $this->decayRelations();
@@ -90,6 +145,8 @@ final class FactionDiplomacyService implements Listener{
             if(!is_array($relation)){ continue; }
             $type = (string)($relation["type"] ?? "neutral");
             if($type === "neutral"){ continue; }
+            // Standing diplomacy (Hoxton's named allies/enemies) never lapses.
+            if(!empty($relation["standing"])){ continue; }
             $since = (int)($relation["since"] ?? $now);
             $expired = false;
             if($type === "truce" && ($relation["until"] ?? 0) > 0 && $now >= (int)$relation["until"]){
@@ -269,6 +326,12 @@ final class FactionDiplomacyService implements Listener{
         ];
         $this->save();
         $player->sendMessage("§aFaction home saved at your current location.");
+    }
+
+    /** Set a faction's home to explicit coordinates (the base builder puts /f home INSIDE the base). */
+    public function setHomeAt(string $factionId, string $world, float $x, float $y, float $z, float $yaw = 0.0, float $pitch = 0.0) : void{
+        $this->state["homes"][$factionId] = ["world" => $world, "x" => $x, "y" => $y, "z" => $z, "yaw" => $yaw, "pitch" => $pitch];
+        $this->save();
     }
 
     public function home(Player $player) : void{

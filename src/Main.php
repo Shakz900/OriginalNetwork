@@ -145,6 +145,11 @@ use Network\Core\Factions\ChunkBusterListener;
 use Network\Core\Factions\CobbleGenListener;
 use Network\Core\Factions\DerpService;
 use Network\Core\Factions\DerpListener;
+use Network\Core\Factions\PlayerFactionAiService;
+use Network\Core\Factions\GearMemoryService;
+use Network\Core\Factions\FactionGearChestService;
+use Network\Core\Factions\FactionGearChestListener;
+use Network\Core\Factions\SocialGraphService;
 use Network\Core\Gear\CosmicLeatherSetTask;
 use Network\Core\Player\FilterService;
 use Network\Core\Player\FixService;
@@ -161,6 +166,7 @@ use Network\Core\Player\OnboardingService;
 use Network\Core\Player\DailyRewardService;
 use Network\Core\Player\HubHotbarService;
 use Network\Core\Player\KillstreakService;
+use Network\Core\Player\PlayerKdrService;
 use Network\Core\Player\KillFeedListener;
 use Network\Core\Player\SoloDungeonService;
 use Network\Core\Player\SoloJourneyService;
@@ -249,6 +255,7 @@ final class Main extends PluginBase{
     private SpawnLifeService $spawnLife;
     private HubHotbarService $hubHotbar;
     private KillstreakService $killstreaks;
+    private PlayerKdrService $playerKdr;
     private SoloJourneyService $soloJourney;
     private RivalLadderService $rivalLadder;
     private SoloDungeonService $soloDungeon;
@@ -358,6 +365,7 @@ final class Main extends PluginBase{
             $this->onboarding = OnboardingService::fromPlugin($this);
             $this->dailyRewards = DailyRewardService::fromPlugin($this);
             $this->killstreaks = new KillstreakService();
+            $this->playerKdr = new PlayerKdrService($this->getDataFolder() . "player_kdr.json");
             $this->hubHotbar = new HubHotbarService($this);
             $this->soloJourney = SoloJourneyService::fromPlugin($this);
             $this->rivalLadder = new RivalLadderService($this->getDataFolder() . "rival-ladder.json");
@@ -416,6 +424,23 @@ final class Main extends PluginBase{
             $this->baseDefence = new BaseDefenceRegistry($this->getDataFolder() . "base_defence.json");
             $this->parties = new PartyService($this->getDataFolder() . "parties.json");
             $this->hallOfFame = new HallOfFameService($this->getDataFolder());
+            // Player-faction AI members (recruit / grind / gear / help /
+            // banner) + living-world layer (gear memory, faction gear
+            // chest, social graph). Path-only stores, no Main in the
+            // constructor — the live methods take Main when they need it.
+            $this->playerFactionAi = new PlayerFactionAiService($this->getDataFolder() . "player_faction_ai.json");
+            $this->gearMemory = new GearMemoryService($this->getDataFolder() . "gear_memory.json");
+            $this->factionGearChest = new FactionGearChestService($this->getDataFolder() . "faction_gear_chest.json");
+            $this->socialGraph = new SocialGraphService($this->getDataFolder() . "social_graph.json");
+            // Conversational AI (faction-chat selling / buy requests),
+            // money notes, base building, the trade GUI, random events
+            // and the client-only entity layer (all 2026-12-11).
+            $this->aiChat = new \Network\Core\Factions\AiChatService();
+            $this->moneyNotes = new \Network\Core\Economy\MoneyNoteService($this->getDataFolder() . "money_notes.json");
+            $this->factionBaseBuilder = new \Network\Core\Factions\FactionBaseBuilderService();
+            $this->trade = new \Network\Core\Economy\TradeService($this, $this->getDataFolder() . "trade_state.json");
+            $this->aiRandomEvents = new \Network\Core\Factions\AiRandomEventService($this);
+            $this->clientEntities = new \Network\Core\Bots\ClientEntityLayer();
             $this->spawnerStacks = new SpawnerStackStore($this->getDataFolder() . "spawner_stacks.json");
             $this->arcade = new ArcadeService($this);
             $this->tickBudget = new TickBudget();
@@ -562,6 +587,11 @@ final class Main extends PluginBase{
             // agent update); thinking is staggered inside DerpService so all
             // 9 derps never think on the same tick.
             $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(SafeTick::wrap(function() : void{ $this->derps->tick(); }, $safeLog, "derps")), 5);
+            // Player-faction AI live layer, every second: banner expiry,
+            // responder arrival/spawn, unanswered help calls, defections.
+            // Cheap state work + at most 4 visible entities; never the
+            // minute tick's production work.
+            $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(SafeTick::wrap(function() : void{ $this->playerFactionAi?->tickLive($this, time()); }, $safeLog, "playerFactionAi")), 20);
             $this->getScheduler()->scheduleRepeatingTask(new CosmicLeatherSetTask($this), 20);
             $this->getScheduler()->scheduleRepeatingTask(new CosmicEnchantmentPassiveTask($this), 20);
 
@@ -595,6 +625,14 @@ final class Main extends PluginBase{
             $manager->registerEvents(new ChunkBusterListener($this), $this);
             $manager->registerEvents(new CobbleGenListener(), $this);
             $manager->registerEvents(new DerpListener($this), $this);
+            $manager->registerEvents(new FactionGearChestListener($this), $this);
+            // Trade GUI: the interact listener's quit handler must run
+            // BEFORE the virtual-window close handler, so a disconnect
+            // re-homes trade items into the vault exactly once.
+            $manager->registerEvents(new \Network\Core\Economy\TradeInteractListener($this), $this);
+            $manager->registerEvents(new \Network\Core\UI\VirtualWindowListener(), $this);
+            $manager->registerEvents(new \Network\Core\Economy\MoneyNoteListener($this), $this);
+            $manager->registerEvents(new \Network\Core\Enchantments\ExplosiveSnowballListener($this), $this);
             $manager->registerEvents($this->factionStrongholds, $this);
             // Chunk 2 listeners: Arcade (1v1 start-on-hit, SafeZone pearls),
             // End command blocklist, spawner stacking + mining fines.
@@ -605,7 +643,7 @@ final class Main extends PluginBase{
             $manager->registerEvents(new CosmicGearCombatListener($this), $this);
             $manager->registerEvents(new CosmicTrinketListener($this), $this);
             // Kill feed + killstreaks: feedback only, no combat damage changes.
-            $manager->registerEvents(new KillFeedListener($this, $this->killstreaks), $this);
+            $manager->registerEvents(new KillFeedListener($this, $this->killstreaks, $this->playerKdr), $this);
 
             $commandMap = $this->getServer()->getCommandMap();
             $commandMap->register("originalnetwork", new NetworkCommand($this));
@@ -671,6 +709,10 @@ final class Main extends PluginBase{
             $commandMap->register("originalnetwork", new \Network\Core\Commands\WellCommand($this));
             $commandMap->register("originalnetwork", new \Network\Core\Commands\ItemFlipCommand($this));
             $commandMap->register("originalnetwork", new \Network\Core\Commands\VoteCommand($this));
+            $commandMap->register("originalnetwork", new \Network\Core\Commands\MoneyNoteCommand($this));
+            $commandMap->register("originalnetwork", new \Network\Core\Commands\SoulCommand($this, "withdraw"));
+            $commandMap->register("originalnetwork", new \Network\Core\Commands\SoulCommand($this, "split"));
+            $commandMap->register("originalnetwork", new \Network\Core\Commands\TradeCommand($this));
 
             $this->getLogger()->info("OriginalNetwork foundation enabled.");
             $this->getLogger()->info("Practice matchmaking and NoDebuff kit services initialised.");
@@ -695,6 +737,14 @@ final class Main extends PluginBase{
             $factory->register(BotHuman::class, static function(World $world, CompoundTag $nbt) : BotHuman{
                 return new BotHuman(EntityDataHelper::parseLocation($nbt, $world), Human::parseSkinNBT($nbt));
             }, ['OriginalNetworkBotHuman']);
+        }
+        // CringeArrow was never registered: `new CringeArrow` in
+        // CringeBowListener threw "not registered for a save ID" on
+        // every cringe-bow shot (found by /network test-godbow).
+        if(!$factory->isRegistered(\Network\Core\Enchantments\CringeArrow::class)){
+            $factory->register(\Network\Core\Enchantments\CringeArrow::class, static function(World $world, CompoundTag $nbt) : \Network\Core\Enchantments\CringeArrow{
+                return new \Network\Core\Enchantments\CringeArrow(EntityDataHelper::parseLocation($nbt, $world), null, false, $nbt);
+            }, ['OriginalNetworkCringeArrow']);
         }
     }
     private function mergeMissingConfigDefaults() : void{
@@ -822,6 +872,7 @@ final class Main extends PluginBase{
     public function getSpawnLife() : SpawnLifeService{ return $this->spawnLife; }
     public function getHubHotbar() : HubHotbarService{ return $this->hubHotbar; }
     public function getKillstreaks() : KillstreakService{ return $this->killstreaks; }
+    public function getPlayerKdr() : PlayerKdrService{ return $this->playerKdr; }
     public function getSoloJourney() : SoloJourneyService{ return $this->soloJourney; }
     public function getRivalLadder() : RivalLadderService{ return $this->rivalLadder; }
     public function getSoloDungeon() : SoloDungeonService{ return $this->soloDungeon; }
@@ -856,6 +907,16 @@ final class Main extends PluginBase{
     private ?MiddlemanService $middlemen = null;
     private ?PartyService $parties = null;
     private ?HallOfFameService $hallOfFame = null;
+    private ?PlayerFactionAiService $playerFactionAi = null;
+    private ?GearMemoryService $gearMemory = null;
+    private ?FactionGearChestService $factionGearChest = null;
+    private ?SocialGraphService $socialGraph = null;
+    private ?\Network\Core\Factions\AiChatService $aiChat = null;
+    private ?\Network\Core\Economy\MoneyNoteService $moneyNotes = null;
+    private ?\Network\Core\Factions\FactionBaseBuilderService $factionBaseBuilder = null;
+    private ?\Network\Core\Economy\TradeService $trade = null;
+    private ?\Network\Core\Factions\AiRandomEventService $aiRandomEvents = null;
+    private ?\Network\Core\Bots\ClientEntityLayer $clientEntities = null;
 
     public function getJackpot() : ?JackpotService{ return $this->jackpot; }
     public function getAiProduction() : ?AiProductionService{ return $this->aiProduction; }
@@ -866,6 +927,16 @@ final class Main extends PluginBase{
     public function getMiddlemen() : ?MiddlemanService{ return $this->middlemen; }
     public function getPartyService() : ?PartyService{ return $this->parties; }
     public function getHallOfFame() : ?HallOfFameService{ return $this->hallOfFame; }
+    public function getPlayerFactionAi() : ?PlayerFactionAiService{ return $this->playerFactionAi; }
+    public function getGearMemory() : ?GearMemoryService{ return $this->gearMemory; }
+    public function getFactionGearChest() : ?FactionGearChestService{ return $this->factionGearChest; }
+    public function getSocialGraph() : ?SocialGraphService{ return $this->socialGraph; }
+    public function getAiChat() : ?\Network\Core\Factions\AiChatService{ return $this->aiChat; }
+    public function getMoneyNotes() : ?\Network\Core\Economy\MoneyNoteService{ return $this->moneyNotes; }
+    public function getFactionBaseBuilder() : ?\Network\Core\Factions\FactionBaseBuilderService{ return $this->factionBaseBuilder; }
+    public function getTrade() : ?\Network\Core\Economy\TradeService{ return $this->trade; }
+    public function getAiRandomEvents() : ?\Network\Core\Factions\AiRandomEventService{ return $this->aiRandomEvents; }
+    public function getClientEntities() : ?\Network\Core\Bots\ClientEntityLayer{ return $this->clientEntities; }
     public function getSpies() : ?SpyService{ return $this->spies; }
     public function getMercenaries() : ?MercenaryService{ return $this->mercenaries; }
     public function getRaidStatus() : ?RaidStatusService{ return $this->raidStatus; }
@@ -959,6 +1030,24 @@ final class Main extends PluginBase{
                     }
                 }
             }
+            // 2b. Player-faction AI members grind for their leader (same
+            // minute tick as AI production): gather, craft godset pieces
+            // and weapons for the leader, sell the rest on /ah. Runs
+            // with 0 players online too — the director no longer freezes
+            // (pause_when_empty default false, 2026-12-11).
+            $this->playerFactionAi?->grindTick($this, $now);
+            // 2c. Social-graph gossip travels one relationship hop per
+            // minute (bounded — never instantly to everyone).
+            $this->socialGraph?->gossipTick($now);
+            // 2c2. Standing diplomacy: Hoxton's named allies (Homerton,
+            // HollyST, Pembury) and enemies (LondonFields, Amhurst,
+            // BethnalGreen, RR, Kingsmead) are (re-)asserted whenever
+            // the named factions exist (Shaakir, 2026-12-11 23:27/23:28).
+            $this->factionDiplomacy?->ensureStandingDiplomacy();
+            // 2d. Random fun events: at most one per AI faction per
+            // hour (lucky find, dupe-hunter false alarm, surprise
+            // envoy, rival showing up) — spice, never economy-breaking.
+            $this->aiRandomEvents?->tick($now);
             // 3. Mercenaries: below the loyalty line (30) a mercenary may
             // defect to the employer's enemy or desert with the gear.
             if($this->mercenaries !== null){
@@ -1015,13 +1104,17 @@ final class Main extends PluginBase{
         if($produced === null){ return; }
         $itemName = (string)($produced["item"] ?? "");
         $value = (int)($produced["baseValue"] ?? 0);
-        $decision = AiProductionService::keepOrSell($itemName, 0, 2.0, 4.0, (int)round($value * 1.5), $value);
+        // Market price is the RECORDED price when the living-world graph
+        // has one (a rich buy inflates it; production shifts toward what
+        // is now valuable). Otherwise the 1.5x base-value default.
+        $marketPrice = $this->socialGraph?->recordedPrice($itemName) ?? (int)round($value * 1.5);
+        $decision = AiProductionService::keepOrSell($itemName, 0, 2.0, 4.0, $marketPrice, $value);
         if($decision !== "sell"){ return; }
         $item = self::aiProductionItem($itemName, (int)($produced["count"] ?? 1));
         if($item === null){ return; }
         $ah = $this->auctionHouse;
         if($ah === null){ return; }
-        $ah->listForFaction($factionId, $factionName, $item, (int)round($value * 1.5));
+        $ah->listForFaction($factionId, $factionName, $item, $marketPrice);
     }
 
     /** Map a production output name to a real item, or null (not listable). */

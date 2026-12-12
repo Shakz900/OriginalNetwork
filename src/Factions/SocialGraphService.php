@@ -1,0 +1,317 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Network\Core\Factions;
+
+use RuntimeException;
+
+/**
+ * Community / social graph — everyone knows everyone.
+ *
+ * Every notable actor (each AI player, each human player) has a
+ * relationship record with every other notable actor: trades, fights,
+ * helps, scams, alliances, betrayals. The record is real history, not
+ * a label: it is written by the systems that actually did the thing
+ * (trades, combat, help calls, deception, diplomacy).
+ *
+ * Gossip spreads BOUNDED: a rumour (a scam, a great set, a price)
+ * travels one relationship hop per gossip tick, only to actors the
+ * origin actually knows — never instantly to everyone. A gossip dies
+ * after MAX_HOPS hops or 24 hours.
+ *
+ * Market gossip: the graph keeps a RECORDED market price per item
+ * (learned from real sales, not a fixed list). A listing priced over
+ * 2x the recorded price is called out as overpriced; a listing under
+ * half is a bargain. If a RICH buyer (wallet/funds over
+ * RICH_BUYER_FUNDS) buys an overpriced listing anyway, that INFLATES
+ * the economy: the recorded price moves a quarter of the way toward
+ * the sale price, other sellers list higher, and AI production
+ * decisions change (keepOrSell uses the recorded price as the market
+ * price — see AiProductionService::priceMultiplier).
+ *
+ * Diplomacy lived: betraying a truce/ally is recorded here AND in the
+ * unified reputation + grudges (the live layer feeds all three from
+ * recordBetrayal()). Allies help each other: the help-call system
+ * asks allied factions too (PlayerFactionAiService::assist).
+ *
+ * Pure except for the JSON store; covered by tests/living-world.php.
+ */
+final class SocialGraphService{
+    /** A rumour dies after this many relationship hops. */
+    public const MAX_GOSSIP_HOPS = 3;
+    /** A rumour dies after this many seconds. */
+    public const GOSSIP_TTL_SECONDS = 86400;
+    /** Listing over this multiple of the recorded price is overpriced. */
+    public const OVERPRICED_MULTIPLE = 2.0;
+    /** Listing under this multiple of the recorded price is a bargain. */
+    public const BARGAIN_MULTIPLE = 0.5;
+    /** A buyer over this wealth who buys overpriced inflates the market. */
+    public const RICH_BUYER_FUNDS = 100000;
+    /** Inflation moves the recorded price this far toward the sale price. */
+    public const INFLATION_STEP = 0.25;
+
+    /** @var array{version: int, relations: array<string, array<string, mixed>>, gossip: array<int, array<string, mixed>>, marketPrices: array<string, int>, memories: array<int, array<string, mixed>>, debts: array<string, int>, godGear: array<string, array<string, mixed>>} */
+    private array $state = ["version" => 1, "relations" => [], "gossip" => [], "marketPrices" => [], "memories" => [], "debts" => [], "godGear" => []];
+    private string $path;
+
+    public function __construct(string $path){
+        $this->path = $path;
+        $this->load();
+    }
+
+    private function load() : void{
+        if(!is_file($this->path)){ $this->save(); return; }
+        $decoded = json_decode((string)file_get_contents($this->path), true);
+        if(!is_array($decoded) || ($decoded["version"] ?? null) !== 1 || !is_array($decoded["relations"] ?? null)){
+            @copy($this->path, $this->path . ".corrupt-" . time() . ".bak");
+            $this->state = ["version" => 1, "relations" => [], "gossip" => [], "marketPrices" => [], "memories" => [], "debts" => [], "godGear" => []];
+            $this->save(); return;
+        }
+        $this->state = array_replace($this->state, $decoded);
+    }
+
+    private function save() : void{
+        $json = json_encode($this->state, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);
+        if(!\Network\Core\Storage\JsonFileStore::write($this->path, $json)){ throw new RuntimeException("Unable to persist social graph."); }
+    }
+
+    public static function pairKey(string $a, string $b) : string{
+        $pair = [$a, $b];
+        sort($pair, SORT_STRING);
+        return $pair[0] . "|" . $pair[1];
+    }
+
+    /** Record one real interaction between two actors. Kinds: trade, fight, help, scam, ally, betray. */
+    public function recordInteraction(string $a, string $b, string $kind, int $now) : void{
+        if($a === $b){ return; }
+        $key = self::pairKey($a, $b);
+        $rel = $this->state["relations"][$key] ?? ["trades" => 0, "fights" => 0, "helps" => 0, "scams" => 0, "alliances" => 0, "betrayals" => 0, "lastContact" => 0];
+        match($kind){
+            "trade" => $rel["trades"]++,
+            "fight" => $rel["fights"]++,
+            "help" => $rel["helps"]++,
+            "scam" => $rel["scams"]++,
+            "ally" => $rel["alliances"]++,
+            "betray" => $rel["betrayals"]++,
+            default => null,
+        };
+        $rel["lastContact"] = $now;
+        $this->state["relations"][$key] = $rel;
+        $this->save();
+    }
+
+    public function relationship(string $a, string $b) : array{
+        return $this->state["relations"][self::pairKey($a, $b)] ?? ["trades" => 0, "fights" => 0, "helps" => 0, "scams" => 0, "alliances" => 0, "betrayals" => 0, "lastContact" => 0];
+    }
+
+    /** Relationship score: trades +2, helps +3, alliances +4, fights -1, scams -5, betrayals -10. */
+    public static function relationshipScore(array $rel) : int{
+        return (int)($rel["trades"] ?? 0) * 2 + (int)($rel["helps"] ?? 0) * 3 + (int)($rel["alliances"] ?? 0) * 4
+            - (int)($rel["fights"] ?? 0) - (int)($rel["scams"] ?? 0) * 5 - (int)($rel["betrayals"] ?? 0) * 10;
+    }
+
+    /**
+     * Friendship 0–100 between two actors — the big-memory layer the
+     * trade and help systems read. It is the relationship score
+     * (trades/helps/alliances up, fights/scams/betrayals down) clamped
+     * to 0–100 on top of a neutral 20: strangers are 20, not 0, so a
+     * first trade is possible and friendship is earned from there.
+     * assist() answers friends first; evaluateTradeOffer() discounts
+     * up to 10% for friends; recruit() scores friends higher.
+     */
+    public function friendship(string $a, string $b) : int{
+        if($a === $b){ return 100; }
+        return max(0, min(100, 20 + self::relationshipScore($this->relationship($a, $b))));
+    }
+
+    /** Direct friendship nudge (e.g. a gift, a shared win). Clamped 0–100 via the relationship counters. */
+    public function addFriendship(string $a, string $b, int $delta) : void{
+        if($a === $b || $delta === 0){ return; }
+        $kind = $delta > 0 ? "help" : "fight";
+        $steps = abs($delta);
+        for($i = 0; $i < $steps; $i++){ $this->recordInteraction($a, $b, $kind, time()); }
+    }
+
+    /**
+     * Big memory: an append-only record of what happened between two
+     * actors (trade, fight, help, scam, betrayal, debt, gift). Capped
+     * at 2,000 entries, oldest first — the AI remembers everything
+     * that matters, and the cap keeps the file bounded.
+     */
+    public function recordMemory(string $a, string $b, string $kind, string $detail, int $now) : void{
+        $this->state["memories"][] = ["a" => $a, "b" => $b, "kind" => $kind, "detail" => $detail, "at" => $now];
+        if(count($this->state["memories"]) > 2000){
+            $this->state["memories"] = array_slice($this->state["memories"], -2000);
+        }
+        $this->save();
+    }
+
+    /** @return array<int, array<string, mixed>> memories between two actors, newest first. */
+    public function memoriesBetween(string $a, string $b) : array{
+        $out = [];
+        foreach(array_reverse($this->state["memories"] ?? []) as $m){
+            if((($m["a"] ?? "") === $a && ($m["b"] ?? "") === $b) || (($m["a"] ?? "") === $b && ($m["b"] ?? "") === $a)){ $out[] = $m; }
+        }
+        return $out;
+    }
+
+    /** $debtor owes $creditor $amount (a real debt, not a label — repayDebt settles it). */
+    public function recordDebt(string $debtor, string $creditor, int $amount) : void{
+        if($amount <= 0 || $debtor === $creditor){ return; }
+        $key = $debtor . "|" . $creditor;
+        $this->state["debts"][$key] = (int)($this->state["debts"][$key] ?? 0) + $amount;
+        $this->save();
+    }
+
+    /** Repay part or all of a debt. Returns the amount actually repaid. */
+    public function repayDebt(string $debtor, string $creditor, int $amount) : int{
+        $key = $debtor . "|" . $creditor;
+        $owed = (int)($this->state["debts"][$key] ?? 0);
+        if($owed <= 0 || $amount <= 0){ return 0; }
+        $paid = min($owed, $amount);
+        $remaining = $owed - $paid;
+        if($remaining <= 0){ unset($this->state["debts"][$key]); }
+        else{ $this->state["debts"][$key] = $remaining; }
+        $this->save();
+        return $paid;
+    }
+
+    /** How much $debtor owes $creditor (0 when nothing is owed). */
+    public function owes(string $debtor, string $creditor) : int{
+        return (int)($this->state["debts"][$debtor . "|" . $creditor] ?? 0);
+    }
+
+    /** Everyone $actor has a relationship record with. */
+    public function knownActors(string $actor) : array{
+        $out = [];
+        foreach($this->state["relations"] as $key => $rel){
+            [$a, $b] = explode("|", $key, 2);
+            if($a === $actor){ $out[] = $b; }
+            elseif($b === $actor){ $out[] = $a; }
+        }
+        return $out;
+    }
+
+    /** Start a rumour. $topic: scam|great_set|price|betrayal|war. */
+    public function spreadGossip(string $topic, string $origin, string $detail, int $now) : int{
+        $this->state["gossip"][] = ["topic" => $topic, "origin" => $origin, "detail" => $detail, "hops" => 0, "seenBy" => [$origin], "at" => $now];
+        $this->save();
+        return count($this->state["gossip"]) - 1;
+    }
+
+    /**
+     * One gossip tick: each live rumour travels ONE relationship hop —
+     * to the first actor the origin (or a carrier) knows who has not
+     * heard it yet. Returns how many actors newly heard a rumour.
+     * Rumours die after MAX_GOSSIP_HOPS or the TTL.
+     */
+    public function gossipTick(int $now) : int{
+        $newlyHeard = 0;
+        $kept = [];
+        foreach($this->state["gossip"] as $gossip){
+            if((int)($gossip["hops"] ?? 0) >= self::MAX_GOSSIP_HOPS || $now - (int)($gossip["at"] ?? $now) > self::GOSSIP_TTL_SECONDS){ continue; }
+            $seen = $gossip["seenBy"] ?? [];
+            $carrier = (string)end($seen);
+            $next = null;
+            foreach($this->knownActors($carrier) as $candidate){
+                if(!in_array($candidate, $seen, true)){ $next = $candidate; break; }
+            }
+            if($next !== null){
+                $gossip["seenBy"][] = $next;
+                $gossip["hops"] = (int)$gossip["hops"] + 1;
+                $newlyHeard++;
+            }
+            $kept[] = $gossip;
+        }
+        $this->state["gossip"] = $kept;
+        if($newlyHeard > 0){ $this->save(); }
+        return $newlyHeard;
+    }
+
+    public function gossip() : array{ return $this->state["gossip"]; }
+
+    /**
+     * God-gear gossip (Shaakir 2026-12-11 23:25 GMT): when someone
+     * completes a god set/bow, word spreads through the social graph
+     * with REAL facts — who has it, what it is, how many kills/souls
+     * it has ("rah guys that's a mad god bow, one tap bow"). The
+     * rumour travels via gossipTick like any other gossip (bounded
+     * hops, never instant-global); the record stays here so gank
+     * planning can read it.
+     */
+    public function recordGodGear(string $owner, string $itemDesc, int $kills, int $souls, int $now) : void{
+        $this->state["godGear"][$owner] = ["owner" => $owner, "item" => $itemDesc, "kills" => $kills, "souls" => $souls, "at" => $now];
+        $this->spreadGossip("god_gear", $owner, $owner . " has a " . $itemDesc . " (" . $kills . " kills, " . $souls . " souls harvested)", $now);
+    }
+
+    /** God-gear record for one owner, or null when nobody knows they have any. */
+    public function godGearKnown(string $owner) : ?array{
+        $record = $this->state["godGear"][$owner] ?? null;
+        return is_array($record) ? $record : null;
+    }
+
+    /** All known god-gear records, keyed by owner. */
+    public function godGear() : array{ return $this->state["godGear"] ?? []; }
+
+    /** Recorded market price for an item (learned from real sales), or null. */
+    public function recordedPrice(string $item) : ?int{
+        $price = $this->state["marketPrices"][$item] ?? null;
+        return $price === null ? null : (int)$price;
+    }
+
+    public function setRecordedPrice(string $item, int $price) : void{
+        $this->state["marketPrices"][$item] = max(1, $price);
+        $this->save();
+    }
+
+    /** fair | overpriced | bargain, against the recorded price (or base value when unrecorded). */
+    public function assessListing(string $item, int $price, int $baseValue) : string{
+        $recorded = $this->recordedPrice($item) ?? max(1, $baseValue);
+        if($price >= (int)round($recorded * self::OVERPRICED_MULTIPLE)){ return "overpriced"; }
+        if($price <= (int)round($recorded * self::BARGAIN_MULTIPLE)){ return "bargain"; }
+        return "fair";
+    }
+
+    /** The call-out line for an overpriced listing (empty when fair/bargain). */
+    public function calloutForListing(string $item, string $sellerName, int $price, int $baseValue) : string{
+        if($this->assessListing($item, $price, $baseValue) !== "overpriced"){ return ""; }
+        $recorded = $this->recordedPrice($item) ?? max(1, $baseValue);
+        return $sellerName . " listed " . $item . " for $" . number_format($price) . " — that's overpriced, it's worth about $" . number_format($recorded) . ".";
+    }
+
+    /**
+     * Record a real sale. Returns the new recorded price when a RICH
+     * buyer bought overpriced and inflated the market, else null.
+     * Inflation: recorded moves INFLATION_STEP of the way toward the
+     * sale price. A normal sale at/below the recorded price just sets
+     * the recorded price to the sale price (the market learns).
+     */
+    public function recordSale(string $item, int $price, int $buyerFunds, int $now) : ?int{
+        $recorded = $this->recordedPrice($item);
+        if($recorded === null){
+            $this->setRecordedPrice($item, $price);
+            return null;
+        }
+        if($price >= (int)round($recorded * self::OVERPRICED_MULTIPLE) && $buyerFunds >= self::RICH_BUYER_FUNDS){
+            $new = (int)round($recorded + ($price - $recorded) * self::INFLATION_STEP);
+            $this->setRecordedPrice($item, $new);
+            $this->spreadGossip("price", "market", $item . " sold for $" . number_format($price) . " — market price now $" . number_format($new), $now);
+            return $new;
+        }
+        if($price < $recorded){ $this->setRecordedPrice($item, $price); }
+        return null;
+    }
+
+    /**
+     * Betray a truce/ally: records the betrayal in the graph and
+     * returns the consequences for the live layer to apply (unified
+     * reputation hit + grudge). The caller must also break the
+     * diplomacy relation — this service does not own diplomacy.
+     */
+    public function recordBetrayal(string $betrayer, string $victim, int $now) : array{
+        $this->recordInteraction($betrayer, $victim, "betray", $now);
+        $this->spreadGossip("betrayal", $victim, $betrayer . " broke a truce and betrayed " . $victim, $now);
+        return ["reputationHit" => -15, "grudge" => 40];
+    }
+}

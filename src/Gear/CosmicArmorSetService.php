@@ -101,6 +101,13 @@ final class CosmicArmorSetService{
     private static array $skillCooldowns = [];
 
     public static function all(): array{ return self::SETS; }
+
+    /** @return array<string, string> set id => display name (chat buy-request matching). */
+    public static function allSetNames(): array{
+        $out = [];
+        foreach(self::SETS as $id => $def){ $out[$id] = (string)($def["name"] ?? $id); }
+        return $out;
+    }
     public static function normalize(string $name): ?string{
         $key = strtolower(trim(str_replace([" ","-"], "_", $name)));
         return isset(self::SETS[$key]) ? $key : null;
@@ -122,6 +129,42 @@ final class CosmicArmorSetService{
             // as a visible §0[...] lore line.
             \Network\Core\Enchantments\CosmicEnchantItemCodec::markSet($item, $id);
             \Network\Core\Enchantments\CosmicEnchantItemCodec::writeItem($item, [], [], $definition["name"] . " " . ucfirst(strtolower($slots[$index])));
+        }
+        return $items;
+    }
+
+    /**
+     * The pacing start (2026-12-11): a base, UN-ENCHANTED leather
+     * version of a special set. Four leather pieces, dyed the set's
+     * colour, carrying the set id in NBT and unbreakable — so they grant
+     * the full set bonus and never wear out — but with NO enchantments
+     * and NO vanilla defence bridge (leather 7 total vs diamond 20).
+     * The slow-start gap is the pacing: the climb (real books, real
+     * success rates, real XP, piece by piece) closes it. Used to seed
+     * AI vaults (PlayerVaultService::seedAiVault) and the base
+     * randomisation chest. The leather dye colours are a fixed
+     * per-set mapping (plugin decision — the wiki publishes no leather
+     * colour per set).
+     */
+    public static function createLeatherBasePieces(string $set): array{
+        $id = self::normalize($set);
+        if($id === null){ return []; }
+        $definition = self::SETS[$id];
+        $rgb = [
+            "phantom" => 0x38245E, "yeti" => 0xB9E7F5, "engineer" => 0xC47A1A,
+            "dimensional_traveler" => 0x7A1AC4, "dragon_slayer" => 0xC41A1A,
+            "ranger" => 0x1AC44A, "mother_of_yijki" => 0xC4C41A, "supreme" => 0xC49A1A,
+            "koth" => 0xC4A41A, "ancient" => 0x8A6A2A, "mutant" => 0x4AC41A,
+        ][$id] ?? 0x808080;
+        $slots = ["Helmet", "Chestplate", "Leggings", "Boots"];
+        $items = [VanillaItems::LEATHER_CAP(), VanillaItems::LEATHER_TUNIC(), VanillaItems::LEATHER_PANTS(), VanillaItems::LEATHER_BOOTS()];
+        foreach($items as $index => $item){
+            $item->setCustomColor(Color::fromRGB($rgb));
+            $item->setCustomName($definition["color"] . $definition["name"] . " " . $slots[$index]);
+            $item->setLore(["§7Cosmic Custom Armor Set", "§fSet: " . $definition["color"] . $definition["name"], "§7Full-set bonus: " . $definition["description"], "§8Base leather — un-enchanted. Enchant it piece by piece."]);
+            if($item instanceof \pocketmine\item\Durable){ $item->setUnbreakable(); }
+            \Network\Core\Enchantments\CosmicEnchantItemCodec::markSet($item, $id);
+            \Network\Core\Enchantments\CosmicEnchantItemCodec::writeItem($item, [], [], $definition["name"] . " " . $slots[$index]);
         }
         return $items;
     }

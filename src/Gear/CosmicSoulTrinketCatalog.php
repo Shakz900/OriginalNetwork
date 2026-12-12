@@ -17,7 +17,7 @@ final class CosmicSoulTrinketCatalog{
     /** @var array<string, array<string, mixed>> */
     private const TRINKETS = [
         "forcefield" => [
-            "name" => "Anti Projectile Forcefield", "base" => "redstone_torch",
+            "name" => "Anti Projectile Forcefield", "base" => "torch",
             "soulCost" => 100, "cooldown" => 40,
             "desc" => "Generates a protective forcefield around the player, negating incoming projectile damage by -50% for 15 seconds. Soul Cost: 100 souls. Cooldown: 40s.",
         ],

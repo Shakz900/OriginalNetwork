@@ -164,6 +164,17 @@ final class UnifiedReputationService{
         return (int)round(max(0, min(100, $score)));
     }
 
+    /**
+     * A player's trust, 0–100, as the AI trade layer reads it
+     * (AiChatService::answerMoneyOffer). It is the unified reputation
+     * score with a neutral 50 base — a player with no recorded events
+     * is trusted at 50, betrayals/scams drag it down, honoured deals
+     * lift it. Same scale as score(), same decay.
+     */
+    public function trustFor(string $actor, ?int $now = null) : int{
+        return $this->score($actor, 50, $now);
+    }
+
     /** Has this actor ever betrayed or scammed someone? (AI memory reads this.) */
     public function hasBetrayedOrScammed(string $actor) : bool{
         foreach($this->state["events"] as $e){
