@@ -89,7 +89,7 @@ final class FallenHeroService extends Task{
         $definition = FallenHeroRules::HEROES[$type];
         $kit = $definition["kit"] ?? KitService::G_KITS[array_rand(KitService::G_KITS)];
         $pos = $spawner->getPosition();
-        $npc = new Human(new \pocketmine\entity\Location($pos->x, $pos->y, $pos->z, $warzone, 0.0, 0.0), BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
+        $npc = new \Network\Core\Bots\BotHuman(new \pocketmine\entity\Location($pos->x, $pos->y, $pos->z, $warzone, 0.0, 0.0), BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
         $npc->setNameTag("§6" . $definition["name"] . " §7[§cMINI-BOSS§7]");
         $npc->setNameTagVisible(true);
         $npc->setNameTagAlwaysVisible(true);
@@ -353,5 +353,9 @@ final class FallenHeroService extends Task{
             return;
         }
         $this->plugin->getDatabase()->addCollectItem((string)$entry["spawner_uuid"], $item->getCustomName(), $json);
+    }
+    public function despawnAll() : void{
+        foreach($this->heroes as $entry){ $npc = $entry["npc"] ?? null; if($npc instanceof Human && !$npc->isClosed()){ $npc->close(); } }
+        $this->heroes = [];
     }
 }

@@ -8,6 +8,7 @@ use Network\Core\Enchantments\CosmicEnchantItemCodec;
 use Network\Core\Main;
 use pocketmine\event\Listener;
 use pocketmine\event\player\PlayerInteractEvent;
+use pocketmine\event\player\PlayerItemUseEvent;
 use pocketmine\player\Player;
 use pocketmine\scheduler\Task;
 
@@ -79,11 +80,17 @@ final class SoulModeService extends Task implements Listener{
     }
 
     public function onInteract(PlayerInteractEvent $event) : void{
-        $action = $event->getAction();
-        if($action !== PlayerInteractEvent::RIGHT_CLICK_AIR && $action !== PlayerInteractEvent::RIGHT_CLICK_BLOCK){ return; }
-        $player = $event->getPlayer();
-        if(CosmicEnchantItemCodec::readSoulCharges($player->getInventory()->getItemInHand()) === null){ return; }
-        $event->cancel();
+        if($event->getAction() !== PlayerInteractEvent::RIGHT_CLICK_BLOCK){ return; }
+        if($this->tryToggle($event->getPlayer())){ $event->cancel(); }
+    }
+
+    public function onItemUse(PlayerItemUseEvent $event) : void{
+        if($this->tryToggle($event->getPlayer())){ $event->cancel(); }
+    }
+
+    private function tryToggle(\pocketmine\player\Player $player) : bool{
+        if(CosmicEnchantItemCodec::readSoulCharges($player->getInventory()->getItemInHand()) === null){ return false; }
         $this->setOn($player, !$this->isOn($player));
+        return true;
     }
 }

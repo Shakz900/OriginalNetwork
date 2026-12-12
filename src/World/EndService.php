@@ -448,7 +448,7 @@ final class EndService extends Task{
         if(!$this->islandBuilt || $this->world === null || $this->islandCentre === null){ return false; }
         if(!$this->isEndUnlocked() || $this->isDragonAlive()){ return false; }
         $centre = $this->islandCentre;
-        $npc = new Human(new Location($centre->x + 0.5, (float) $this->floorY + 1, $centre->z + 0.5, $this->world, 0.0, 0.0), BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
+        $npc = new \Network\Core\Bots\BotHuman(new Location($centre->x + 0.5, (float) $this->floorY + 1, $centre->z + 0.5, $this->world, 0.0, 0.0), BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
         $npc->setNameTag("§5§lThe Timeless Dragon §7[§cBOSS§7]");
         $npc->setNameTagVisible(true);
         $npc->setNameTagAlwaysVisible(true);
@@ -654,7 +654,7 @@ final class EndService extends Task{
             $tile->setName("§5End Envoy Drop");
             $guardian = null;
             if(in_array($tier, self::ENVOY_GUARDED_TIERS, true)){
-                $guardian = new Human(new Location($x + 0.5, $y + 1, $z + 0.5, $this->world, 0.0, 0.0), BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
+                $guardian = new \Network\Core\Bots\BotHuman(new Location($x + 0.5, $y + 1, $z + 0.5, $this->world, 0.0, 0.0), BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
                 $guardian->setNameTag("§7Undead Guardian");
                 $guardian->setNameTagVisible(true);
                 $guardian->setNameTagAlwaysVisible(true);
@@ -734,5 +734,9 @@ final class EndService extends Task{
             }
         }
         $this->endEnvoyChests = $remaining;
+    }
+    public function despawnAll() : void{
+        if($this->dragon !== null && !$this->dragon->isClosed()){ $this->dragon->close(); }
+        $this->dragon = null;
     }
 }

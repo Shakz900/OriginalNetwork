@@ -121,7 +121,7 @@ final class EndMobSpawnerService extends Task implements Listener{
         $radius = random_int(3, self::SPAWN_RADIUS);
         $x = $spawner->x + cos($angle) * $radius;
         $z = $spawner->z + sin($angle) * $radius;
-        $npc = new Human(new Location($x, (float) $this->end->getFloorY() + 1, $z, $world, 0.0, 0.0), BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
+        $npc = new \Network\Core\Bots\BotHuman(new Location($x, (float) $this->end->getFloorY() + 1, $z, $world, 0.0, 0.0), BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
         $npc->setNameTag("§5" . $def["name"] . " §7[§c" . (int) $def["hp"] . " HP§7]");
         $npc->setNameTagVisible(true);
         $npc->setNameTagAlwaysVisible(true);

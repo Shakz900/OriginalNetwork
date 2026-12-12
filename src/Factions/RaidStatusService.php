@@ -34,7 +34,7 @@ final class RaidStatusService{
     public const DURATION_SECONDS = 900; // 15 minutes
 
     /** @var array{version: int, statuses: array<string, array<string, mixed>>} */
-    private array $state = ["version" => 1, "statuses" => []];
+    private array $state = ["version" => 1, "statuses" => [], "spawn_on_join" => []];
     private string $path;
 
     public function __construct(string $path){
@@ -125,6 +125,20 @@ final class RaidStatusService{
         }
         if($removed > 0){ $this->save(); }
         return $removed;
+    }
+
+    /** Player logged out in an enemy raided claim: send to spawn on join. */
+    public function markSpawnOnJoin(string $uuid) : void{
+        $this->state["spawn_on_join"][$uuid] = time();
+        $this->save();
+    }
+
+    /** True (once) if the player must be sent to spawn on this join. */
+    public function consumeSpawnOnJoin(string $uuid) : bool{
+        if(!isset($this->state["spawn_on_join"][$uuid])){ return false; }
+        unset($this->state["spawn_on_join"][$uuid]);
+        $this->save();
+        return true;
     }
 
     /** @return array<int, array<string, mixed>> currently active statuses. */

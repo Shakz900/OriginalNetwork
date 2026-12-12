@@ -76,7 +76,7 @@ final class MercenaryLiveService{
     private function spawn(Main $plugin, array $contract, Player $anchor) : ?Human{
         $pos = $anchor->getPosition();
         $skin = \Network\Core\Bots\BotMatchService::createRoleSkin(\Network\Core\Bots\BotMatchService::ROLE_CAPTAIN);
-        $npc = new Human(new Location($pos->x + 2, $pos->y, $pos->z + 2, $anchor->getWorld(), 0.0, 0.0), $skin);
+        $npc = new \Network\Core\Bots\BotHuman(new Location($pos->x + 2, $pos->y, $pos->z + 2, $anchor->getWorld(), 0.0, 0.0), $skin);
         $class = (string)$contract["class"];
         $npc->setNameTag("§6" . ucfirst($class) . " §7[merc #" . (int)$contract["id"] . "]");
         $npc->setNameTagAlwaysVisible(true);
@@ -194,5 +194,9 @@ final class MercenaryLiveService{
         }
         $npc->setMotion(new Vector3($dx / $distance * $speed, $jump > 0.0 ? $jump : $npc->getMotion()->y, $dz / $distance * $speed));
         $npc->setRotation(rad2deg(atan2(-$dx, $dz)), 0.0);
+    }
+    public function despawnAll() : void{
+        foreach($this->entities as $npc){ if(!$npc->isClosed()){ $npc->close(); } }
+        $this->entities = [];
     }
 }

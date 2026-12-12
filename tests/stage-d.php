@@ -406,13 +406,17 @@ $runSim = function (int $from, int $to) use (&$svc, &$F, &$listings, &$nextListi
 };
 
 $simStart = microtime(true);
-$runSim($t0, $t0 + 2 * 86400);
+// Default 3 days keeps the suite fast; SIM_DAYS=7 runs the longer
+// stability proof (same checks, 5 days + restart + 2 days).
+$simDays = max(3, (int)(getenv("SIM_DAYS") ?: 3));
+$preDays = $simDays - 1;
+$runSim($t0, $t0 + $preDays * 86400);
 $preRestartVault = array_sum(array_column($F, "vault"));
 $preRestartListings = count($listings);
-$preOpinion = $svc["social"]->opinionOf($ids[0], $ids[1], $t0 + 2 * 86400);
+$preOpinion = $svc["social"]->opinionOf($ids[0], $ids[1], $t0 + $preDays * 86400);
 
 // Restart after 8h offline: services rebuilt from disk, bound applied.
-$restartAt = $t0 + 2 * 86400 + 8 * 3600;
+$restartAt = $t0 + $preDays * 86400 + 8 * 3600;
 $svc = $makeServices();
 $gap = $svc["schedule"]->applyOfflineBound($restartAt);
 check($gap >= 8 * 3600 - 300, "stageD sim restart: 8h offline gap recognised ($gap s)");
@@ -437,7 +441,7 @@ check(AiDiplomacyEngine::playerRequestDecision("ally", 30.0) === "accept"
     && AiDiplomacyEngine::playerRequestDecision("truce", 10.0) === "accept"
     && AiDiplomacyEngine::playerRequestDecision("enemy", -50.0) === "accept",
     "stageD diplomacy: AI factions answer player requests from alliance value, war always registers");
-check($stats["gather"] > 1000, "stageD sim: factions gathered real resources over 3 days ({$stats['gather']} units)");
+check($stats["gather"] > 1000, "stageD sim: factions gathered real resources over $simDays days ({$stats['gather']} units)");
 check($stats["listed"] > 0 && max($stats["listings_per_hour"] ?: [0]) <= AiScheduleService::GLOBAL_LISTINGS_PER_HOUR,
     "stageD sim: AH listings happened but never flooded (max " . max($stats["listings_per_hour"] ?: [0]) . "/hour, {$stats['listed']} total)");
 check($stats["sold"] > 0, "stageD sim: AI bought from AI through the market ({$stats['sold']} sales)");
@@ -458,12 +462,12 @@ foreach ($ids as $id) {
     if (!$svc["prod"]->reconcileStockpile($id)["ok"]) { $ledgerOk = false; echo "prod mismatch $id\n"; }
     foreach ($F[$id]["stock"] as $res => $amt) { if ($amt < 0) { $ledgerOk = false; } }
 }
-check($ledgerOk, "stageD sim: every faction stockpile reconciles with its provenance ledger after 3 days + restart");
+check($ledgerOk, "stageD sim: every faction stockpile reconciles with its provenance ledger after $simDays days + restart");
 $contracts = $svc["mercs"]->allContracts();
 $escrowOk = true;
 foreach ($contracts as $c) {
     if (($c["escrow_total"] ?? 0) !== (int)MercenaryService::totalCost($c["class"], (int)$c["hours"])) { $escrowOk = false; }
 }
 check($escrowOk, "stageD sim: mercenary contracts (" . count($contracts) . ") escrow-valid across restart");
-echo "stageD sim: 3 simulated days + 8h offline restart in " . round($simMs) . "ms wall; "
+echo "stageD sim: $simDays simulated days + 8h offline restart in " . round($simMs) . "ms wall; "
     . json_encode($stats) . "\n";

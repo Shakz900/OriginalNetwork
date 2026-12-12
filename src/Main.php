@@ -652,6 +652,7 @@ final class Main extends PluginBase{
             $manager->registerEvents(new EndPortalListener($this), $this);
             $manager->registerEvents($this->cannoning, $this);
             $manager->registerEvents(new GenBucketListener($this), $this);
+            $manager->registerEvents(new \Network\Core\Factions\RaidStatusListener($this), $this);
             $manager->registerEvents(new ChunkBusterListener($this), $this);
             $manager->registerEvents(new CobbleGenListener(), $this);
             $manager->registerEvents(new DerpListener($this), $this);
@@ -847,6 +848,25 @@ final class Main extends PluginBase{
         }
         if(isset($this->practiceMatches)){
             $this->practiceMatches->restoreAll();
+        }
+        // Close every plugin-owned entity before worlds unload, so no
+        // leaked-entity warnings / chunk-NBT duplicates on restart.
+        if(isset($this->derps)){ $this->derps->despawnAll(); }
+        if(isset($this->mercenaryLive)){ $this->mercenaryLive->despawnAll(); }
+        if(isset($this->playerFactionAi) && $this->playerFactionAi !== null){ $this->playerFactionAi->despawnAll(); }
+        if(isset($this->lmsService)){ $this->lmsService->despawnAll(); }
+        if(isset($this->endService)){ $this->endService->despawnAll(); }
+        if(isset($this->fallenHeroes)){ $this->fallenHeroes->despawnAll(); }
+        // Final sweep: any remaining non-player entity (projectiles,
+        // outpost monsters, event props) is flagged for despawn so
+        // world unload reports no leaked entities in ungenerated
+        // chunks. Players are never touched.
+        foreach($this->getServer()->getWorldManager()->getWorlds() as $world){
+            foreach($world->getEntities() as $entity){
+                if(!$entity instanceof \pocketmine\player\Player && !$entity->isClosed()){
+                    $entity->flagForDespawn();
+                }
+            }
         }
         if(isset($this->database)){
             $this->database->close();

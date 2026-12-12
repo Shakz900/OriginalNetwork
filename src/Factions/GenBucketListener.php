@@ -17,9 +17,8 @@ use pocketmine\player\Player;
  *
  * Placement rules: only in the Faction Warzone, only in the player's own
  * faction claims or wilderness — never in another faction's claim. The
- * bucket is consumed only on a successful placement. Raid Status also
- * blocks Gen Buckets (wiki: Raiding) — that check is a no-op until Raid
- * Status is implemented; see the TODO in place().
+ * bucket is consumed only on a successful placement. Raid Status
+ * blocks Gen Buckets in the raided claim (wiki: Raiding).
  */
 final class GenBucketListener implements Listener{
     public function __construct(private Main $plugin){}

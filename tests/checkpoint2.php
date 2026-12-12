@@ -64,7 +64,7 @@ check(MercenaryService::combatDecision(0.2, 20, ["caution" => 0.5, "loyaltyTrait
 check(MercenaryService::combatDecision(0.2, 90, ["caution" => 0.5, "loyaltyTrait" => 0.9]) === "retreat", "checkpoint2: loyal mercenary retreats instead of abandoning");
 check(MercenaryService::combatDecision(0.9, 70, ["caution" => 0.5, "loyaltyTrait" => 0.5]) === "fight", "checkpoint2: healthy mercenary fights");
 $mercLive = (string)file_get_contents($root . "/src/Factions/MercenaryLiveService.php");
-check(str_contains($mercLive, "new Human(") && str_contains($mercLive, "EntityDamageByEntityEvent") && str_contains($mercLive, "recordFight"), "checkpoint2: mercenary live entity spawns, attacks, records kills");
+check(str_contains($mercLive, "new \\Network\\Core\\Bots\\BotHuman(") && str_contains($mercLive, "EntityDamageByEntityEvent") && str_contains($mercLive, "recordFight"), "checkpoint2: mercenary live entity spawns, attacks, records kills");
 check(str_contains($mainSrc, "mercenaryLive->tick"), "checkpoint2: Main ticks mercenary live service every second");
 
 // Personality economics: same situation, three personalities, different

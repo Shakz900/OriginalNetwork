@@ -727,7 +727,7 @@ final class FactionCampaignService extends Task{
         $this->landRushStartedTick=$this->tick;
         foreach($this->factions as $index=>$faction){
             $angle=deg2rad($index*18.0);
-            $npc=new Human(new Location(
+            $npc=new \Network\Core\Bots\BotHuman(new Location(
                 $spawn->x+cos($angle)*3.0,
                 $spawn->y,
                 $spawn->z+sin($angle)*3.0,
@@ -884,9 +884,9 @@ final class FactionCampaignService extends Task{
             ++$vaults;
         }
         $spawn=$this->world->getSafeSpawn();
-        $npc=new Human(new Location($spawn->x+4.0,$spawn->y,$spawn->z,$this->world,0.0,0.0),BotMatchService::createBotSkin());
+        $npc=new \Network\Core\Bots\BotHuman(new Location($spawn->x+4.0,$spawn->y,$spawn->z,$this->world,0.0,0.0),BotMatchService::createBotSkin());
         $npc->spawnToAll();
-        $target=new Human(new Location($spawn->x+6.0,$spawn->y,$spawn->z,$this->world,0.0,0.0),BotMatchService::createBotSkin());
+        $target=new \Network\Core\Bots\BotHuman(new Location($spawn->x+6.0,$spawn->y,$spawn->z,$this->world,0.0,0.0),BotMatchService::createBotSkin());
         $target->spawnToAll();
         $healthBefore=$target->getHealth();
         $target->attack(new EntityDamageByEntityEvent($npc,$target,EntityDamageEvent::CAUSE_ENTITY_ATTACK,4.0));
@@ -1457,7 +1457,7 @@ final class FactionCampaignService extends Task{
             $member=$f["members"][0];
             [$fx,$fz,$rx,$rz]=$this->getBaseFacing($f);
             $cx=(int)$f["base_x"];$cz=(int)$f["base_z"];
-            $npc=new Human(new Location($cx-$fx*2.0+0.5,$this->floorY+1,$cz-$fz*2.0+0.5,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_CAPTAIN));
+            $npc=new \Network\Core\Bots\BotHuman(new Location($cx-$fx*2.0+0.5,$this->floorY+1,$cz-$fz*2.0+0.5,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_CAPTAIN));
             $npc->setNameTag("§c".$member["name"]." §7— ".$f["name"]." Captain");
             $npc->setNameTagVisible(true);
             $npc->setNameTagAlwaysVisible(true);
@@ -1479,7 +1479,7 @@ final class FactionCampaignService extends Task{
                 foreach($this->factions as $f){if($f["name"]===$sentry["faction"]){$faction=$f;break;}}
                 if($faction===null){continue;}
                 $member=$faction["members"][0];
-                $npc=new Human(new Location((float)$sentry["home_x"],$this->floorY+1,(float)$sentry["home_z"],$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_CAPTAIN));
+                $npc=new \Network\Core\Bots\BotHuman(new Location((float)$sentry["home_x"],$this->floorY+1,(float)$sentry["home_z"],$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_CAPTAIN));
                 $npc->setNameTag("§c".$member["name"]." §7— ".$faction["name"]." Captain");
                 $npc->setNameTagVisible(true);
                 $npc->setNameTagAlwaysVisible(true);
@@ -1605,7 +1605,7 @@ final class FactionCampaignService extends Task{
             $angle=deg2rad($i*90.0);
             $x=$player->getPosition()->x+cos($angle)*2.2;
             $z=$player->getPosition()->z+sin($angle)*2.2;
-            $npc=new Human(new Location($x,$player->getPosition()->y,$z,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_COMPANION));
+            $npc=new \Network\Core\Bots\BotHuman(new Location($x,$player->getPosition()->y,$z,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_COMPANION));
             $npc->setNameTag("§a".$member["name"]." §7[VoidLegion ".$role."]");
             $npc->setNameTagVisible(true);
             $npc->setNameTagAlwaysVisible(true);
@@ -2068,7 +2068,7 @@ final class FactionCampaignService extends Task{
             $member=$f["members"][$i % count($f["members"])];
             $lateral=(($i%3)-1)*2.0;
             $back=2.0+intdiv($i,3)*2.0;
-            $npc=new Human(new Location($cx+$rx*$lateral-$fx*$back,$y+1,$cz+$rz*$lateral-$fz*$back,$this->world,0.0,0.0),BotMatchService::createBotSkin());
+            $npc=new \Network\Core\Bots\BotHuman(new Location($cx+$rx*$lateral-$fx*$back,$y+1,$cz+$rz*$lateral-$fz*$back,$this->world,0.0,0.0),BotMatchService::createBotSkin());
             $npc->setNameTag("§c".$member["name"]." §7[".$f["name"]."]");$npc->setNameTagVisible(true);$npc->setNameTagAlwaysVisible(true);
             $npc->getInventory()->setItem(0,$member["weapon"]==="bow"?VanillaItems::BOW():VanillaItems::DIAMOND_SWORD());
             $npc->getInventory()->setItem(1,VanillaItems::ARROW()->setCount(64));
@@ -2438,7 +2438,7 @@ final class FactionCampaignService extends Task{
     }
 
     private function createAiAgent(string $name,string $factionName,string $role,Location $location,\pocketmine\item\Item $tool,int $tier=0,string $focus="balanced",string $archetype="attack") : Human{
-        $npc=new Human($location,BotMatchService::createBotSkin());
+        $npc=new \Network\Core\Bots\BotHuman($location,BotMatchService::createBotSkin());
         $stats=self::gearTierStats($tier,$focus);
         $npc->setNameTag("\xC2\xA7b".$name." \xC2\xA77[\xC2\xA7f".$factionName." \xC2\xA78| \xC2\xA7e".$role." \xC2\xA78| \xC2\xA76".$stats["set_name"]."\xC2\xA77]");
         $npc->setNameTagVisible(true);$npc->setNameTagAlwaysVisible(true);
@@ -3013,7 +3013,7 @@ final class FactionCampaignService extends Task{
             $tile->setName($forcedTier === "heroic" ? "§4Heroic Envoy Drop" : "§6Warzone Envoy Drop");
             $guardian=null;
             if(in_array($tier,self::ENVOY_GUARDED_TIERS,true)){
-                $guardian=new Human(new Location($x+0.5,$y+1,$z+0.5,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
+                $guardian=new \Network\Core\Bots\BotHuman(new Location($x+0.5,$y+1,$z+0.5,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
                 $guardian->setNameTag("§7Undead Guardian");
                 $guardian->setNameTagVisible(true);
                 $guardian->setNameTagAlwaysVisible(true);
@@ -3514,7 +3514,7 @@ final class FactionCampaignService extends Task{
             $this->activeKoth["next_demons"]=$this->tick+3600;
             for($i=0;$i<2;++$i){
                 $angle=deg2rad(random_int(0,359));
-                $npc=new Human(new Location((int)$this->activeKoth["x"]+0.5+cos($angle)*5.0,$this->floorY+1,(int)$this->activeKoth["z"]+0.5+sin($angle)*5.0,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_DEMON));
+                $npc=new \Network\Core\Bots\BotHuman(new Location((int)$this->activeKoth["x"]+0.5+cos($angle)*5.0,$this->floorY+1,(int)$this->activeKoth["z"]+0.5+sin($angle)*5.0,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_DEMON));
                 $npc->setNameTag("§5Space Demon");
                 $npc->setNameTagVisible(true);
                 $npc->setNameTagAlwaysVisible(true);
@@ -3594,7 +3594,7 @@ final class FactionCampaignService extends Task{
         }
         $stats=self::BOSSES[$name]??null;
         if($stats===null){return false;}
-        $npc=new Human(new Location($pos->x,$pos->y,$pos->z,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
+        $npc=new \Network\Core\Bots\BotHuman(new Location($pos->x,$pos->y,$pos->z,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
         $npc->setNameTag(isset($stats["title"]) ? "§b§l".$stats["title"] : "§4§l".$name." §7[§cBOSS§7]");
         $npc->setNameTagVisible(true);
         $npc->setNameTagAlwaysVisible(true);
@@ -3704,7 +3704,7 @@ final class FactionCampaignService extends Task{
         if(!empty(self::BOSSES[$boss["name"]]["minions"]) && $this->tick>=(int)($boss["next_minion"]??0)){
             $boss["minions"]=array_values(array_filter($boss["minions"]??[], static fn($m)=>$m instanceof Human && !$m->isClosed() && $m->isAlive()));
             if(count($boss["minions"])<4){
-                $minion=new Human(new Location($npc->getPosition()->x+random_int(-4,4),$npc->getPosition()->y,$npc->getPosition()->z+random_int(-4,4),$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
+                $minion=new \Network\Core\Bots\BotHuman(new Location($npc->getPosition()->x+random_int(-4,4),$npc->getPosition()->y,$npc->getPosition()->z+random_int(-4,4),$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
                 $minion->setNameTag("§bLeviathan Minion");
                 $minion->setNameTagVisible(true);
                 $minion->setMaxHealth(60); $minion->setHealth(60);
@@ -4022,7 +4022,7 @@ final class FactionCampaignService extends Task{
         for($i=0;$i<3;++$i){
             $member=$faction["members"][$i]??$faction["members"][0];
             $weapon=$i===2?"bow":"sword";
-            $npc=new Human(new Location((int)$faction["base_x"]+$fx*(7.0+$i*2.0)+0.5,$this->floorY+1,(int)$faction["base_z"]+$fz*(7.0+$i*2.0)+0.5,$this->world,0.0,0.0),BotMatchService::createBotSkin());
+            $npc=new \Network\Core\Bots\BotHuman(new Location((int)$faction["base_x"]+$fx*(7.0+$i*2.0)+0.5,$this->floorY+1,(int)$faction["base_z"]+$fz*(7.0+$i*2.0)+0.5,$this->world,0.0,0.0),BotMatchService::createBotSkin());
             $npc->setNameTag("§c".$member["name"]." §7[§6".$faction["name"]." §7| §cRAIDER§7]");
             $npc->setNameTagVisible(true);$npc->setNameTagAlwaysVisible(true);
             $this->equipAgentGear($npc,$leaderTier,$weapon==="bow"?"bow":"attack",(string)$personality["gear_focus"]);
@@ -4263,7 +4263,7 @@ final class FactionCampaignService extends Task{
                     $z=$battleZ+$uz*$side*6.0+$rz*$lateral-$uz*$row;
                     $goalX=$x;$goalZ=$z;
                 }
-                $npc=new Human(new Location($x,$this->floorY+1,$z,$this->world,$team===0?0.0:180.0,0.0),BotMatchService::createBotSkin());
+                $npc=new \Network\Core\Bots\BotHuman(new Location($x,$this->floorY+1,$z,$this->world,$team===0?0.0:180.0,0.0),BotMatchService::createBotSkin());
                 $teamColor=$team===0?"\xC2\xA7b":"\xC2\xA7c";
                 $npc->setNameTag($teamColor.$member["name"]." \xC2\xA77[".$faction["name"]." | ".strtoupper($role)."]");
                 $npc->setNameTagVisible(true);$npc->setNameTagAlwaysVisible(true);
@@ -4423,7 +4423,20 @@ final class FactionCampaignService extends Task{
         ];
         foreach($ironPositions as [$ix,$iy,$iz]){
             if($this->world->getBlockAt($ix,$iy,$iz)->getTypeId()!==VanillaBlocks::AIR()->getTypeId()){
-                $this->plugin->getLogger()->info("AI siege: cannon construction aborted; footprint at ".$ix.", ".$iy.", ".$iz." is occupied.");
+                // Exponential backoff: occupied footprint is retried at
+                // 20,40,80,... ticks (cap 1200), logged once, then the
+                // cannon is abandoned for this siege instead of spamming
+                // every tick (44 lines observed in Stage D load test).
+                $attempts=(int)($siege["cannon_attempts"]??0)+1;
+                $siege["cannon_attempts"]=$attempts;
+                $siege["cannon_retry_tick"]=$this->tick+min(1200,20*(2**min(6,$attempts-1)));
+                if($attempts===1){
+                    $this->plugin->getLogger()->info("AI siege: cannon construction aborted; footprint at ".$ix.", ".$iy.", ".$iz." is occupied. Retrying with backoff.");
+                }
+                if($attempts>=8){
+                    $siege["cannon_failed"]=true;
+                    $this->plugin->getLogger()->info("AI siege: cannon construction abandoned after 8 attempts; footprint remains occupied.");
+                }
                 return;
             }
         }
@@ -4442,12 +4455,17 @@ final class FactionCampaignService extends Task{
             if(!$npc->isClosed()&&$npc->isAlive()&&hypot($npc->getPosition()->x-(float)$siege["camp_x"],$npc->getPosition()->z-(float)$siege["camp_z"])<=4.0){$crewReady=true;break;}
         }
         if(!$crewReady){return;}
-        if(!$siege["cannon_built"]){$this->buildSiegeCannon($siege);}
+        if(!$siege["cannon_built"]){
+            if(!empty($siege["cannon_failed"])){return;}
+            if($this->tick<(int)($siege["cannon_retry_tick"]??0)){return;}
+            $this->buildSiegeCannon($siege);
+            if(!$siege["cannon_built"]){return;} // never fire shells from a cannon that does not exist
+        }
         if($this->tick<(int)$siege["next_fire_tick"]||(int)$siege["wall_index"]>=9){return;}
         $fx=(float)$siege["front_x"];$fz=(float)$siege["front_z"];
         $spawnX=(float)$siege["camp_x"]-$fx*3.0+0.5;$spawnZ=(float)$siege["camp_z"]-$fz*3.0+0.5;
         $tnt=new PrimedTNT(new Location($spawnX,$this->floorY+2.0,$spawnZ,$this->world,rad2deg(atan2($fx,-$fz)),0.0),null);
-        $siege["shots_fired"]=(int)($siege["shots_fired"]??0)+1;$tnt->setFuse(8);$tnt->setMotion(new Vector3(-$fx*0.78,0.10,-$fz*0.78));$tnt->spawnToAll();
+        $siege["shots_fired"]=(int)($siege["shots_fired"]??0)+1;$tnt->setCanSaveWithChunk(false);$tnt->setFuse(8);$tnt->setMotion(new Vector3(-$fx*0.78,0.10,-$fz*0.78));$tnt->spawnToAll();
         $id=$tnt->getId();$index=(int)$siege["wall_index"];
         $this->siegeCharges[$id]=["war_started"=>(int)$siege["war_started"],"wall_index"=>$index,
             "x"=>$this->getSiegeWallPosition($siege,$index)[0],"y"=>$this->getSiegeWallPosition($siege,$index)[1],"z"=>$this->getSiegeWallPosition($siege,$index)[2],"tnt"=>$tnt];
@@ -4705,7 +4723,7 @@ final class FactionCampaignService extends Task{
             if($winner!==null){
                 $loser=1-$winner;$winnerIndex=$factionIndexes[$winner];$loserIndex=$factionIndexes[$loser];
                 ++$this->factions[$winnerIndex]["wins"];++$this->factions[$loserIndex]["losses"];
-                $this->factions[$winnerIndex]["vault"]+=100;$this->factions[$loserIndex]["vault"]=max(0,$this->factions[$loserIndex]["vault"]-100);
+                $transfer=min(100,max(0,(int)$this->factions[$loserIndex]["vault"]));$this->factions[$winnerIndex]["vault"]+=$transfer;$this->factions[$loserIndex]["vault"]-=$transfer;
                 $this->save();$this->plugin->getAiFactionDirector()->resolveWar((string)$this->factions[$winnerIndex]["id"],(string)$this->factions[$loserIndex]["id"],$telemetry);
                 // Long-term memory: both factions learn from the result.
                 $this->plugin->getAiFactionDirector()->recordFightOutcome((string)$this->factions[$winnerIndex]["id"],(string)$this->factions[$loserIndex]["id"],true);

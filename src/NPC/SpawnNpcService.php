@@ -110,7 +110,7 @@ final class SpawnNpcService{
             $dx = $spawnPos->x - $x;
             $dz = $spawnPos->z - $z;
             $yaw = rad2deg(atan2(-$dx, $dz));
-            $npc = new Human(
+            $npc = new \Network\Core\Bots\BotHuman(
                 new Location($x, $y, $z, $world, $yaw, 0.0),
                 BotMatchService::createRoleSkin($role)
             );

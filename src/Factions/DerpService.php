@@ -461,7 +461,7 @@ final class DerpService{
         for($i = count($this->defenders[$factionId]); $i < $want; ++$i){
             $name = (string)($names[$i] ?? ("Defender " . ($i + 1)));
             [$rx, $rz] = $this->safeRoomSpot($derp, $i);
-            $npc = new Human(new Location($rx, (float)DerpRules::waterY((int)$derp["ground_y"]) + 1, $rz, $world, 0.0, 0.0), BotMatchService::createRoleSkin(BotMatchService::ROLE_CAPTAIN));
+            $npc = new \Network\Core\Bots\BotHuman(new Location($rx, (float)DerpRules::waterY((int)$derp["ground_y"]) + 1, $rz, $world, 0.0, 0.0), BotMatchService::createRoleSkin(BotMatchService::ROLE_CAPTAIN));
             $npc->setNameTag("§c" . $name . " §7— " . $derp["faction_name"] . " Defender");
             $npc->setNameTagVisible(true);
             $npc->setNameTagAlwaysVisible(true);
@@ -508,7 +508,7 @@ final class DerpService{
             $enemyName = $this->factionName($enemyFaction);
             $name = $isOwner ? ($ownerName . " Fighter " . ($i + 1)) : ($enemyName . " Raider " . ($i - 1));
             [$sx, $sy, $sz] = $this->skirmisherSpot($derp, $isOwner, $i);
-            $npc = new Human(new Location($sx, $sy, $sz, $world, 0.0, 0.0), BotMatchService::createRoleSkin($isOwner ? BotMatchService::ROLE_CAPTAIN : BotMatchService::ROLE_SCOUT));
+            $npc = new \Network\Core\Bots\BotHuman(new Location($sx, $sy, $sz, $world, 0.0, 0.0), BotMatchService::createRoleSkin($isOwner ? BotMatchService::ROLE_CAPTAIN : BotMatchService::ROLE_SCOUT));
             $npc->setNameTag(($isOwner ? "§a" : "§c") . $name . " §7— " . ($isOwner ? $ownerName : $enemyName));
             $npc->setNameTagVisible(true);
             $npc->setNameTagAlwaysVisible(true);
@@ -713,5 +713,12 @@ final class DerpService{
         }
         if($rebuilt > 0){ $this->save(); }
         return $rebuilt;
+    }
+    /** Close every live derp entity (shutdown): no leaked entities on world unload. */
+    public function despawnAll() : void{
+        foreach([$this->defenders, $this->skirmishers] as $group){
+            foreach($group as $npcs){ foreach($npcs as $npc){ if(!$npc->isClosed()){ $npc->close(); } } }
+        }
+        $this->defenders = []; $this->skirmishers = [];
     }
 }

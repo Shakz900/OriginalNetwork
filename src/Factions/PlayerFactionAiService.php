@@ -1167,7 +1167,7 @@ final class PlayerFactionAiService{
         if(!$online){ return; }
         if(isset($this->responders[$uuid]) && !$this->responders[$uuid]->isClosed()){ return; }
         $skin = \Network\Core\Bots\BotMatchService::createRoleSkin(\Network\Core\Bots\BotMatchService::ROLE_CAPTAIN);
-        $npc = new Human(new Location((float)$pos["x"] + 0.5, (float)$pos["y"], (float)$pos["z"] + 0.5, $pos["world"], 0.0, 0.0), $skin);
+        $npc = new \Network\Core\Bots\BotHuman(new Location((float)$pos["x"] + 0.5, (float)$pos["y"], (float)$pos["z"] + 0.5, $pos["world"], 0.0, 0.0), $skin);
         $npc->setNameTag("§e" . (string)($member["name"] ?? "AI") . " §7[" . (string)($member["role"] ?? "member") . "]");
         $npc->setNameTagAlwaysVisible(true);
         $this->equipTeammate($npc, (int)($member["gearTier"] ?? 1));
@@ -1554,7 +1554,7 @@ final class PlayerFactionAiService{
                     $world = $leader->getWorld();
                     $pos = $leader->getPosition();
                     $skin = \Network\Core\Bots\BotMatchService::createRoleSkin(\Network\Core\Bots\BotMatchService::ROLE_CAPTAIN);
-                    $npc = new Human(new Location($pos->x + 2, $pos->y, $pos->z, $world, 0.0, 0.0), $skin);
+                    $npc = new \Network\Core\Bots\BotHuman(new Location($pos->x + 2, $pos->y, $pos->z, $world, 0.0, 0.0), $skin);
                     $npc->setNameTag("§e" . (string)($member["name"] ?? "AI") . " §7[" . (string)($member["role"] ?? "member") . "]");
                     $npc->setNameTagAlwaysVisible(true);
                     $this->equipTeammate($npc, (int)($member["gearTier"] ?? 1));
@@ -1585,7 +1585,7 @@ final class PlayerFactionAiService{
                     $world = $leader->getWorld();
                     $pos = $leader->getPosition();
                     $skin = \Network\Core\Bots\BotMatchService::createRoleSkin(\Network\Core\Bots\BotMatchService::ROLE_CAPTAIN);
-                    $npc = new Human(new Location($pos->x - 2, $pos->y, $pos->z, $world, 0.0, 0.0), $skin);
+                    $npc = new \Network\Core\Bots\BotHuman(new Location($pos->x - 2, $pos->y, $pos->z, $world, 0.0, 0.0), $skin);
                     $npc->setNameTag("§b" . (string)($ally["factionName"] ?? "Ally") . " §7[ally]");
                     $npc->setNameTagAlwaysVisible(true);
                     $this->equipTeammate($npc, 3);
@@ -1744,5 +1744,10 @@ final class PlayerFactionAiService{
         $banner = $this->activeBanner($factionId, time());
         if($banner !== null){ $viewer->sendMessage("§6Banner active §7— expires in " . max(0, (int)$banner["expiresAt"] - time()) . "s. /f assist to teleport to it."); }
         if($members === []){ $viewer->sendMessage("§7No AI members yet — see /f lff for free agents, then /f invite <name>."); }
+    }
+    public function despawnAll() : void{
+        foreach($this->responders as $npc){ if(!$npc->isClosed()){ $npc->close(); } }
+        foreach($this->alliedResponderEntities as $npc){ if(!$npc->isClosed()){ $npc->close(); } }
+        $this->responders = []; $this->alliedResponderEntities = [];
     }
 }
