@@ -7,6 +7,9 @@ use pocketmine\entity\effect\EffectInstance;
 use pocketmine\entity\effect\VanillaEffects;
 use pocketmine\event\block\BlockBreakEvent;
 use pocketmine\event\Listener;
+use pocketmine\event\player\PlayerInteractEvent;
+use pocketmine\block\BlockTypeIds;
+use pocketmine\block\VanillaBlocks;
 use pocketmine\item\Pickaxe;
 use pocketmine\item\VanillaItems;
 final class CosmicMiningListener implements Listener{
@@ -18,6 +21,19 @@ final class CosmicMiningListener implements Listener{
             'Copper Ingot'=>VanillaItems::COPPER_INGOT(),
             default=>null
         };
+    }
+    /** Obsidian Destroyer (wiki): instantly break obsidian blocks. */
+    public function onObsidianClick(PlayerInteractEvent $event):void{
+        if($event->getAction() !== PlayerInteractEvent::LEFT_CLICK_BLOCK){ return; }
+        $block = $event->getBlock();
+        if($block->getTypeId() !== BlockTypeIds::OBSIDIAN){ return; }
+        $player = $event->getPlayer();
+        $enchants = CosmicEnchantItemCodec::readItem($player->getInventory()->getItemInHand());
+        if((int)($enchants['obsidian_destroyer'] ?? 0) <= 0){ return; }
+        $pos = $block->getPosition();
+        $player->getWorld()->setBlockAt((int)$pos->x, (int)$pos->y, (int)$pos->z, VanillaBlocks::AIR());
+        $player->getWorld()->dropItem($pos->add(0.5, 0.5, 0.5), VanillaBlocks::OBSIDIAN()->asItem());
+        $event->cancel();
     }
     public function onBlockBreak(BlockBreakEvent $event):void{
         if($event->isCancelled()){return;}
@@ -74,6 +90,8 @@ final class CosmicMiningListener implements Listener{
         }
         $haste=(int)($enchants['haste']??0);
         if($haste>0){$player->getEffects()->add(new EffectInstance(VanillaEffects::HASTE(),40,min(2,intdiv($haste,2)),false));}
+        // Skilling: real Gathering skill XP (mcMMO channel), multiplied by enchant.
+        SkillXpService::grant($player->getUniqueId()->toString(), 'gathering', 5, (int)($enchants['skilling'] ?? 0));
         $level=(int)($enchants['experience']??0);
         if($isPickaxe&&$level>0){$event->setXpDropAmount(CosmicMiningRules::experienceDrop($event->getXpDropAmount(),$level));}
         // Pilgrim mask: +25% XP/Drops (wiki: Masks).

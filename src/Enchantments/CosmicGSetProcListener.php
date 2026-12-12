@@ -430,6 +430,13 @@ final class CosmicGSetProcListener implements Listener{
         if($natureWrathLevel > 0 && $attacker instanceof Human && CosmicEnchantItemCodec::hasSoulGem($victim) && !$this->isFriendlyAreaTarget($victim,$attacker) && $this->proc($victim, "nature_wrath", $natureWrathLevel, 0.12, 10)){
             CosmicEnchantItemCodec::consumeSoulGem($victim);
             $attacker->attack(new EntityDamageEvent($attacker, EntityDamageEvent::CAUSE_MAGIC, min(5.0, 0.75 * $natureWrathLevel)));
+            $attackerArmor = [];
+            foreach($attacker->getArmorInventory()->getContents() as $piece){ foreach(CosmicEnchantItemCodec::readItem($piece) as $eid => $elev){ $attackerArmor[$eid] = max((int)($attackerArmor[$eid] ?? 0), (int)$elev); } }
+            if((int)($attackerArmor["poltergeist"] ?? 0) <= 0){
+                $attacker->getEffects()->add(new EffectInstance(VanillaEffects::SLOWNESS(), 60, 2));
+            } else {
+                $this->notify($attacker, "§bPoltergeist — Nature's Wrath snare negated");
+            }
             $this->notify($attacker,"§2NATURE'S WRATH");
         }
         if(isset($armorEnchants["shockwave"]) && $attacker instanceof Human && $this->proc($victim, "shockwave", $armorEnchants["shockwave"], 0.10, 10)){

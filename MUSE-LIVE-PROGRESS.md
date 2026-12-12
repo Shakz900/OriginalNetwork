@@ -248,3 +248,15 @@ docs/SIM-7DAY-REPORT-2026-12-12.md. Suite 2,719 PASS exit 0
 (builder). Not pushed — parent verifies/pushes/phar. Bedrock
 verification still Shaakir's; live G-Set manufacture jobs partial
 (registry/distribution/gates live, job tick is simulation-driven).
+
+## 2026-12-12 ~09:53 GMT — Enchant finish (Shaakir: all enchants to wiki descriptions)
+- APPROXIMATION 23 -> 3 (Blood Lust/Lucky/Rot and Decay: wiki publishes
+  no mechanic/numbers; defined working mechanics, not claimed fidelity).
+- Fixed: assassin/shadow continuous, ghost/ghostly /near gating (no
+  blanket invisibility), opening combo entering-combat, per-attacker
+  aegis/holy, exact set negation + infinite luck tiers, skill swipe XP
+  steal, target tracking visual, detonate block destruction + fuse
+  smelt, obsidian instant break, nature wrath snare + poltergeist,
+  death pact anti-mkit, skill XP ledger for nimble/skilling/training.
+- Suite 2,753 PASS exit 0. Axolotl load not rerun this pass; Bedrock
+  NOT verified (Shaakir).

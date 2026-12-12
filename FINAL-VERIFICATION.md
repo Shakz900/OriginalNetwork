@@ -178,3 +178,10 @@ exit 0** (builder-run; parent to verify).
 - Categories kept separate: this is simulation + automated tests.
   Axolotl load not rerun this pass. LIVE-BEDROCK-VERIFIED stays
   empty — Shaakir's client test only.
+
+## Enchant finish 2026-12-12
+IMPLEMENTED + AUTOMATED-TESTED: 20 former APPROXIMATION enchants fixed
+to wiki descriptions (see docs/ENCHANT-VERIFICATION-2026-12-11.md
+§Enchant finish); suite 2,753 PASS exit 0. Remaining APPROXIMATION 3
+(Blood Lust, Lucky, Rot and Decay — wiki undefined). AXOLOTL-LOAD not
+rerun this pass. LIVE-BEDROCK-VERIFIED: empty.

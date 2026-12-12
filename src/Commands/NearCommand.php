@@ -4,6 +4,7 @@ namespace Network\Core\Commands;
 
 use Network\Core\Enchantments\CosmicEnchantItemCodec;
 use Network\Core\Main;
+use Network\Core\Enchantments\EnchantFinishRules;
 use Network\Core\Player\NearRules;
 use pocketmine\command\Command;
 use pocketmine\command\CommandSender;
@@ -44,13 +45,19 @@ final class NearCommand extends Command{
                     $armorEnchants[$id] = max((int)($armorEnchants[$id] ?? 0), (int)$level);
                 }
             }
-            $hidden = (int)($armorEnchants["ghost"] ?? 0) > 0
-                || (int)($armorEnchants["ghostly_ghost"] ?? 0) > 0
+            $distance = $sender->getPosition()->distance($other->getPosition());
+            $pos = $other->getPosition();
+            $claim = $this->plugin->getFactionTerritory()->claimAt($other->getWorld()->getFolderName(), ((int)floor($pos->x)) >> 4, ((int)floor($pos->z)) >> 4);
+            $claimOwner = is_array($claim) ? (string)($claim["owner"] ?? "") : "";
+            $inOwn = $otherFactionId !== null && $claimOwner === $otherFactionId;
+            $inAlly = $otherFactionId !== null && $claimOwner !== "" && $this->plugin->getFactionDiplomacy()->relation($otherFactionId, $claimOwner) === "ally";
+            $hidden = EnchantFinishRules::ghostHidden((int)($armorEnchants["ghost"] ?? 0), $inOwn, $inAlly)
+                || EnchantFinishRules::ghostlyHidden((int)($armorEnchants["ghostly_ghost"] ?? 0), $distance)
                 || (int)($armorEnchants["discombobulate"] ?? 0) > 0;
             $entries[] = [
                 "uuid" => $other->getUniqueId()->toString(),
                 "name" => $other->getName(),
-                "distance" => $sender->getPosition()->distance($other->getPosition()),
+                "distance" => $distance,
                 "faction_id" => $otherFactionId,
                 "hidden" => $hidden,
             ];

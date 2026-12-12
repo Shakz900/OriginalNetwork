@@ -50,6 +50,12 @@ final class CosmicEnchantDispatcher{
     private static array $markedUntil = [];
     /** @var array<string,int> uuid => unix timestamp until which the three Exterminator summon types are disabled for that player. */
     private static array $summonsSuppressedUntil = [];
+    /** @var array<string,int> attacker key => last combat time (Opening Combo) */
+    private static array $lastCombatAt = [];
+    /** @var array<string,int> attacker key => Opening Combo proc time */
+    private static array $openingProcAt = [];
+    /** @var array<string,array<string,int>> victim key => attacker key => last hit time (Aegis) */
+    private static array $recentAttackers = [];
 
     /**
      * Exterminator suppression (wiki: Enchanting table — "Temporarily
@@ -330,6 +336,15 @@ final class CosmicEnchantDispatcher{
         switch($kind){
             case "dmg_boost":
             case "bleed_synergy":
+                if($id === "opening_combo"){
+                    $akey = self::entityKey($attacker); $now = time();
+                    $active = EnchantFinishRules::openingComboActive(self::$lastCombatAt[$akey] ?? null, self::$openingProcAt[$akey] ?? null, $now);
+                    if(!$active && EnchantFinishRules::openingComboShouldProc(self::$lastCombatAt[$akey] ?? null, self::$openingProcAt[$akey] ?? null, $now)){
+                        self::$openingProcAt[$akey] = $now; $active = true;
+                    }
+                    self::$lastCombatAt[$akey] = $now;
+                    return $active ? EnchantFinishRules::openingComboMultiplier($level) : 1.0;
+                }
                 $mult = CosmicEnchantEffectCalculator::damageMultiplierForProc($id, $level, $ctx);
                 // Screenshot ref-02: "+150% damage to <target> for 10s"
                 // when a proc at least doubles-and-a-half the hit.
@@ -338,9 +353,14 @@ final class CosmicEnchantDispatcher{
                 }
                 return $mult;
             case "set_negate":
-                // Victim set negation is already baked into the hit by the
-                // time procs roll; approximate it as bonus damage instead.
-                return 1.0 + CosmicEnchantEffectCalculator::setNegation($weaponEnchants) * 0.5;
+                // Exact un-negation: victim set incoming multiplier is
+                // recomputed from their equipped set; restoring fraction f
+                // of the negation on the already-reduced hit is exact.
+                if(!$victim instanceof Human){ return 1.0; }
+                $victimSet = \Network\Core\Gear\CosmicArmorSetService::getEquippedSet($victim);
+                if($id === "infinite_luck" && !EnchantFinishRules::infiniteLuckNegates($level, $victimSet)){ return 1.0; }
+                $incoming = \Network\Core\Gear\CosmicArmorSetService::getCombatMultipliers($victim)["incoming"];
+                return EnchantFinishRules::setNegateMultiplier($incoming, CosmicEnchantEffectCalculator::setNegation([$id => $level]));
             case "heal_self":
                 self::heal($attacker, CosmicEnchantEffectCalculator::healAmount($id, $level));
                 self::tip($attacker, "§a+" . number_format(CosmicEnchantEffectCalculator::healAmount($id, $level), 1) . " HP");
@@ -485,8 +505,24 @@ final class CosmicEnchantDispatcher{
                 // Wiki: the triggering attack deals reduced damage while the repair procs.
                 return $id === "blacksmith" ? 0.5 : ($id === "master_blacksmith" ? 0.85 : 1.0);
             case "xp_bonus":
+                if($id === "skill_swipe" && $attacker instanceof Player && $victim instanceof Player){
+                    // Steal, never create: debit victim XP, credit attacker.
+                    $victimXp = $victim->getXpManager()->getCurrentTotalXp();
+                    $stolen = EnchantFinishRules::skillSwipeAmount($level, $victimXp);
+                    if($stolen > 0){
+                        $victim->getXpManager()->setCurrentTotalXp($victimXp - $stolen);
+                        $attacker->getXpManager()->addXp($stolen);
+                        self::tip($attacker, "§eSkill Swipe §7stole " . $stolen . " EXP");
+                    }
+                    return 1.0;
+                }
                 if($attacker instanceof Player){
-                    $attacker->getXpManager()->addXp(self::mcmmoXp($plugin, $attacker, max(1, (int)round(5.0 * (float)$entry["value"] * $level))));
+                    $skill = ["nimble" => "acrobatics", "skilling" => "gathering", "training" => "combat"][$id] ?? null;
+                    if($skill !== null){
+                        SkillXpService::grant($attacker->getUniqueId()->toString(), $skill, 5, $level);
+                    } else {
+                        $attacker->getXpManager()->addXp(self::mcmmoXp($plugin, $attacker, max(1, (int)round(5.0 * (float)$entry["value"] * $level))));
+                    }
                 }
                 return 1.0;
             case "summon":
@@ -518,6 +554,12 @@ final class CosmicEnchantDispatcher{
                 // faction (FactionDiplomacyService), plus the tip.
                 if($attacker instanceof Player && $victim instanceof Player){
                     self::setFocusQuietly($plugin, $attacker, $victim);
+                    // Wiki visual: pink floating arrow + ** FOCUSING **.
+                    $vp = $victim->getPosition();
+                    for($i = 0; $i < 5; $i++){
+                        $victim->getWorld()->addParticle($vp->add(0.0, 2.6 - $i * 0.25, 0.0), new \pocketmine\world\particle\DustParticle(new \pocketmine\color\Color(255, 105, 180)));
+                    }
+                    $attacker->sendMessage("§d** FOCUSING ** §f" . $victim->getName());
                 }
                 self::tip($attacker, "§7Focused: " . ($victim instanceof Player ? $victim->getName() : "target"));
                 return 1.0;
@@ -547,8 +589,14 @@ final class CosmicEnchantDispatcher{
         $kind = $entry["kind"];
         switch($kind){
             case "dmg_reduction":
-            case "aegis":
                 return CosmicEnchantEffectCalculator::defenseMultiplierForProc($id, $level, $ctx);
+            case "aegis":
+                if($attacker === null){ return 1.0; }
+                $now = time(); $vkey = self::entityKey($victim); $akey = self::entityKey($attacker);
+                foreach(self::$recentAttackers[$vkey] ?? [] as $k => $t){ if($now - $t > 10){ unset(self::$recentAttackers[$vkey][$k]); } }
+                if(!isset(self::$recentAttackers[$vkey][$akey])){ self::$recentAttackers[$vkey][$akey] = $now; }
+                else { self::$recentAttackers[$vkey][$akey] = $now; }
+                return EnchantFinishRules::aegisMultiplier($id, $level, array_keys(self::$recentAttackers[$vkey] ?? []), $akey);
             case "diminish":
                 if($last !== null && $incomingDamage > 0.5 * $last){
                     $excess = $incomingDamage - 0.5 * $last;
@@ -673,8 +721,12 @@ final class CosmicEnchantDispatcher{
                 self::applyEffect($victim, "speed", 60, 1);
                 return 1.0;
             case "invisibility":
-                self::applyEffect($victim, "invisibility", 120, 0);
-                self::applyEffect($victim, "speed", 80, 1);
+                // Ghost/Ghostly Ghost/Discombobulate are /near-only (wiki):
+                // no invisibility effect. Feign Death vanishes for real.
+                if($id === "feign_death"){
+                    self::applyEffect($victim, "invisibility", 120, 0);
+                    self::applyEffect($victim, "speed", 80, 1);
+                }
                 return 1.0;
             case "explode":
                 foreach($enemies as $enemy){
@@ -920,6 +972,7 @@ final class CosmicEnchantDispatcher{
             }
             $level = (int)$level;
             if($entry["kind"] === "explode_mine"){
+                if($id === "fuse" || $id === "explosive_expert"){ continue; }
                 $definition = $plugin->getEnchantments()->get((string)$id);
                 if($definition === null){
                     continue;
@@ -933,14 +986,36 @@ final class CosmicEnchantDispatcher{
                         self::magicDamage($enemy, (float)$entry["value"] * $level);
                     }
                 }
-                // Fuse: blocks destroyed by Detonate are auto-smelted too.
-                // That conversion already happens in CosmicMiningListener
-                // whenever auto_smelt is on the tool, so nothing extra is
-                // needed here; Fuse just enables that path for Detonate.
-            }elseif($entry["kind"] === "obsidian_break"){
-                if($event->getBlock()->getTypeId() === BlockTypeIds::OBSIDIAN){
-                    $player->getXpManager()->addXp(2 * $level);
+                // Wiki: explosion around blocks you break destroys blocks
+                // (Detonate up to 3x3x3, Atomic up to 7x7x7, scaled by
+                // level). Bedrock/obsidian survive (Obsidian Destroyer is
+                // the obsidian answer). Drops are real block drops; Auto
+                // Smelt applies to Detonate-destroyed blocks ONLY with Fuse.
+                $half = $id === "atomic_detonate" ? min(3, $level) : 1;
+                $center = $event->getBlock()->getPosition();
+                $world = $player->getWorld();
+                $tool = $player->getInventory()->getItemInHand();
+                $smelt = isset($toolEnchants["auto_smelt"]) && isset($toolEnchants["fuse"]);
+                for($dx = -$half; $dx <= $half; $dx++) for($dy = -$half; $dy <= $half; $dy++) for($dz = -$half; $dz <= $half; $dz++){
+                    if($dx === 0 && $dy === 0 && $dz === 0){ continue; }
+                    $bx = (int)$center->x + $dx; $by = (int)$center->y + $dy; $bz = (int)$center->z + $dz;
+                    $block = $world->getBlockAt($bx, $by, $bz);
+                    $tid = $block->getTypeId();
+                    if($tid === BlockTypeIds::AIR || $tid === BlockTypeIds::BEDROCK || $tid === BlockTypeIds::OBSIDIAN){ continue; }
+                    foreach($block->getDrops($tool) as $drop){
+                        if($smelt){
+                            $name = CosmicMiningRules::smeltResultName($drop->getName());
+                            $smelted = $name === "Iron Ingot" ? VanillaItems::IRON_INGOT() : ($name === "Gold Ingot" ? VanillaItems::GOLD_INGOT() : ($name === "Copper Ingot" ? VanillaItems::COPPER_INGOT() : null));
+                            if($smelted !== null){ $smelted->setCount($drop->getCount()); $drop = $smelted; }
+                        }
+                        $world->dropItem(new Vector3($bx + 0.5, $by + 0.5, $bz + 0.5), $drop);
+                    }
+                    $world->setBlockAt($bx, $by, $bz, VanillaBlocks::AIR());
                 }
+            }elseif($entry["kind"] === "obsidian_break"){
+                // Wiki: instantly break obsidian. Instant-break itself is
+                // CosmicMiningListener; no XP bonus (wiki publishes none).
+                return;
             }elseif($entry["kind"] === "xp_bonus"){
                 $player->getXpManager()->addXp(self::mcmmoXp($plugin, $player, max(1, (int)round(5.0 * (float)$entry["value"] * $level))));
             }

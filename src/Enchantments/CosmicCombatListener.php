@@ -72,6 +72,15 @@ final class CosmicCombatListener implements Listener{
         return true;
     }
 
+    /** Nimble: Acrobatics skill XP from fall damage survived. */
+    public function onFallDamage(EntityDamageEvent $event):void{
+        if($event->getCause() !== EntityDamageEvent::CAUSE_FALL){ return; }
+        $victim = $event->getEntity();
+        if(!$victim instanceof Player){ return; }
+        $nimble = 0;
+        foreach($victim->getArmorInventory()->getContents() as $piece){ foreach(CosmicEnchantItemCodec::readItem($piece) as $eid => $elev){ if($eid === 'nimble'){ $nimble = max($nimble, (int)$elev); } } }
+        SkillXpService::grant($victim->getUniqueId()->toString(), 'acrobatics', max(1, (int)round($event->getBaseDamage() * 10)), $nimble);
+    }
     public function onPlayerDamage(EntityDamageByEntityEvent $event):void{
         if($event->isCancelled()){
             return;
@@ -107,7 +116,9 @@ final class CosmicCombatListener implements Listener{
             foreach($attacker->getArmorInventory()->getContents() as $piece){
                 foreach(CosmicEnchantItemCodec::readItem($piece) as $aid => $alevel){ $attackerArmorEnchants[$aid] = max((int)($attackerArmorEnchants[$aid] ?? 0), (int)$alevel); }
             }
-            $attackerOutgoing *= CosmicEnchantEffectCalculator::deathPactOutgoing((int)($attackerArmorEnchants["death_pact"] ?? 0));
+            $victimNegatesDeathPact = false;
+            if($victim instanceof Human){ foreach($victim->getArmorInventory()->getContents() as $piece){ if(CosmicEnchantItemCodec::hasAntiMKitCrystal($piece) && AntiMKitRules::negatedByAny(CosmicEnchantItemCodec::readAntiMKitTypes($piece), "death_pact")){ $victimNegatesDeathPact = true; } } }
+            if(!$victimNegatesDeathPact){ $attackerOutgoing *= CosmicEnchantEffectCalculator::deathPactOutgoing((int)($attackerArmorEnchants["death_pact"] ?? 0)); }
             if($attackerOutgoing !== 1.0){
                 $event->setBaseDamage($event->getBaseDamage() * $attackerOutgoing);
             }
@@ -232,8 +243,7 @@ final class CosmicCombatListener implements Listener{
                         break;                    case "assassin":
                     case "shadow_assassin":
                         $distance=$attacker->getPosition()->distance($victim->getPosition());
-                        $bonus=$id==="shadow_assassin"?min(0.875,0.175*$level):min(0.25,0.05*$level);
-                        $event->setBaseDamage($event->getBaseDamage()*($distance<=2.0?1.0+$bonus:max(0.60,1.0-0.08*$level)));
+                        $event->setBaseDamage($event->getBaseDamage()*EnchantFinishRules::assassinMultiplier($level,$distance,$id==="shadow_assassin"));
                         break;
                     case "arrow_lifesteal":
                         if($viaBow){$heal=min(4.0,0.5*$level);if($attacker instanceof Human){$attacker->setHealth(min($attacker->getMaxHealth(),$attacker->getHealth()+$heal));self::procFx($attacker,"heart","xp");}}
@@ -347,7 +357,9 @@ final class CosmicCombatListener implements Listener{
         foreach($victim->getArmorInventory()->getContents() as $piece){
             foreach(CosmicEnchantItemCodec::readItem($piece) as $aid => $alevel){ $victimArmorEnchants[$aid] = max((int)($victimArmorEnchants[$aid] ?? 0), (int)$alevel); }
         }
-        $baseDamage *= CosmicEnchantEffectCalculator::deathPactIncoming((int)($victimArmorEnchants["death_pact"] ?? 0), 1.0 - ($victim->getHealth() / max(1.0, $victim->getMaxHealth())));
+        $attackerNegatesDeathPact = false;
+        if($attacker instanceof Human){ foreach($attacker->getArmorInventory()->getContents() as $piece){ if(CosmicEnchantItemCodec::hasAntiMKitCrystal($piece) && AntiMKitRules::negatedByAny(CosmicEnchantItemCodec::readAntiMKitTypes($piece), "death_pact")){ $attackerNegatesDeathPact = true; } } }
+        if(!$attackerNegatesDeathPact){ $baseDamage *= CosmicEnchantEffectCalculator::deathPactIncoming((int)($victimArmorEnchants["death_pact"] ?? 0), 1.0 - ($victim->getHealth() / max(1.0, $victim->getMaxHealth()))); }
         // Mark of the Beast: a marked victim takes 2x incoming damage
         // for 5 seconds (wiki). Applied here, once per hit, before the
         // silenced early-return — the mark is an offensive debuff, not a
@@ -461,6 +473,10 @@ final class CosmicCombatListener implements Listener{
         }
         if($attacker instanceof Human){
             CosmicEnchantDispatcher::applyHexFeedback($attacker,$event->getFinalDamage());
+            if($attacker instanceof Player){
+                $heldEnchants = CosmicEnchantItemCodec::readItem($attacker->getInventory()->getItemInHand());
+                SkillXpService::grant($attacker->getUniqueId()->toString(), 'combat', 5, (int)($heldEnchants['training'] ?? 0));
+            }
         }
     }
 }
