@@ -288,6 +288,7 @@ final class Main extends PluginBase{
 
     protected function onEnable() : void{
         @mkdir($this->getDataFolder(), 0777, true);
+        \Network\Core\Enchantments\SkillXpService::init($this->getDataFolder());
         $this->saveDefaultConfig();
         $this->registerBotEntityType();
 

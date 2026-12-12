@@ -1911,5 +1911,6 @@ require_once __DIR__ . '/stage-b.php';
 require_once __DIR__ . '/stage-c.php';
 require_once __DIR__ . '/stage-d.php';
 require_once __DIR__ . '/reconciliation.php';
+require_once __DIR__ . '/enchants-finish.php';
 
 echo "ALL PRACTICE, BOT AND ENCHANTMENT DOMAIN TESTS PASSED" . PHP_EOL;

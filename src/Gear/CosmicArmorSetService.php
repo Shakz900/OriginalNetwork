@@ -310,7 +310,19 @@ final class CosmicArmorSetService{
         $nearby=[];
         foreach($world->getPlayers() as $target){
             if($target===$player||!$target->isAlive()||$isFriendly($target)){continue;}
-            if($target->getPosition()->distanceSquared($player->getPosition())<=36.0){$nearby[]=$target;}
+            if($target->getPosition()->distanceSquared($player->getPosition())<=36.0){
+                // Poltergeist: chance to negate Dimensional Traveler /
+                // Mother of Yijki stun and set-ability damage.
+                if(in_array($set, ["dimensional_traveler","mother_of_yijki"], true)){
+                    $poly = 0;
+                    foreach($target->getArmorInventory()->getContents() as $piece){ foreach(\Network\Core\Enchantments\CosmicEnchantItemCodec::readItem($piece) as $eid => $elev){ if($eid === "poltergeist"){ $poly = max($poly, (int)$elev); } } }
+                    if($poly > 0 && mt_rand() / mt_getrandmax() < \Network\Core\Enchantments\EnchantFinishRules::poltergeistNegateChance($poly)){
+                        $target->sendTip("§bPoltergeist — set ability negated");
+                        continue;
+                    }
+                }
+                $nearby[]=$target;
+            }
         }
         $name=self::SETS[$set]["name"];
         switch($set){
