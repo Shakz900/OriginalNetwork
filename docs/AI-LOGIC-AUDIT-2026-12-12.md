@@ -50,3 +50,24 @@ hardening, scenarios A-H, exploit suite (simultaneous tx/disconnect
 dupe, AH distortion, leader death/defection, TPS 20 factions+events),
 ledger reconciliation, 10v10, AI cannons, global 44 HP, practice->
 Factions progression.
+
+## Checkpoint 2.2 — memory, decisions, diplomacy, learning (2026-12-12)
+
+| Item | Implementation | Proof |
+|---|---|---|
+| Contextual memory | SocialGraphService contextual records: holder->subject, kind weights, source confidence (witnessed/verified/trusted_report/rumour/unverified), importance, age decay (serious half-life 60d), opinion -100..100, persists | tests/checkpoint22.php scenario A/E |
+| No universal memory | warnAllies only to allies, source weighed by ally's trust in teller; C knows nothing; rumour < trusted report | scenario A |
+| Memory consequences | tradeTerms refuse_direct/escrow_only/upfront/trusted pricing, honoured live in AiChatService::answerMoneyOffer; retaliationDrive trait-scaled; war help softens, never erases | scenario A/E + wiring test |
+| Decision engine | AiDecisionEngine utility scoring all 6 goals (benefit/risk/personality/commitment), hysteresis, emergency override, explanations from actual factors, operational tasks per goal; director live path uses it, stores goal_explanation/goal_tasks | same-situation-different-personality tests |
+| Diplomacy re-evaluation | AiDiplomacyEngine allianceValue/abandonDecision/peaceTerms; director re-weighs allies every diplomacy cycle, lapses collapsed alliances, betrayal only when temptation >> loyalty + value<0, with contextual memory + grudge + history consequences | diplomacy tests + wiring |
+| Outcome learning | strategyAdjustment from fight memory (seek_ally/stop_attacking/recruit/scout_first/press), stored per opponent in director; merchantReliability; route trap avoidance; mercenary budget ROI | learning tests |
+| Scenarios | A (scammed), D (pressure), E (valuable ally), H (resource crisis) integration-tested | checkpoint22.php |
+
+Suite 2,413 PASS exit 0, PHPUnit 31/128 OK, php -l clean (356 src
+files), phar 3,865,444 bytes, Axolotl 5.51.3 load Done (8.655s),
+0 CRITICAL/ERROR, clean stop. Live Bedrock NOT done.
+Honest gaps: bounty/mercenary retaliation from memory not yet wired
+(retaliationDrive exists, director raid staging not yet driven by it);
+goal_tasks assigned but member-level outcome reporting partial;
+peaceTerms not yet applied in resolveWar. Next: 2.3 warfare/
+engineering/espionage/practice/events, then 2.4 hardening/ledger.
