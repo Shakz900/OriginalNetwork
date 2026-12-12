@@ -106,3 +106,39 @@ WISHLIST-CHECKLIST.md §11 + AUDIT-CHECKLIST addendum, stale lines fixed.
 Suite 2,478 PASS exit 0, PHPUnit 31/128 OK, php -l clean (359 files),
 phar 3,913,315 bytes, Axolotl load Done (8.288s), 0 CRITICAL/ERROR,
 clean stop. Live Bedrock NOT done.
+
+## Realistic game timing (2026-12-12, Shaakir AH inspection)
+Before: 8-listing faction cap + 40 global AI cap bounded AH holdings,
+but every faction gathered/produced/bought/listed on the same minute
+tick (director + chunk-2 both 1200 ticks, all 20 factions), several
+throttles initialised at 0 fired together on first tick, and overdue
+timers after offline time all fired at restart.
+Fix, wired into real paths: new AiScheduleService (ai_schedule.json,
+JsonFileStore atomic + .bak). Director and chunk-2 ticks now fire
+every 5s; per-faction persistent next-due claims decide who acts
+(director/gather/scout/build/produce/list/buy/jackpot/retaliation/
+engineering/espionage), periods scaled by personality traits and
+market heat, deterministic stagger + run-count jitter. Claim
+reschedules from now — missed slots discarded, never replayed.
+Restart after >15min offline re-staggers every overdue schedule over
+its period (bounded: at most 1 cycle/activity, spread out); global
+listing gate pushed out. AH: listForFaction claims per-faction
+cooldown (~20min personality-scaled) + global rate limit (1 per
+90s+jitter, max 30/hour) atomically; caps retained. Produce-for-sale
+only on the faction's produce slot, only when a listing slot is
+available, only from stockpile above reserveFor() (equipment/defence/
+upgrades/goal), then spendResources really debits it. Housekeeping
+gated 1/minute. Join handlers touch none of this; ticks run with 0
+players. SOTW: zero stockpile defaults + schedules seeded in future.
+Denied player-faction listings keep the item in the gear chest.
+Proof: tests/ai-timing.php 36 checks — 2h simulated flood = 60
+listings, max 1/minute, min gap 90s; 8h offline restart = 0 listings
+and single-digit produce/buy/jackpot in first minute; login source
+checks; surplus consumption exact; persistence + .bak recovery.
+Suite 2,513 PASS exit 0, PHPUnit 31/128 OK, php -l clean (360 files),
+phar 3,932,402 bytes, Axolotl load Done (8.475s), 0 CRITICAL/ERROR,
+ai_schedule.json persisted for 20 factions with spread due times,
+0 AH listings during ~45s runtime, clean stop. Live Bedrock NOT done.
+Honest gap: autonomous recruitment has no tick execution path yet
+(recruit activity slot exists in the schedule); player-faction grind
+still runs on the 1-minute housekeeping gate per member.

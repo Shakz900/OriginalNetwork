@@ -178,6 +178,15 @@ final class AuctionHouseService{
         $graph = $this->plugin->getSocialGraph();
         $recorded = $graph !== null ? $graph->recordedPrice($item->getName()) : null;
         if($recorded !== null && $recorded > 0 && $price < (int)floor($recorded * 0.5)){ return null; }
+        // Realistic timing (2026-12-12): caps bound how much AI holds,
+        // pacing bounds how fast it arrives. Persistent per-faction
+        // listing cooldown + global AI listing rate limit, claimed
+        // atomically in AiScheduleService. This is the single gate
+        // every AI listing passes through (director production and
+        // player-faction AI alike) — 20 factions due at once still
+        // produce at most one listing per global interval.
+        $marketHeat = ($recorded !== null && $recorded > 0) ? max(0.0, ($recorded - $price) / $recorded) : 0.0;
+        if(!$this->plugin->getAiSchedule()->tryClaimListing($factionId, time(), $marketHeat)){ return null; }
         $now = time();
         $id = (int)($now . random_int(100, 999));
         while(isset($this->state["listings"][$id])){ $id += 1; }
