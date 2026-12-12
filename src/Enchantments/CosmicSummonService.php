@@ -199,13 +199,13 @@ final class CosmicSummonService{
 
     private function createEntity(string $kind, Location $loc) : ?Living{
         if($kind === "human"){
-            return new Human($loc, BotMatchService::createRoleSkin(BotMatchService::ROLE_BOT));
+            return new \Network\Core\Bots\BotHuman($loc, BotMatchService::createRoleSkin(BotMatchService::ROLE_BOT));
         }
         $class = self::resolveMobClass($kind);
         if($class === null){
             $fallback = self::fallbackEntity($kind);
             if($fallback === "human"){
-                return new Human($loc, BotMatchService::createRoleSkin(BotMatchService::ROLE_BOT));
+                return new \Network\Core\Bots\BotHuman($loc, BotMatchService::createRoleSkin(BotMatchService::ROLE_BOT));
             }
             $class = self::resolveMobClass($fallback);
             if($class === null){ return null; }

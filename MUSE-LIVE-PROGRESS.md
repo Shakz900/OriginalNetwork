@@ -5,6 +5,35 @@ live Bedrock gameplay are three different things and are never merged.
 **Live Bedrock verification has NOT been done for anything below** —
 it needs Shaakir's Windows server + Bedrock client.
 
+## 2026-12-12 ~08:40-08:52 GMT — Reconciliation pass (Shaakir review)
+
+- Git: Stage A-D local head 0613519 was parent snapshot-pushed
+  6027eb1+db27825 (464 eligible files, verified vs 27-entry sync
+  record; 12 reference JPGs excluded binary, local only). Builders
+  never pushed by protocol. This pass: 11e5f9e, fda9e3c, 5585972
+  local, NOT pushed — parent verifies/pushes/phar.
+- Fixes: cannon abort exponential backoff + abandon after 8 +
+  no shells from unbuilt cannon (was 44-line spam, fired anyway);
+  war vault transfer conservation (winner gained 100 even when
+  loser had <100 — fictional money); BotHuman setCanSaveWithChunk
+  (false) everywhere (no raw Human spawns) + onDisable despawnAll
+  for derp/merc/player-faction/LMS/End/heroes + final non-player
+  sweep; Raid Status teleport-in block + logout-in-enemy-raid
+  spawn-on-join wired (was pure methods only); RIGHT_CLICK_AIR
+  fatal fixed in money-note/lootbox/soul-mode (constant does not
+  exist in Axolotl 5.51.3; air clicks now PlayerItemUseEvent).
+- Checklist: 20 stale §1-8 rows reconciled against source/tests
+  (AI trading/spies/mercs/parties/raid status/betrayal no longer
+  MISSING/PARTIAL-by-staleness; PARTIAL kept where honest).
+- Proof at 5585972: suite 2,691 PASS exit 0; php -l 365 clean;
+  PHPUnit 31/128; validate-source exit 0; PHPStan L5 446 = baseline
+  (3 real RIGHT_CLICK_AIR now fixed); Axolotl load Done (9.195s),
+  0 CRITICAL/ERROR, 0 leaked entities, phar 4,038,716 bytes;
+  SIM_DAYS=7 sim exit 0, money/ledgers reconcile exactly.
+- Authoritative separation: FINAL-VERIFICATION.md.
+  Live Bedrock NOT done. Blockers unchanged: vote site, Hardpoint
+  coords, jackpot defaults unconfirmed.
+
 ## 2026-12-12 — Critical audit Stage C (reconciliation, production lifecycle)
 
 - **Agents are records first, entities second**: new

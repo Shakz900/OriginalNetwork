@@ -284,7 +284,7 @@ final class LmsService extends Task{
             return $spawned;
         }
         $stats=FactionCampaignService::bossStats($name)??["hp"=>300.0];
-        $npc=new Human(new Location($pos->x,$pos->y,$pos->z,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
+        $npc=new \Network\Core\Bots\BotHuman(new Location($pos->x,$pos->y,$pos->z,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
         $npc->setNameTag("§4§l".$name." §7[§cBOSS§7]");
         $npc->setNameTagVisible(true);
         $npc->setNameTagAlwaysVisible(true);
@@ -323,7 +323,7 @@ final class LmsService extends Task{
         if(!$this->isHeroicBossUnlocked()){return false;}
         if($this->heroicBoss!==null && !$this->heroicBoss->isClosed() && $this->heroicBoss->isAlive()){return false;}
         $centre=$this->arenaCentre;
-        $npc=new Human(new Location($centre->x,(float)((int)$centre->y+1),$centre->z,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
+        $npc=new \Network\Core\Bots\BotHuman(new Location($centre->x,(float)((int)$centre->y+1),$centre->z,$this->world,0.0,0.0),BotMatchService::createRoleSkin(BotMatchService::ROLE_BOSS));
         $npc->setNameTag("§4§lHeroic Envoy Boss §7[§cBOSS§7]");
         $npc->setNameTagVisible(true);
         $npc->setNameTagAlwaysVisible(true);
@@ -484,5 +484,9 @@ final class LmsService extends Task{
             "heroic_boss_unlocked"=>$this->isHeroicBossUnlocked(),
             "next_heroic_boss_ticks"=>$this->getHeroicBossTimeLeftTicks(),
         ];
+    }
+    public function despawnAll():void{
+        foreach([$this->lmsBoss,$this->heroicBoss] as $npc){ if($npc!==null&&!$npc->isClosed()){$npc->close();} }
+        $this->lmsBoss=null; $this->heroicBoss=null;
     }
 }

@@ -11,6 +11,7 @@ use Network\Core\Player\InventoryPetItems;
 use pocketmine\block\VanillaBlocks;
 use pocketmine\event\Listener;
 use pocketmine\event\player\PlayerInteractEvent;
+use pocketmine\event\player\PlayerItemUseEvent;
 use pocketmine\item\Item;
 use pocketmine\item\VanillaItems;
 use pocketmine\player\Player;
@@ -177,17 +178,23 @@ final class LootboxService implements Listener{
     }
 
     public function onInteract(PlayerInteractEvent $event) : void{
-        $action = $event->getAction();
-        if($action !== PlayerInteractEvent::RIGHT_CLICK_AIR && $action !== PlayerInteractEvent::RIGHT_CLICK_BLOCK){ return; }
-        $player = $event->getPlayer();
+        if($event->getAction() !== PlayerInteractEvent::RIGHT_CLICK_BLOCK){ return; }
+        if($this->tryOpen($event->getPlayer())){ $event->cancel(); }
+    }
+
+    public function onItemUse(PlayerItemUseEvent $event) : void{
+        if($this->tryOpen($event->getPlayer())){ $event->cancel(); }
+    }
+
+    private function tryOpen(\pocketmine\player\Player $player) : bool{
         $hand = $player->getInventory()->getItemInHand();
         $kind = self::kindOf($hand);
-        if($kind === null){ return; }
-        $event->cancel();
+        if($kind === null){ return false; }
         $hand->setCount($hand->getCount() - 1);
         $player->getInventory()->setItemInHand($hand);
         $lines = $this->openKind($player, $kind);
         $player->sendMessage("§6§lLOOT §8» §fYou opened " . $hand->getCustomName());
         foreach($lines as $line){ $player->sendMessage($line); }
+        return true;
     }
 }
